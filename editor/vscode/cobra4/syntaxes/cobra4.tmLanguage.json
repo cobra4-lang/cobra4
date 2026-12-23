@@ -209,7 +209,7 @@
       ]
     },
     "types": {
-      "match": "\\b(int|float|str|bool|bytes|list|dict|set|tuple|Any|None|Path|URL|Table|Stream|Host|Cluster|Secret|Duration|Datetime|Callable|Optional)\\b",
+      "match": "\\b(int|float|str|bool|bytes|list|dict|set|tuple|Any|None|Path|URL|Table|Host|Cluster|Secret|Duration|Datetime|Callable|Optional)\\b",
       "name": "support.type.cobra4"
     },
     "builtins": {

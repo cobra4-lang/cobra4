@@ -2,13 +2,12 @@
 
 Each test is a real-ish program that exercises 2+ of the features
 shipped in the 0.2 line: data classes, Result/?, async/await,
-streaming, workflow, effects, IaC. Where the language alone wouldn't
+workflow, effects, IaC. Where the language alone wouldn't
 catch a regression, end-to-end execution does.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import subprocess
 import sys
@@ -21,7 +20,6 @@ from cobra4.codegen import generate
 from cobra4.runtime import infra as infra_mod
 from cobra4.runtime.workflow import Workflow
 from cobra4.runtime.result import Ok, Err, _c4_try_propagate, _C4Propagate
-from cobra4.runtime.stream import from_iter
 
 
 def _run_c4(tmp_path: Path, src: str, *args: str) -> tuple[int, str, str]:
@@ -248,28 +246,6 @@ def test_iac_apply_then_workflow_reads_resource_state(tmp_path: Path) -> None:
     assert "n=3" in proc.stderr
 
 
-# ---------- streaming inside an async fn ----------
-
-
-def test_streaming_window_and_collect_inside_async_fn(tmp_path: Path) -> None:
-    src = (
-        "use asyncio\n"
-        "use cobra4.runtime.stream as s\n"
-        "\n"
-        "async fn pipeline() {\n"
-        "    src = s.from_iter([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])\n"
-        "    batches = await src.filter(fn(x) = x % 2 == 0).window(size=2).collect()\n"
-        '    log("batches", n=len(batches), first=batches[0], last=batches[-1])\n'
-        "}\n"
-        "\n"
-        "asyncio.run(pipeline())\n"
-    )
-    code, _, stderr = _run_c4(tmp_path, src)
-    assert code == 0, stderr
-    # filter -> [2,4,6,8,10]; window(size=2) -> [[2,4],[6,8],[10]]
-    assert "n=3" in stderr
-
-
 # ---------- regression: existing examples still run end-to-end ----------
 
 
@@ -309,22 +285,6 @@ def test_runtime_workflow_uses_dataclass_results() -> None:
     wf.add("unwrap", lambda fetched: _c4_try_propagate(fetched), deps=("fetch",))
     out = wf.run()
     assert out["unwrap"] == {"x": 1}
-
-
-def test_runtime_stream_then_workflow_pipeline() -> None:
-    """The stream module returns a list via collect(); the workflow can
-    consume that list as a normal task input."""
-
-    async def pipeline() -> list[int]:
-        return await from_iter([1, 2, 3, 4, 5]).filter(lambda x: x > 2).collect()
-
-    coll = asyncio.run(pipeline())
-
-    wf = Workflow("test")
-    wf.add("filtered", lambda: coll, deps=())
-    wf.add("summed", lambda xs: sum(xs), deps=("filtered",))
-    out = wf.run()
-    assert out["summed"] == 12  # 3+4+5
 
 
 # ---------- ensure existing test_examples integration still passes ----------
