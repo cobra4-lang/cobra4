@@ -588,6 +588,33 @@ def test_studio_runs_when_the_file_cannot_be_written(monkeypatch, capsys) -> Non
     assert "?token=" in captured.out and "disk full" in captured.err
 
 
+def test_browser_gets_an_absolute_address_from_a_relative_directory(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Python 3.11 can give a temporary directory as a relative path."""
+    opened: list[str] = []
+    called = threading.Event()
+
+    def make_directory(prefix: str) -> str:
+        """Create the directory and return it as a relative path."""
+        (tmp_path / prefix).mkdir()
+        return prefix
+
+    def record_open(address: str) -> None:
+        """Record the address instead of starting a browser."""
+        opened.append(address)
+        called.set()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(idle.tempfile, "mkdtemp", make_directory)
+    monkeypatch.setattr(idle.webbrowser, "open", record_open)
+    monkeypatch.setattr(IdleServer, "serve_forever", lambda self: called.wait(10))
+    assert idle.serve() == 0
+    page = tmp_path / "cobra4-studio-" / "studio.html"
+    assert opened == [page.as_uri()]
+    assert not page.parent.exists()
+
+
 def test_link_is_escaped_in_the_private_file(tmp_path: Path) -> None:
     link = "http://127.0.0.1:1/?token=\"'</script><b>&"
     page = idle._write_link_page(tmp_path, link).read_text(encoding="utf-8")

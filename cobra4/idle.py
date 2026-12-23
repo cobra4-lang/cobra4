@@ -1916,7 +1916,9 @@ def serve(
             # The address given to a browser is visible to other users in the
             # process list, so it names a private file that holds the link.
             try:
-                page_dir = tempfile.mkdtemp(prefix="cobra4-studio-")
+                # Absolute, because Python 3.11 can return a relative path, and
+                # only an absolute one has a file address.
+                page_dir = os.path.abspath(tempfile.mkdtemp(prefix="cobra4-studio-"))
                 page = _write_link_page(Path(page_dir), url)
             except OSError as e:
                 print(f"warning: cannot open the browser: {e}", file=sys.stderr)
