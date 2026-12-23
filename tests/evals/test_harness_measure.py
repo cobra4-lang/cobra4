@@ -1,0 +1,33 @@
+"""Tests of the size of a solution."""
+
+import pytest
+
+from evals.harness.measure import Size, measure
+from tests.evals.conftest import REPO
+
+
+def test_measure_python_ignores_comments_and_blank_lines(tmp_path):
+    f = tmp_path / "solution.py"
+    f.write_text("# c\n\nx = 1  # t\nprint(x)\n", encoding="utf-8")
+    assert measure(f, "python") == Size(tokens=7, lines=2)
+    # An interpolated string is one token, whatever the interpreter version.
+    f.write_text("x = f'a{b}c{f\"{d}\"}'\n", encoding="utf-8")
+    assert measure(f, "python") == Size(tokens=3, lines=1)
+    f.write_text("x = (\n", encoding="utf-8")
+    assert measure(f, "python") == Size(tokens=None, lines=1)
+    assert measure(tmp_path / "missing.py", "python") == Size(tokens=None, lines=0)
+
+
+def test_measure_cobra4_uses_the_lexer_of_the_checkout(tmp_path, monkeypatch):
+    f = tmp_path / "solution.c4"
+    f.write_text("# c\n\nx = 1  # t\nprint(x)\n", encoding="utf-8")
+    monkeypatch.delenv("EXAM_C4_HOME", raising=False)
+    assert measure(f, "cobra4") == Size(tokens=None, lines=2)
+    monkeypatch.setenv("EXAM_C4_HOME", str(REPO))
+    assert measure(f, "cobra4") == Size(tokens=7, lines=2)
+    f.write_text("x = `\n", encoding="utf-8")
+    assert measure(f, "cobra4") == Size(tokens=None, lines=1)
+    # A checkout without a lexer is a set-up mistake, not a bad solution.
+    monkeypatch.setenv("EXAM_C4_HOME", str(tmp_path))
+    with pytest.raises(RuntimeError, match="EXAM_C4_HOME"):
+        measure(f, "cobra4")
