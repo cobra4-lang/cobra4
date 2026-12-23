@@ -17,6 +17,8 @@ from evals.harness.config import SOLUTION_ENV, python_exe, tested_home
 from evals.harness.process_tree import ProcessTree, RunOutcome
 from evals.harness.tasks import SOLUTION_FILE
 
+_PROXIES = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
+
 
 def _listening(port: int) -> bool:
     """Tell whether something accepts connections on a loopback port."""
@@ -130,7 +132,9 @@ class Solution:
     ) -> ProcessTree:
         """Start the program; ``verb`` is the cobra4 command that runs it."""
         name = SOLUTION_FILE[self.lang]
-        env = {**os.environ, **SOLUTION_ENV}
+        # Proxy variables exist in both cases, so they are matched in one.
+        env = {k: v for k, v in os.environ.items() if k.upper() not in _PROXIES}
+        env.update(SOLUTION_ENV)
         # Only what this solution is given may reach it.
         env.pop("PYTHONPATH", None)
         env.pop("PORT", None)

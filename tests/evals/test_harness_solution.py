@@ -147,3 +147,15 @@ def test_cobra4_program_receives_its_arguments(tmp_path, cobra4_home):
     (tmp_path / "solution.c4").write_text(source, encoding="utf-8")
     outcome = Solution("cobra4", tmp_path, None).run("in.txt", "--top", "3")
     assert outcome.stdout.strip() == "['in.txt', '--top', '3']", outcome.stderr
+
+
+def test_solution_does_not_inherit_proxies(tmp_path, monkeypatch):
+    names = ("HTTP_PROXY", "https_proxy", "All_Proxy", "no_proxy")
+    for name in names:
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    source = """
+import os
+print(sorted((k.upper(), v) for k, v in os.environ.items() if "PROXY" in k.upper()))
+"""
+    outcome = python_solution(tmp_path / "s", source).run()
+    assert outcome.stdout.strip() == "[('NO_PROXY', '127.0.0.1,localhost')]"

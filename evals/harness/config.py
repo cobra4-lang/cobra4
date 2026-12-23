@@ -8,8 +8,13 @@ from pathlib import Path
 
 # Set for every solution, by the harness and by the wrappers of a workspace.
 # The harness reads standard output as UTF-8, so programs must write UTF-8;
-# unbuffered output keeps what a daemon printed before it was stopped.
-SOLUTION_ENV = {"PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+# unbuffered output keeps what a daemon printed before it was stopped. The
+# servers of an exam are local, and no proxy may stand in between.
+SOLUTION_ENV = {
+    "PYTHONIOENCODING": "utf-8",
+    "PYTHONUNBUFFERED": "1",
+    "NO_PROXY": "127.0.0.1,localhost",
+}
 
 
 def python_exe() -> str:
