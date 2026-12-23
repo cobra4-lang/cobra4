@@ -102,9 +102,7 @@ port_lit: ":" NUMBER
 
 // ---------- Use / fn / class ----------
 
-use_stmt: "use" use_target ("as" NAME)?
-use_target: NAME ("." NAME)* -> use_dotted
-          | STRING            -> use_string
+use_stmt: "use" dotted_name ("as" NAME)?
 
 fn_decl: decorator* ASYNC_KW? "fn" NAME "(" params? ")" return_type? effect_clause? fn_body
 fn_body: block                           -> fn_block_body

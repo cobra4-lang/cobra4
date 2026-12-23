@@ -436,8 +436,7 @@ class Sandbox(Stmt):
 
 @dataclass
 class Use(Stmt):
-    target: str = ""  # dotted name or string path
-    is_string: bool = False  # True if `use "path"`
+    target: str = ""  # dotted name
     alias: Optional[str] = None
 
 

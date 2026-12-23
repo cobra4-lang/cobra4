@@ -280,23 +280,11 @@ class _Transformer(Transformer):
     # ---------- Use ----------
 
     def use_stmt(self, meta, children):
-        target_node = children[0]
+        # children: dotted_name, optional alias
         alias = None
         if len(children) > 1:
             alias = str(children[1])
-        return N.Use(
-            target=target_node.name,
-            is_string=target_node.is_string,
-            alias=alias,
-            loc=_loc(meta),
-        )
-
-    def use_dotted(self, meta, children):
-        return _UseTarget(name=".".join(str(c) for c in children), is_string=False)
-
-    def use_string(self, meta, children):
-        s = _strip_string(str(children[0]))
-        return _UseTarget(name=s.value, is_string=True)
+        return N.Use(target=children[0], alias=alias, loc=_loc(meta))
 
     # ---------- fn / class ----------
 
@@ -915,12 +903,6 @@ class _Finally:
 @dataclass
 class _ClassSuper:
     types: list[N.TypeRef]
-
-
-@dataclass
-class _UseTarget:
-    name: str
-    is_string: bool
 
 
 @dataclass

@@ -385,8 +385,7 @@ def _stmt(f: _F, s: N.Stmt) -> None:
     elif isinstance(s, N.Serve):
         f.line(f"serve {_expr(s.handler)} on :{s.port}")
     elif isinstance(s, N.Use):
-        target = f'"{s.target}"' if s.is_string else s.target
-        f.line(f"use {target}" + (f" as {s.alias}" if s.alias else ""))
+        f.line(f"use {s.target}" + (f" as {s.alias}" if s.alias else ""))
     elif isinstance(s, N.FnDecl):
         _fn_decl(f, s)
     elif isinstance(s, N.ClassDecl):

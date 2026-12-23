@@ -547,21 +547,11 @@ def _emit_data_field_line(em: _Emitter, f: N.DataField) -> None:
 
 
 def _emit_use(em: _Emitter, s: N.Use, line: int) -> None:
-    if s.is_string:
-        # Path-based import: convert "./foo/bar" → relative path runtime call
-        path_repr = repr(s.target)
-        alias = s.alias or _safe_alias_from_path(s.target)
-        em.write(f"{alias} = __import__('importlib').import_module({path_repr})", line)
+    """Write the Python import for one ``use`` statement."""
+    if s.alias:
+        em.write(f"import {s.target} as {s.alias}", line)
     else:
-        if s.alias:
-            em.write(f"import {s.target} as {s.alias}", line)
-        else:
-            em.write(f"import {s.target}", line)
-
-
-def _safe_alias_from_path(p: str) -> str:
-    base = p.rsplit("/", 1)[-1].split(".", 1)[0]
-    return "".join(c if c.isalnum() or c == "_" else "_" for c in base) or "_mod"
+        em.write(f"import {s.target}", line)
 
 
 # ---------- Expression emission ----------

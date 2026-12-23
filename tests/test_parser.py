@@ -210,11 +210,6 @@ def test_use_dotted():
     assert isinstance(s, N.Use) and s.target == "a.b.c"
 
 
-def test_use_string():
-    [s] = parse('use "./mylib"\n').body
-    assert isinstance(s, N.Use) and s.is_string and s.target == "./mylib"
-
-
 def test_use_alias():
     [s] = parse("use json as j\n").body
     assert s.alias == "j"
