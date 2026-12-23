@@ -96,4 +96,4 @@ published release.
 
 A project's `cobra4.toml` (top of repo) configures dependencies,
 language plugins, and the secrets backend. See
-[Secrets](../cloud/fleet.md) for the backends.
+[Secrets](../cloud/secrets.md) for the backends.

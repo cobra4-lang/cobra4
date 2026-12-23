@@ -53,7 +53,7 @@ nav:
       - Read / save IO: cloud/io.md
       - Concurrency: cloud/concurrency.md
       - Daemon mode: cloud/serve.md
-      - Secrets: cloud/fleet.md
+      - Secrets: cloud/secrets.md
   - Plugins:
       - SQL blocks: plugins/builtin.md
   - Tooling:
