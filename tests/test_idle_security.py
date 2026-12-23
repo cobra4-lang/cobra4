@@ -1813,7 +1813,7 @@ def _answered(request: futures.Future, seconds: float) -> bool:
 
 @contextmanager
 def _held(
-    name: str, work: Callable[..., Any] | None = None
+    name: str, work: Callable[..., Any] | None = None, *, once: bool = False
 ) -> Iterator[tuple[threading.Event, threading.Event]]:
     """Make Studio wait in the middle of an operation.
 
@@ -1822,8 +1822,9 @@ def _held(
     duplicate, both called after the path and the tree were checked. Yields
     two events. The first is set when Studio calls the function, which then
     waits for the second before it does the real work, or `work` if given.
-    Leaving the block sets the second in every case, so that no request stays
-    held, and gives Studio its own function back.
+    With `once`, only the first call waits. Leaving the block sets the second
+    in every case, so that no request stays held, and gives Studio its own
+    function back.
     """
     in_shutil = hasattr(shutil, name)
     real = getattr(shutil if in_shutil else idle, name)
@@ -1831,8 +1832,9 @@ def _held(
 
     def stand_in(*args: Any, **options: Any) -> Any:
         """Tell that the operation has begun, wait, then do the work."""
-        started.set()
-        release.wait(_HOLD_LIMIT)
+        if not (once and started.is_set()):
+            started.set()
+            release.wait(_HOLD_LIMIT)
         return (work or real)(*args, **options)
 
     # Only names inside `cobra4.idle` are replaced. For a function of `shutil`
@@ -2119,3 +2121,110 @@ def test_renames_sent_during_a_tree_operation_wait_for_its_end(
             os.path.join("zz", "J"): None,
             os.path.join("zz", "J", "own.txt"): b"own",
         }
+
+
+@pytest.fixture
+def decided(monkeypatch) -> list[str]:
+    """Record the paths of requests in the order in which Studio decides them.
+
+    One function of `cobra4.idle` decides on every path of a request. For the
+    test it notes the path as the request gave it, then decides as before.
+    """
+    real = idle._resolve_user_path
+    paths: list[str] = []
+
+    def deciding(path: Any, *args: Any, **options: Any) -> Path:
+        """Note the path, then decide on it as Studio does."""
+        paths.append(str(path))
+        return real(path, *args, **options)
+
+    monkeypatch.setattr(idle, "_resolve_user_path", deciding)
+    return paths
+
+
+@pytest.fixture
+def accepted(monkeypatch, call, later) -> Callable[..., futures.Future]:
+    """Return a function that sends a request and waits until Studio has it.
+
+    `accepted(method, path, **options)` sends from another thread, as `later`
+    does, and returns when the request has passed the checks that every
+    request passes, so that its route is handled next. A request that has no
+    answer after that is at work on its route or waits for its turn.
+    """
+    real = _IdleHandler._gate
+    passed = threading.Semaphore(0)
+
+    def gate(handler: _IdleHandler) -> bool:
+        """Check the request as the server does; count it when it passes."""
+        allowed = real(handler)
+        if allowed:
+            passed.release()
+        return allowed
+
+    monkeypatch.setattr(_IdleHandler, "_gate", gate)
+
+    def send(method: str, path: str, **options: Any) -> futures.Future:
+        """Send one request; return when the server handles its route."""
+        request = later(call, method, path, **options)
+        assert passed.acquire(timeout=_ANSWER_WAIT)
+        return request
+
+    return send
+
+
+@pytest.mark.parametrize("kind", ["save", "open", "rename"])
+def test_path_of_a_waiting_request_is_decided_when_its_turn_comes(
+    decided: list[str], accepted, tmp_path: Path, kind: str
+) -> None:
+    """A request decides on its path only when no other works on the files."""
+    _project_with_a_tree(tmp_path)
+    method, route, body = _FILE_REQUESTS[kind]
+    # The paths that the request names, in the order in which it decides.
+    paths = {"save": ["new.txt"], "open": ["a.txt"], "rename": ["r.txt", "s.txt"]}
+    with _held("rmtree") as (started, release):
+        first = accepted("POST", "/api/file-action", body=_DELETE_BIG)
+        assert started.wait(_HOLD_LIMIT)
+        second = accepted(method, route, body=body)
+        assert not _answered(second, _SHORT_WAIT)
+        # Only the path of the delete has been decided while it is at work.
+        assert decided == ["big"]
+        release.set()
+        assert first.result(_ANSWER_WAIT)[0] == 200
+        assert second.result(_ANSWER_WAIT)[0] == 200
+    assert decided == ["big", *paths[kind]]
+
+
+@pytest.mark.parametrize("kind", ["save", "open"])
+def test_waiting_request_is_refused_a_path_that_has_become_a_link_outside(
+    accepted, tmp_path: Path, outside: Path, kind: str
+) -> None:
+    """A path is checked against the project as it is when its request acts."""
+    (tmp_path / "d" / "J").mkdir(parents=True)
+    (tmp_path / "d" / "J" / "keep.txt").write_text("own", encoding="utf-8")
+    (tmp_path / "holder").mkdir()
+    _link_directory(tmp_path / "holder" / "J", outside)
+    before = _files(outside)
+
+    def rename(source: str, target: str) -> futures.Future:
+        """Send the rename of a directory of the project."""
+        body = {"action": "rename", "path": source, "newPath": target}
+        return accepted("POST", "/api/file-action", body=body)
+
+    assert rename("d", "old").result(_ANSWER_WAIT)[0] == 200
+    # The next rename has its turn and stops before it decides on its path,
+    # so the request sent after it is the only one that waits.
+    with _held("_resolve_user_path", once=True) as (started, release):
+        second = rename("holder", "d")
+        assert started.wait(_HOLD_LIMIT)
+        if kind == "save":
+            body = {"path": "d/J/keep.txt", "source": "changed"}
+            last = accepted("POST", "/api/save", body=body)
+        else:
+            last = accepted("GET", "/api/file?path=d/J/keep.txt")
+        assert not _answered(last, _SHORT_WAIT)
+        release.set()
+        assert second.result(_ANSWER_WAIT)[0] == 200
+        status, answer = last.result(_ANSWER_WAIT)
+    # Its turn came when `d/J` led out of the project.
+    assert _files(outside) == before
+    assert (status, json.loads(answer)) == (400, OUTSIDE)
