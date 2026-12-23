@@ -34,6 +34,28 @@ that link, because Studio refuses requests without the secret.
 can reach; without it, Studio does not start on such an address. See
 [Access](idle.md#access) for details.
 
+## Formatting
+
+```bash
+c4 fmt FILE
+c4 fmt FILE -w
+```
+
+`c4 fmt` prints the formatted source, and `-w` writes it back to the file.
+It changes spacing only. When the result would change anything else, for
+example what the program does, or would drop a comment, `c4 fmt` refuses:
+it leaves the file unchanged, prints the reason on standard error, and
+exits with status `1`:
+
+```text
+c4 fmt: refusing to format hello.c4: 1 comment(s) would be lost. The file was not changed.
+```
+
+The formatter cannot keep comments yet, so it refuses every file that has
+one outside a plugin construct. The Format action of Studio follows the same
+rule and lists the reason as a problem. The language server returns
+no edits in that case.
+
 ## Doctor
 
 ```bash
@@ -61,8 +83,8 @@ published release.
 | Code | Meaning                                                   |
 |------|-----------------------------------------------------------|
 | `0`  | Success.                                                  |
-| `1`  | Runtime exception in user code, or test failures.         |
-| `2`  | Parse / lint errors (`c4 check`, `c4 build`), or `c4 studio` could not start. |
+| `1`  | Runtime exception in user code, test failures, or `c4 fmt` refused to format. |
+| `2`  | Parse / lint errors (`c4 check`, `c4 build`, `c4 fmt`), or `c4 studio` could not start. |
 
 ## Configuration
 
