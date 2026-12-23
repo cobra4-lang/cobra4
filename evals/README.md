@@ -28,16 +28,18 @@ a list of wrong programs.
   `SQLAlchemy` and `PyYAML`. The cobra4 arm receives the manual and nothing
   else about the language.
 - **Runs.** A run is one fresh examinee on one task in one language. It works in
-  a directory that holds only the statement, the inputs and the tools, and may
-  execute and correct its program up to three times before handing it in. Then
-  the checker runs.
+  a directory that holds only the statement, the inputs and the tools, may use
+  any `c4` command (in the cobra4 arm) and Python, and may execute and correct
+  its program up to three times before handing it in. Then the checker runs.
 - **Recorded for each run.** Pass or fail, the number of corrections, the size
   of the solution in tokens (counted by each language's own lexer, without
-  comments) and in lines, and for each failed run why it failed.
+  comments) and in lines, and for each failed run why it failed: language
+  defect, manual gap, misleading message or model error.
 - **Three exams.**
-  - *Baseline*, on 0.6.2 with its own manual, `AI_HELPER.md`: one run per task
+  - *Baseline*, on the untouched 0.6.2 with its own manual, `AI_HELPER.md`: one
+    run per task and arm.
+  - *Mid-term*, after phase 3, with the draft of the new manual: one run per task
     and arm.
-  - *Mid-term*, with the draft of the new manual: one run per task and arm.
   - *Final*, before the release, with the final manual: three runs per task and
     arm. A task is solved when at least two of its three runs pass. One more
     cobra4 run per task, with a smaller model, is reported and does not count
@@ -47,45 +49,45 @@ a list of wrong programs.
      no misleading message. Each such failure becomes a contract and a fix, and
      the task is run again.
   2. At least eleven of the twelve tasks are solved in cobra4.
-  3. The comparison with Python is published, whatever it says. If the cobra4
-     solutions of the home tasks are not smaller than the Python ones, in total
-     tokens, the owner decides before the release.
+  3. The comparison with Python is published with the release, whatever it says.
+     If the cobra4 solutions of the home tasks are not smaller than the Python
+     ones, in total tokens, work stops and the owner decides before the release.
 - **Frozen tasks.** The tasks are written before the baseline exam and are not
-  edited afterwards, except to fix a defect of the exam. Every such change is
+  edited afterwards, except to fix a bug of a checker. Every such change is
   listed at the end of this file.
 - The sample is small. Results are evidence to look into, not statistics.
-  Examinees are not run in CI; the tests of the checkers are ordinary tests.
+  Examinees are run during development, not in CI; the tests of the checkers are
+  ordinary tests.
 
 ## How an exam is run
 
 - Every examinee is a fresh worker that sees only its workspace.
-- The person who runs the exam runs the final check of each workspace, not the
-  examinee.
+- The final check of a workspace is its `record`, which runs the checker itself.
+  The person who runs the exam does it, not the examinee, exactly once per
+  workspace and without a `check` before it. Its verdict is the one that counts.
 - Checks run one at a time, on a machine that is otherwise quiet: several
   checkers measure time.
 - Two workspaces of the same daemon task are never checked at once.
 - The transcript of every examinee is scanned for paths outside its workspace.
   A run that read anything outside is void.
-- A result is recorded with `record` exactly once per workspace.
 
 ## Preparing
 
-Run every command from the root of the repository, with a Python (3.11 or
-later) that has `requests`, `SQLAlchemy`, `PyYAML` and `lark`. Settings come
-from the environment:
+Run every command from the root of the repository, with Python 3.11 or later.
+The interpreter that runs the solutions needs `requests`, `SQLAlchemy`, `PyYAML`
+and `lark`. Settings come from the environment:
 
 | Variable | Meaning |
 |---|---|
 | `EXAM_C4_HOME` | A directory that holds the `cobra4` package under test and nothing of the exam. Needed for the cobra4 arm. A checkout that contains `evals/` is refused, because examinees can see this path. |
 | `EXAM_PYTHON` | The interpreter that runs the solutions. The default is the one that runs the harness. |
-| `COBRA4_OFFLINE` | Set it to `1`: nothing in the exam needs the network. |
 
 One way to export a version of the package:
 
 ```bash
 mkdir -p ../exam-home
 git archive v0.6.2 cobra4 | tar -x -C ../exam-home
-export EXAM_C4_HOME="$PWD/../exam-home" COBRA4_OFFLINE=1
+export EXAM_C4_HOME="$PWD/../exam-home"
 ```
 
 List the tasks; the columns are id, kind, mode, whether a port is needed, and
@@ -96,8 +98,10 @@ python -m evals.harness list
 ```
 
 Prepare one workspace per run, outside the repository. `--port` is required for
-the tasks marked `port`; give every workspace a port of its own. `--manual` is
-copied as `MANUAL.md` and matters to the cobra4 arm only.
+the tasks marked `port`; give every workspace a port of its own. Always pass
+`--manual` for a cobra4 workspace: the file is copied as `MANUAL.md`. Without the
+option the workspace is made all the same, but it has no manual, and the
+examinee is told to read one. For a Python workspace the option has no effect.
 
 ```bash
 python -m evals.harness prepare --lang python t01_sales_report ../exam/t01-python
@@ -154,6 +158,8 @@ sentence, the one about listening.
 
 ## Checking
 
+To try a checker on a program without recording anything:
+
 ```bash
 python -m evals.harness check --lang python t01_sales_report ../exam/t01-python
 ```
@@ -161,9 +167,9 @@ python -m evals.harness check --lang python t01_sales_report ../exam/t01-python
 The solution file is copied to a temporary directory with fresh inputs and run
 there, so nothing else in the workspace counts. The command prints a JSON object
 with `passed`, `failures`, `tokens` and `lines`; `tokens` is `null` when the
-program is missing or cannot be split into tokens. The exit status is 0 for a pass, 1 for a
-failure, and 2 for a mistake in the use of the harness or a defect of the exam,
-which is no verdict on the solution. `check` records nothing.
+program is missing or cannot be split into tokens. The exit status is 0 for a
+pass, 1 for a failure, and 2 for a mistake in the use of the harness or a defect
+of the exam, which is no verdict on the solution.
 
 ## Recording
 
@@ -194,7 +200,7 @@ python -m evals.harness triage --as "manual gap" --note "TEXT" \
 | `model error` | anything else |
 
 A run that passed cannot be triaged. A failure in the Python arm is examined
-first as a possible defect of the task.
+first as a possible bug of the checker.
 
 ## Reporting
 
@@ -221,5 +227,8 @@ in a directory of their own.
   has about 0.1 s of margin; the statement recommends 3 s.
 
 ## Changes after the freeze
+
+The tasks are frozen from the first run of the baseline exam; changes before it
+are in the history and are not listed here.
 
 None.
