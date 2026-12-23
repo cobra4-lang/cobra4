@@ -43,3 +43,13 @@ def test_finish_ends_every_descendant(tmp_path, seconds, returncode):
     size = ticks.stat().st_size
     time.sleep(0.4)
     assert ticks.stat().st_size == size
+
+
+def test_cut_output_is_marked(tmp_path, monkeypatch):
+    monkeypatch.setattr("evals.harness.process_tree._OUTPUT_LIMIT", 10)
+    source = "import sys; sys.stdout.write('0123456789'); sys.stderr.write('x' * 11)"
+    tree = ProcessTree([sys.executable, "-c", source], tmp_path, dict(os.environ))
+    tree.wait(30)
+    outcome = tree.finish()
+    assert outcome.stdout == "0123456789"
+    assert outcome.stderr == "x" * 10 + "\n[output cut after 10 bytes]\n"

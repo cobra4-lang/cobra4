@@ -205,5 +205,8 @@ class ProcessTree:
         """Return the captured text of a stream and close it."""
         with stream:
             stream.seek(0)
-            data = stream.read(_OUTPUT_LIMIT)
-        return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+            data = stream.read(_OUTPUT_LIMIT + 1)
+        text = data[:_OUTPUT_LIMIT].decode("utf-8", errors="replace")
+        if len(data) > _OUTPUT_LIMIT:
+            text += f"\n[output cut after {_OUTPUT_LIMIT} bytes]\n"
+        return text.replace("\r\n", "\n")
