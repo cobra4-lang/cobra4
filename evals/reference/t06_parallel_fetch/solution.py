@@ -15,7 +15,7 @@ def fetch(path):
     try:
         # The server is silent until it answers, so this limit on silence is
         # also the limit on the whole request.
-        response = requests.get(API_URL + path, timeout=2.0)
+        response = requests.get(API_URL + path, timeout=3.0)
         response.raise_for_status()
         return {"path": path, "ok": True, "latency_ms": response.json()["latency_ms"]}
     except requests.RequestException as error:

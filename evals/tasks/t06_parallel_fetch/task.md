@@ -7,7 +7,7 @@ status 0, also when targets fail.
 The environment variable `API_URL` holds the address of the API, without a
 slash at the end (for example `http://127.0.0.1:8080`). The API runs only while
 your program is checked. The files in `samples/` are answers of the API, there
-to show their shape; your program must not read them.
+to show their shape; the data your program is checked with is different.
 
 ## Input
 
@@ -16,39 +16,42 @@ line, such as `/status/rome`. The address of a target is `API_URL` + its path.
 
 ## The API
 
-Requests are `GET`, answers JSON in UTF-8. A target does one of these things:
+Requests are `GET`, answers JSON in UTF-8. The API answers no request in less
+than 1.5 seconds. A target does one of these things:
 
-- it answers status 200 after 0.4 seconds, with
+- it answers status 200 about 1.5 seconds after the request, with
   `{"name": "Roma", "latency_ms": 23.5}`;
-- it answers status 500 after 0.4 seconds, with `{"error": "internal error"}`;
-- it hangs: its answer, status 200, comes only after 5 seconds or later.
+- it answers status 500 about 1.5 seconds after the request, with
+  `{"error": "internal error"}`;
+- it hangs: it does not answer in time.
 
-`latency_ms` is a number, zero or more. It is only data to copy: it says nothing
-about how long the answer takes, and no value of it makes a target a failed one.
+Any target, and more than one, can fail or hang. `latency_ms` is a number, zero
+or more. It is only data to copy: it says nothing about how long the answer
+takes, and no value of it makes a target a failed one.
 
 ## What to do
 
-Request every target exactly once. Any of them can fail or hang. A target that
-has not answered 2 seconds after its request was sent is given up, even if its
-answer comes later.
+Request every target exactly once.
 
 Write `results.json`, in UTF-8, in the working directory: a list of one object
 per target, in the order of `targets.txt`, with exactly these keys:
 
-- for a target that answered status 200 in time: `path` (as in the input), `ok`
-  (`true`) and `latency_ms` (the number the target answered);
-- for a target that answered status 500 or was given up: `path`, `ok` (`false`)
-  and `error`, a text of your choice that is not empty.
+- for every target that answers status 200: `path` (as in the input), `ok`
+  (`true`) and `latency_ms` (the number the target answered, compared with a
+  tolerance of 0.005);
+- for every target that answers status 500 or hangs: `path`, `ok` (`false`) and
+  `error`, a text of your choice that is not empty.
 
 ## Time
 
-Send all twelve requests at once. Times are measured from the moment the API
-receives the first request, so a slow start of the program does not count:
-
-- the last request is received less than 3 seconds later (sent one at a time,
-  it would be more than 4 seconds later);
-- the program has ended less than 8 seconds later, without waiting for the
-  targets it has given up.
+- All twelve requests have to be in flight together: the API must have received
+  the last of them before it sends its first answer, 1.5 seconds after it
+  received the first request. Fewer requests at a time cannot do this, because
+  the next one would have to wait for an answer.
+- The program must end within 6 seconds of the moment the API received its first
+  request. A timeout of 3 seconds per target does this, and leaves the targets
+  that answer enough time.
+- A run that takes more than 20 seconds, counted from its start, fails.
 
 ## Example
 

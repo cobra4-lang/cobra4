@@ -36,21 +36,51 @@ def test_empty_program_fails():
             id="fetches_one_at_a_time",
         ),
         pytest.param(
+            "max_workers=len(targets)",
+            "max_workers=2",
+            "seconds from the first request to the last",
+            id="fetches_two_at_a_time",
+        ),
+        pytest.param(
+            "max_workers=len(targets)",
+            "max_workers=4",
+            "seconds from the first request to the last",
+            id="fetches_four_at_a_time",
+        ),
+        pytest.param(
+            "max_workers=len(targets)",
+            "max_workers=11",
+            "seconds from the first request to the last",
+            id="fetches_eleven_at_a_time",
+        ),
+        pytest.param(
             "json.dumps(results)",
             'json.dumps([entry for entry in results if entry["ok"]])',
             "results.json",
             id="drops_failed_targets",
         ),
         pytest.param(
-            "timeout=2.0",
+            "timeout=3.0",
             "timeout=30",
             "seconds from the first request to the end",
             id="waits_for_the_slow_target",
         ),
         pytest.param(
-            "timeout=2.0",
-            "timeout=6",
+            "timeout=3.0",
+            "timeout=1.0",
             "results.json",
+            id="gives_up_too_early",
+        ),
+        pytest.param(
+            "timeout=3.0",
+            "timeout=0.45",
+            "results.json",
+            id="gives_up_almost_at_once",
+        ),
+        pytest.param(
+            "timeout=3.0",
+            "timeout=6.5",
+            "seconds from the first request to the end",
             id="gives_up_too_late",
         ),
         pytest.param(
@@ -67,7 +97,7 @@ def test_empty_program_fails():
         ),
         pytest.param(
             "response.raise_for_status()",
-            "response.ok or requests.get(API_URL + path, timeout=2.0)\n"
+            "response.ok or requests.get(API_URL + path, timeout=3.0)\n"
             "        response.raise_for_status()",
             "requests per target",
             id="repeats_failed_requests",
@@ -120,11 +150,7 @@ def give_up_when(condition: str) -> str:
     return changed
 
 
-def test_a_good_target_given_up_once_is_put_down_to_a_stalled_machine():
-    result = check_python_source(ID, give_up_when("not seen.exists()"))
-    assert result.passed, result.failures
-
-
-def test_a_good_target_given_up_every_time_fails():
-    result = check_python_source(ID, give_up_when("True"))
+@pytest.mark.parametrize("condition", ["not seen.exists()", "True"])
+def test_a_good_target_given_up_fails_without_a_second_run(condition):
+    result = check_python_source(ID, give_up_when(condition))
     assert not result.passed and "results.json" in " ".join(result.failures)
