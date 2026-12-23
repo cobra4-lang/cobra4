@@ -36,6 +36,22 @@ def test_empty_program_fails():
             id="does_not_retry_orders",
         ),
         pytest.param(
+            'discounts = fetch("/discounts", attempts=3)',
+            'discounts = fetch("/discounts", attempts=1)\n'
+            '    if discounts is None and fetch("/discounts", attempts=2) is not None:\n'
+            "        discounts = {}",
+            "invoice.json",
+            id="loses_the_discounts_of_a_retry",
+        ),
+        pytest.param(
+            'discounts = fetch("/discounts", attempts=3)',
+            'discounts = {} if fetch("/discounts", attempts=1) is not None else None\n'
+            "    if discounts is None:\n"
+            '        discounts = fetch("/discounts", attempts=2)',
+            "invoice.json",
+            id="loses_the_discounts_of_the_first_attempt",
+        ),
+        pytest.param(
             'fetch("/orders", attempts=4)',
             'fetch("/orders", attempts=3)',
             "invoice.json",
@@ -135,3 +151,13 @@ def test_empty_program_fails():
 )
 def test_wrong_variant_fails(fragment, wrong_fragment, word):
     assert word in failures_of(fragment, wrong_fragment)
+
+
+def test_long_pauses_break_the_run_limit_and_end_the_check():
+    failures = failures_of(
+        "        if response.status_code == 200:",
+        '        __import__("time").sleep(0 if response.ok else 6)\n'
+        "        if response.status_code == 200:",
+    )
+    assert "more than 20 seconds" in failures
+    assert "orders always fail: not run" in failures

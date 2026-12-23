@@ -1,12 +1,13 @@
 # Invoice from unreliable endpoints
 
 Write `{{SOLUTION_FILE}}`, a program that reads three endpoints of an HTTP API
-and writes an invoice in euros. It is started with `{{RUN}}` and runs once.
+and writes an invoice in euros. It is started with `{{RUN}}` and runs once. A run
+that takes more than 20 seconds, counted from its start, fails.
 
 The environment variable `API_URL` holds the address of the API, without a
 slash at the end (for example `http://127.0.0.1:8080`). The API runs only while
 your program is checked. The files in `samples/` are answers of the API, there
-to show their shape; your program must not read them.
+to show their shape; the data your program is checked with is different.
 
 ## The API
 
@@ -34,8 +35,9 @@ endpoint, `/rates` included, has answered with status 200, do not ask it again.
 - `/discounts`: at most 3 attempts in total, the first one and up to 2 retries.
   If all 3 fail, go on without discounts.
 
-Use all these attempts before giving up. A pause between them is neither
-required nor forbidden, but the program is stopped after 20 seconds.
+Use all these attempts before giving up. Pauses between attempts are allowed and
+should be short: a fraction of a second is enough. The three endpoints may be
+requested in any order.
 
 ## The invoice
 
@@ -51,7 +53,7 @@ status 0. It is an object with exactly these keys:
 - `discounts`: `"applied"` if `/discounts` succeeded, even with an empty object,
   otherwise `"unavailable"`.
 
-Amounts are compared with a tolerance of 0.001, so they have to be rounded.
+Numbers are compared with a tolerance of 0.001, so they have to be rounded.
 
 ## Example
 

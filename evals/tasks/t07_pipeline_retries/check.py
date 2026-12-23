@@ -3,6 +3,7 @@
 from evals.harness.api import Expect, FixtureServer, Response, load_json
 
 ALWAYS = 1_000_000  # more failures than any program makes requests
+RUN_LIMIT = 20  # seconds a run may take, as the statement says
 
 RATES = {"EUR": 1, "USD": 1.17, "GBP": 0.86, "JPY": 163.4, "PLN": 4.27}
 # Not sorted by id. No exact result lies near half a cent, so every way of
@@ -34,7 +35,10 @@ def invoice(discounts):
 
 
 def run_scenario(sol, expect, label, *, orders_fail, discounts_fail, discounts):
-    """Run the program against endpoints that fail a number of times first."""
+    """Run the program once, against endpoints that fail a number of times first.
+
+    Return whether the program ended in time.
+    """
     target = sol.workdir / "invoice.json"
     target.unlink(missing_ok=True)
 
@@ -57,8 +61,11 @@ def run_scenario(sol, expect, label, *, orders_fail, discounts_fail, discounts):
         return Response(json=content)
 
     with FixtureServer(answer) as server:
-        # The statement says 20 seconds; the rest is for a machine that stalls.
-        outcome = sol.run(env={"API_URL": server.url}, timeout=30)
+        outcome = sol.run(env={"API_URL": server.url}, timeout=RUN_LIMIT)
+    in_time = expect.that(
+        outcome.returncode is not None,
+        f"{label}: the run took more than {RUN_LIMIT} seconds",
+    )
 
     expected_hits = {
         "/rates": 1,
@@ -74,49 +81,42 @@ def run_scenario(sol, expect, label, *, orders_fail, discounts_fail, discounts):
         expect.equal(server.hits[path], number, f"{label}: requests to {path}")
     if no_orders:
         expect.that(
-            outcome.returncode not in (0, None),
-            f"{label}: exit status is {outcome.returncode}, expected one other than 0",
+            outcome.returncode != 0, f"{label}: exit status is 0, expected another"
         )
         expect.that(not target.exists(), f"{label}: invoice.json must not be written")
-        return
-    expect.equal(outcome.returncode, 0, f"{label}: exit status")
+        return in_time
+    if in_time:
+        expect.equal(outcome.returncode, 0, f"{label}: exit status")
     wanted = invoice(discounts if discounts_fail < 3 else None)
     expect.close(load_json(target), wanted, f"{label}: invoice.json", tol=0.001)
+    return in_time
+
+
+# Per scenario: how often /orders and /discounts fail first, and what /discounts
+# answers after that.
+SCENARIOS = {
+    "discounts always fail": (2, ALWAYS, DISCOUNTS),
+    "orders and discounts succeed at the last attempt": (3, 2, DISCOUNTS),
+    "nothing fails": (0, 0, DISCOUNTS),
+    "nothing fails and there are no discounts": (0, 0, {}),
+    "orders always fail": (ALWAYS, 0, DISCOUNTS),
+}
 
 
 def check(sol):
-    """Run the program in four scenarios, each with a fresh server."""
+    """Run the program in every scenario, each with a fresh server."""
     expect = Expect()
-    run_scenario(
-        sol,
-        expect,
-        "discounts always fail",
-        orders_fail=2,
-        discounts_fail=ALWAYS,
-        discounts=DISCOUNTS,
-    )
-    run_scenario(
-        sol,
-        expect,
-        "orders succeed at the last attempt",
-        orders_fail=3,
-        discounts_fail=0,
-        discounts=DISCOUNTS,
-    )
-    run_scenario(
-        sol,
-        expect,
-        "discounts succeed at the last attempt and are empty",
-        orders_fail=0,
-        discounts_fail=2,
-        discounts={},
-    )
-    run_scenario(
-        sol,
-        expect,
-        "orders always fail",
-        orders_fail=ALWAYS,
-        discounts_fail=0,
-        discounts=DISCOUNTS,
-    )
+    in_time = True
+    for label, (orders_fail, discounts_fail, discounts) in SCENARIOS.items():
+        if not in_time:
+            expect.that(False, f"{label}: not run, because a run took too long")
+            continue
+        in_time = run_scenario(
+            sol,
+            expect,
+            label,
+            orders_fail=orders_fail,
+            discounts_fail=discounts_fail,
+            discounts=discounts,
+        )
     return expect.result()
