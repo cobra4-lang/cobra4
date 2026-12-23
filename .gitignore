@@ -8,7 +8,6 @@ venv/
 .env
 build/
 dist/
-*.pymap
 
 # VS Code extension build artifacts
 editor/vscode/cobra4/node_modules/

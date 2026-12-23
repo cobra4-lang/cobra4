@@ -67,29 +67,3 @@ class SourceMap:
             idx = 0
         s = segs[idx]
         return (s.c4_line, s.c4_col)
-
-    # ---------- serialization ----------
-
-    def serialize(self) -> str:
-        """Plain-text format, one segment per line: ``py_line:py_col:c4_line:c4_col``."""
-        rows = []
-        for py_line in sorted(self.lines):
-            for seg in self.lines[py_line]:
-                rows.append(f"{py_line}:{seg.py_col}:{seg.c4_line}:{seg.c4_col}")
-        return "\n".join(rows)
-
-    @classmethod
-    def parse(cls, text: str, cobra4_path: str = "") -> "SourceMap":
-        m = cls(cobra4_path=cobra4_path)
-        for line in text.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            parts = line.split(":")
-            if len(parts) == 4:
-                py_line, py_col, c4_line, c4_col = (int(x) for x in parts)
-                m.record(py_line, c4_line, py_col, c4_col)
-            elif len(parts) == 2:  # backwards-compat with old format
-                py, c4 = (int(x) for x in parts)
-                m.record(py, c4, 0, 0)
-        return m

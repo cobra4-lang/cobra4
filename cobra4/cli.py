@@ -65,11 +65,9 @@ def _compile_file(path: Path) -> tuple[str, "object"]:
 
 def cmd_build(args: argparse.Namespace) -> int:
     path = Path(args.file)
-    code, smap = _compile_file(path)
+    code, _smap = _compile_file(path)
     if args.output and args.output != "-":
         Path(args.output).write_text(code, encoding="utf-8")
-        if args.source_map:
-            Path(args.output + ".pymap").write_text(smap.serialize(), encoding="utf-8")
     else:
         sys.stdout.write(code)
     return 0
@@ -878,9 +876,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_build.add_argument("file")
     p_build.add_argument(
         "-o", "--output", default="-", help="Output path or '-' for stdout"
-    )
-    p_build.add_argument(
-        "--source-map", action="store_true", help="Write .pymap alongside output"
     )
     p_build.set_defaults(handler=cmd_build)
 
