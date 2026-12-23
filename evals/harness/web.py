@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import http.client
 import json as jsonlib
+import re
 import socket
 import socketserver
+import sys
 import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 
@@ -56,8 +58,48 @@ class _LoopbackServer(ThreadingHTTPServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 
+    # Called with an error that no request handler expected.
+    on_defect: Callable[[Exception], None]
+
     def handle_error(self, request: Any, client_address: Any) -> None:
         """Ignore clients that hang up, as programs with a timeout do."""
+        error = sys.exc_info()[1]
+        if isinstance(error, Exception) and not isinstance(error, OSError):
+            self.on_defect(error)
+
+
+def _read_chunks(stream: BinaryIO) -> bytes:
+    """Read a request body sent in chunks; ``ValueError`` when malformed."""
+    chunks = []
+    while True:
+        size_line = stream.readline(1000).split(b";")[0].strip()
+        if not re.fullmatch(rb"[0-9A-Fa-f]{1,8}", size_line):
+            raise ValueError("bad chunk size")
+        size = int(size_line, 16)
+        if size == 0:
+            break
+        chunk = stream.read(size)
+        if len(chunk) != size or stream.readline(3).strip():
+            raise ValueError("bad chunk")
+        chunks.append(chunk)
+    # Trailing headers end with an empty line; nothing here needs them.
+    while stream.readline(65536).strip():
+        pass
+    return b"".join(chunks)
+
+
+def _read_request(incoming: BaseHTTPRequestHandler) -> Request:
+    """Read the request being handled; ``ValueError`` when malformed."""
+    parts = urlsplit(incoming.path)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    if incoming.headers.get("Transfer-Encoding", "").lower() == "chunked":
+        body = _read_chunks(incoming.rfile)
+    else:
+        size = incoming.headers.get("Content-Length", "0")
+        if not re.fullmatch(r"[0-9]{1,10}", size):
+            raise ValueError("bad content length")
+        body = incoming.rfile.read(int(size))
+    return Request(incoming.command, unquote(parts.path), query, body)
 
 
 class FixtureServer:
@@ -66,6 +108,12 @@ class FixtureServer:
     ``handler`` turns a ``Request`` into a ``Response``. It is called by one
     thread at a time, after the request has been counted, so it may read
     ``hits`` to answer the first requests differently.
+
+    An exception in ``handler``, or an answer that cannot be sent, is a defect
+    of the checker: the first one is raised again at the end of the ``with``.
+    So a handler must tolerate whatever a wrong program may send, such as an
+    unknown path, a missing parameter or a body that is not JSON. Requests
+    that are not valid HTTP get status 400 and never reach it.
     """
 
     def __init__(self, handler: Callable[[Request], Response]) -> None:
@@ -74,8 +122,10 @@ class FixtureServer:
         self.requests: list[Request] = []
         self._handler = handler
         self._lock = threading.Lock()
+        self._defect: Exception | None = None
         self._closing = threading.Event()
         self._server = _LoopbackServer(("127.0.0.1", 0), self._handler_class())
+        self._server.on_defect = self._keep_defect
         self.url = f"http://127.0.0.1:{self._server.server_port}"
         self._thread = threading.Thread(
             target=self._server.serve_forever, args=(0.05,), daemon=True
@@ -86,22 +136,41 @@ class FixtureServer:
         self._thread.start()
         return self
 
-    def __exit__(self, *_exc: object) -> None:
-        """Stop answering, without waiting for delayed answers."""
+    def __exit__(self, kind: object, *_exc: object) -> None:
+        """Stop answering, without waiting for delayed answers.
+
+        Raise the first defect of the handler, unless an exception is already
+        on its way.
+        """
         self._closing.set()
         self._server.shutdown()
         self._server.server_close()
         self._thread.join()
+        with self._lock:  # a handler may still be at work
+            defect = self._defect
+        if defect is not None and kind is None:
+            raise defect
 
-    def _answer(self, request: Request) -> Response:
-        """Count a request and ask the handler for the answer."""
+    def _keep_defect(self, error: Exception) -> None:
+        """Remember the first defect."""
+        self._defect = self._defect or error
+
+    def _answer(self, request: Request) -> tuple[int, bytes, float]:
+        """Count a request; return the status, the body and the delay."""
         with self._lock:
             self.hits[request.path] += 1
             self.requests.append(request)
             try:
-                return self._handler(request)
-            except Exception as exc:  # shown to the client, which reports it
-                return Response(500, {"error": f"fixture handler failed: {exc!r}"})
+                response = self._handler(request)
+                if not isinstance(response, Response):
+                    raise TypeError(f"the handler returned {response!r}")
+                data = b""
+                if response.json is not None:
+                    data = jsonlib.dumps(response.json).encode("utf-8")
+                return int(response.status), data, float(response.delay)
+            except Exception as exc:
+                self._keep_defect(exc)
+                return 500, b"", 0.0
 
     def _handler_class(self) -> type[BaseHTTPRequestHandler]:
         """Return the request handler class bound to this server."""
@@ -114,18 +183,16 @@ class FixtureServer:
 
             def handle_any(self) -> None:
                 """Answer one request of any method."""
-                parts = urlsplit(self.path)
-                size = self.headers.get("Content-Length", "0")
-                body = self.rfile.read(int(size)) if size.isdecimal() else b""
-                query = dict(parse_qsl(parts.query, keep_blank_values=True))
-                request = Request(self.command, unquote(parts.path), query, body)
-                response = fixture._answer(request)
-                if response.delay and fixture._closing.wait(response.delay):
+                try:
+                    request = _read_request(self)
+                except ValueError:
+                    self.send_error(400)
                     return
-                data = b""
-                self.send_response(response.status)
-                if response.json is not None:
-                    data = jsonlib.dumps(response.json).encode("utf-8")
+                status, data, delay = fixture._answer(request)
+                if delay and fixture._closing.wait(delay):
+                    return
+                self.send_response(status)
+                if data:
                     self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()

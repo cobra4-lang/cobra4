@@ -10,7 +10,7 @@ from evals.harness.tasks import load_task
 from evals.harness.testing import check_python_source, reference_source
 from evals.harness.web import free_port
 from evals.harness.workspace import check_workspace, make_solution, prepare_workspace
-from tests.evals.conftest import REPO, SERVER, UPPER, refuses
+from tests.evals.conftest import REPO, SERVER, UPPER, refuses, write_task
 
 
 def test_prepare_workspace_renders_placeholders_and_wrappers(tmp_tasks, tmp_path):
@@ -218,3 +218,23 @@ def test_check_leaves_no_daemon_behind(tmp_tasks, monkeypatch):
     result = check_python_source("t99_echo", SERVER, root=tmp_tasks)
     assert result.passed, result.failures
     assert refuses(port)
+
+
+def test_defect_of_a_fixture_handler_is_not_a_verdict(tmp_path):
+    check = """
+from evals.harness.api import Expect, FixtureServer
+
+def check(sol):
+    expect = Expect()
+    with FixtureServer(lambda request: request.nothing) as server:
+        outcome = sol.run(env={"API_URL": server.url})
+    expect.equal(outcome.returncode, 0, "exit status")
+    return expect.result()
+"""
+    write_task(tmp_path, "t02_client", check)
+    source = """
+import os, urllib.request
+urllib.request.urlopen(os.environ["API_URL"])
+"""
+    with pytest.raises(RuntimeError, match="checker of t02_client.*nothing"):
+        check_python_source("t02_client", source, root=tmp_path)
