@@ -37,6 +37,14 @@ _ONLY_WHEN_RUN = ("args", "stdin", "stdout")
 _DEVICES = {"con", "prn", "aux", "nul"}
 _DEVICES |= {f"{port}{n}" for port in ("com", "lpt") for n in range(1, 10)}
 
+# How `c4 check` prints a syntax error: the message, then the position.
+_SYNTAX_MESSAGE = re.compile(r"error: (.*)")
+_SYNTAX_POSITION = re.compile(r"  --> .*:(-?\d+):(-?\d+)")
+# How it prints a finding; the identifier and the position may be missing.
+_CHECK_FINDING = re.compile(
+    r"(ERROR|WARNING) (?:\[([^\]]+)\] )?at (?:(\d+):(\d+)|\?:\?): (.*)"
+)
+
 
 class ContractError(ValueError):
     """A contract file that does not follow the format."""
@@ -55,6 +63,23 @@ class ExpectedDiagnostic:
         """Describe the expectation, for the sentences shown to people."""
         code = f" [{self.code}]" if self.code else ""
         return f"{self.severity} at line {self.line}{code} containing {self.text!r}"
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    """One finding printed by ``c4 check``; unknown parts are ``None``."""
+
+    severity: str
+    line: int | None
+    column: int | None
+    code: str | None
+    message: str
+
+    def __str__(self) -> str:
+        """Describe the finding, for the sentences shown to people."""
+        code = f" [{self.code}]" if self.code else ""
+        line = "an unknown line" if self.line is None else f"line {self.line}"
+        return f"{self.severity} at {line}{code}: {self.message}"
 
 
 @dataclass(frozen=True)
@@ -289,3 +314,31 @@ def _parse_finding(path: Path, directive: _Directive) -> ExpectedDiagnostic:
     if match is None or not match[3]:
         raise _mistake(path, directive, f"'{directive.name}' takes LINE [CODE] TEXT")
     return ExpectedDiagnostic(directive.name, int(match[1]), match[2], match[3])
+
+
+# ---------- Running a contract ----------
+
+
+def parse_diagnostics(stdout: str, stderr: str) -> list[Diagnostic]:
+    """Read the findings ``c4 check`` printed, in the order it printed them.
+
+    This is the one place that knows the two layouts of the command: a syntax
+    error is a message followed by an arrow with its position, any other finding
+    is one line that starts with its severity.
+    """
+    found: list[Diagnostic] = []
+    # The message of a syntax error whose position has not been read yet.
+    message: str | None = None
+    for line in [*stdout.split("\n"), *stderr.split("\n")]:
+        if match := _CHECK_FINDING.fullmatch(line):
+            severity, code, row, column, text = match.groups()
+            position = (int(row), int(column)) if row else (None, None)
+            found.append(Diagnostic(severity.lower(), *position, code, text))
+        elif match := _SYNTAX_MESSAGE.fullmatch(line):
+            message = match[1]
+        elif message is not None and (match := _SYNTAX_POSITION.fullmatch(line)):
+            found.append(
+                Diagnostic("error", int(match[1]), int(match[2]), None, message)
+            )
+            message = None
+    return found
