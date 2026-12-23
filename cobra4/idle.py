@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import webbrowser
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -410,16 +411,12 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
 
     action = str(payload.get("action") or "").strip()
     root = Path(cwd).resolve()
-    path = str(payload.get("path") or "").strip()
     if not action:
         return {"ok": False, "error": "missing action"}
-    if not path and action not in {"new_file", "new_dir"}:
-        return {"ok": False, "error": "missing path"}
 
     try:
-        target = _resolve_user_path(path or ".", str(root))
+        target = _resolve_user_path(payload.get("path"), str(root))
         if action in {"new_file", "new_dir"}:
-            target = _resolve_user_path(str(payload.get("path") or ""), str(root))
             if target.exists():
                 return {"ok": False, "error": "target already exists"}
             if action == "new_file":
@@ -442,10 +439,7 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
             return {"ok": True, "path": _project_rel(target, root)}
 
         if action == "rename":
-            new_path = str(payload.get("newPath") or "").strip()
-            if not new_path:
-                return {"ok": False, "error": "missing new path"}
-            destination = _resolve_user_path(new_path, str(root))
+            destination = _resolve_user_path(payload.get("newPath"), str(root))
             if destination.exists():
                 return {"ok": False, "error": "target already exists"}
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -453,11 +447,9 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
             return {"ok": True, "path": _project_rel(destination, root)}
 
         if action == "duplicate":
-            new_path = str(payload.get("newPath") or "").strip()
-            destination = (
-                _resolve_user_path(new_path, str(root))
-                if new_path
-                else _duplicate_path(target)
+            # The automatic name is checked too: a broken link may have it.
+            destination = _resolve_user_path(
+                payload.get("newPath") or str(_duplicate_path(target)), str(root)
             )
             if destination.exists():
                 return {"ok": False, "error": "target already exists"}
@@ -468,7 +460,7 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
                 shutil.copy2(target, destination)
             return {"ok": True, "path": _project_rel(destination, root)}
     except OSError as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": _os_error_text(e)}
 
     return {"ok": False, "error": f"unknown action: {action}"}
 
@@ -1200,6 +1192,9 @@ try {{
 </html>
 """
 
+# Name of a source that the request does not name.
+_SCRATCH_NAME = "idle_scratch.c4"
+
 # How much of an unread request body is discarded after a refusal, and for
 # how many seconds, before the connection is closed.
 _DISCARD_LIMIT = 1024 * 1024
@@ -1370,7 +1365,7 @@ class _IdleHandler(BaseHTTPRequestHandler):
             self._send_bytes(_logo_bytes(), "image/png")
             return
         if parsed.path == "/api/sample":
-            self._send_json({"source": SAMPLE_SOURCE, "path": "idle_scratch.c4"})
+            self._send_json({"source": SAMPLE_SOURCE, "path": _SCRATCH_NAME})
             return
         if parsed.path == "/api/tree":
             self._send_json(project_tree(self.idle_server.cwd))
@@ -1396,17 +1391,23 @@ class _IdleHandler(BaseHTTPRequestHandler):
             return
         parsed = self._target
         payload = self._payload
+        if parsed.path in {"/api/compile", "/api/run", "/api/format"}:
+            try:
+                source_path = self._source_path(payload)
+            except OSError as e:
+                self._send_file_error(e)
+                return
         if parsed.path == "/api/compile":
             result = inspect_source(
                 payload.get("source", ""),
-                source_path=payload.get("path") or "idle_scratch.c4",
+                source_path=source_path,
             )
             self._send_json(result.to_json())
             return
         if parsed.path == "/api/run":
             result = run_source(
                 payload.get("source", ""),
-                source_path=payload.get("path") or "idle_scratch.c4",
+                source_path=source_path,
                 argv=payload.get("argv") or [],
                 cwd=self.idle_server.cwd,
                 timeout=float(payload.get("timeout") or 10),
@@ -1444,7 +1445,7 @@ class _IdleHandler(BaseHTTPRequestHandler):
             self._send_json(
                 format_source(
                     payload.get("source", ""),
-                    source_path=payload.get("path") or "idle_scratch.c4",
+                    source_path=source_path,
                 )
             )
             return
@@ -1477,24 +1478,43 @@ class _IdleHandler(BaseHTTPRequestHandler):
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
+    def _source_path(self, payload: dict[str, Any]) -> str:
+        """Return the project-relative path that labels the source of a request.
+
+        The file is not opened, but its name appears in messages and names the
+        temporary file of a run. An empty path means the scratch file. Raises
+        PermissionError for a path outside the project and for its root.
+        """
+        root = Path(self.idle_server.cwd).resolve()
+        target = _resolve_user_path(payload.get("path") or _SCRATCH_NAME, str(root))
+        if target == root:
+            raise PermissionError("path is the project directory")
+        return _project_rel(target, root)
+
+    def _send_file_error(self, error: OSError) -> None:
+        """Answer a file operation that failed or was refused."""
+        self._send_json({"ok": False, "error": _os_error_text(error)}, status=400)
+
     def _handle_open(self, path: str) -> None:
+        """Send the text of a project file."""
         try:
             target = _resolve_user_path(path, self.idle_server.cwd)
             source = target.read_text(encoding="utf-8")
         except OSError as e:
-            self._send_json({"ok": False, "error": str(e)}, status=400)
+            self._send_file_error(e)
             return
         self._send_json({"ok": True, "source": source, "path": str(target)})
 
     def _handle_save(self, payload: dict[str, Any]) -> None:
-        path = payload.get("path") or "idle_scratch.c4"
+        """Write the source of a request to a project file."""
+        path = payload.get("path", _SCRATCH_NAME)
         source = payload.get("source", "")
         try:
             target = _resolve_user_path(path, self.idle_server.cwd)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source, encoding="utf-8")
         except OSError as e:
-            self._send_json({"ok": False, "error": str(e)}, status=400)
+            self._send_file_error(e)
             return
         self._send_json({"ok": True, "path": str(target)})
 
@@ -1732,11 +1752,84 @@ def main(argv: list[str] | None = None) -> int:
     )
 
 
-def _resolve_user_path(path: str, cwd: str) -> Path:
-    candidate = Path(path).expanduser()
-    if not candidate.is_absolute():
-        candidate = Path(cwd) / candidate
-    return candidate.resolve()
+def _resolve_user_path(path: Any, cwd: str) -> Path:
+    """Return the resolved form of a path that a request names.
+
+    Every path of a request goes through here. A relative path starts at the
+    project directory `cwd`; `~` is an ordinary name. Raises PermissionError,
+    with a fixed text, for anything but a clearly spelled path that leads to
+    the project directory or into it. Use the returned path, not the given one.
+    """
+    root = Path(cwd).resolve()
+    if not isinstance(path, str) or not _is_plain_path(path, root):
+        raise PermissionError(_OUTSIDE_PROJECT)
+    return _confine(root / path, root)
+
+
+_OUTSIDE_PROJECT = "path is outside the project"
+
+
+def _confine(path: Path, root: Path) -> Path:
+    """Follow every link in an absolute path and return where it leads.
+
+    Raises PermissionError unless that is the resolved directory `root` or
+    inside it.
+    """
+    try:
+        resolved = path.resolve()
+        # Windows sees a device in names such as NUL, in any directory.
+        device = os.name == "nt" and os.path.abspath(path).startswith("\\\\.\\")
+    except (OSError, RuntimeError, ValueError):
+        raise PermissionError(_OUTSIDE_PROJECT) from None
+    # Compared exactly, unlike Path.is_relative_to: a Windows directory can
+    # hold names that differ in case only, and resolving restores the case.
+    if device or resolved.parts[: len(root.parts)] != root.parts:
+        raise PermissionError(_OUTSIDE_PROJECT)
+    return resolved
+
+
+def _is_plain_path(path: str, root: Path) -> bool:
+    """Tell whether the spelling of `path` is safe to look up under `root`.
+
+    Refused before any file access: spellings that Windows reads as another
+    file than the one they show, and network paths, whose mere lookup contacts
+    a server. The rules are the same on every system where they can be, so that
+    a project behaves alike on all of them.
+    """
+    windows = os.name == "nt"
+    base = root.as_posix().rstrip("/")
+    spelled = path.replace("\\", "/") if windows else path
+    head, tail = spelled[: len(base)], spelled[len(base) :]
+    same = head.casefold() == base.casefold() if windows else head == base
+    if not (path and same and tail[:1] in {"", "/"}):
+        # Not under the project directory as written, whose own name is not
+        # judged: only a relative path or one with a plain drive may go on.
+        tail = spelled
+        if re.match(r"[A-Za-z]:", spelled):
+            if not windows or spelled[2:3] != "/":
+                return False
+            tail = spelled[2:]
+        if not path or spelled.startswith("//"):
+            return False
+    # A colon names a stream of a file on Windows. Elsewhere a backslash is
+    # part of a name, but it is a separator in a project shared with Windows.
+    if (":" if windows else "\\") in tail:
+        return False
+    if any(unicodedata.category(char) == "Cc" for char in tail):
+        return False
+    # Windows drops dots and spaces at the end of a name.
+    return not any(
+        part.endswith((".", " ")) and part not in {".", ".."}
+        for part in tail.split("/")
+    )
+
+
+def _os_error_text(error: OSError) -> str:
+    """Describe a failed file operation without the path it was tried on."""
+    if isinstance(error, shutil.Error):
+        # Its text lists every file of the copy.
+        return "some files could not be copied"
+    return error.strerror or str(error)
 
 
 @lru_cache(maxsize=1)

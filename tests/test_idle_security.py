@@ -1,4 +1,4 @@
-"""Tests for the gate that every Cobra4 Studio request must pass.
+"""Tests for the request gate and the file access of Cobra4 Studio.
 
 Each test talks to a real server on a free loopback port, because the gate
 works on raw request data (method, headers, query string and body).
@@ -16,11 +16,12 @@ import os
 import re
 import socket
 import stat
+import subprocess
 import threading
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from urllib.request import url2pathname
 
 import pytest
@@ -597,3 +598,323 @@ def test_command_line_forwards_allow_remote(monkeypatch) -> None:
         assert cli.main([command]) == 0
     assert idle.main(["--allow-remote"]) == 0
     assert seen == [True, False, True, False, True]
+
+
+OUTSIDE = {"ok": False, "error": "path is outside the project"}
+NEW_FILE_TEXT = "x = 1\n"
+
+
+def _link_directory(link: Path, target: Path) -> None:
+    """Link to a directory: a junction on Windows, which needs no privilege."""
+    if os.name == "nt":
+        command = ["cmd", "/c", "mklink", "/J", str(link), str(target)]
+        subprocess.run(command, check=True, capture_output=True)
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def _link_file(link: Path, target: Path) -> str:
+    """Link to `target` and return the path, from the link on, that leads to it.
+
+    Without the right to create a symbolic link (the usual case on Windows),
+    the link leads to the directory of the target instead.
+    """
+    try:
+        link.symlink_to(target)
+    except OSError:
+        _link_directory(link, target.parent)
+        return f"{link.name}/{target.name}"
+    return link.name
+
+
+def _files(directory: Path) -> dict[str, bytes | None]:
+    """Return everything below `directory`; only files have a value."""
+    return {
+        str(path.relative_to(directory)): path.read_bytes() if path.is_file() else None
+        for path in directory.rglob("*")
+    }
+
+
+def _uses_of(path: Any) -> list[tuple[str, str, dict[str, Any] | None]]:
+    """Return one request for each place of the API that takes a path.
+
+    The project of the test must contain `a.txt`.
+    """
+    actions = [
+        {"action": action, "path": path}
+        for action in ["new_file", "new_dir", "duplicate", "delete"]
+    ]
+    actions += [
+        {"action": "rename", "path": path, "newPath": "b.txt"},
+        {"action": "rename", "path": "a.txt", "newPath": path},
+        {"action": "duplicate", "path": path, "newPath": "b.txt"},
+    ]
+    if path != "":
+        # Without a new path, a duplicate gets a name chosen by the server.
+        actions.append({"action": "duplicate", "path": "a.txt", "newPath": path})
+    uses: list[tuple[str, str, dict[str, Any] | None]] = [
+        ("POST", "/api/save", {"path": path, "source": NEW_FILE_TEXT}),
+        *(("POST", "/api/file-action", action) for action in actions),
+    ]
+    if isinstance(path, str):
+        uses.insert(0, ("GET", "/api/file?path=" + quote(path), None))
+    if path != "":
+        # Here the path only labels the source, and may be left empty.
+        for route in ["compile", "run", "format"]:
+            uses.append(
+                ("POST", f"/api/{route}", {"path": path, "source": NEW_FILE_TEXT})
+            )
+    return uses
+
+
+def _assert_refused(call, project: Path, path: Any, outside: Path) -> None:
+    """Check that every use of `path` is refused and changes no file."""
+    before = _files(project), _files(outside)
+    for method, route, body in _uses_of(path):
+        status, answer = call(method, route, body=body)
+        assert (status, json.loads(answer)) == (400, OUTSIDE), (route, body)
+        assert (_files(project), _files(outside)) == before, (route, body)
+
+
+@pytest.fixture
+def outside(tmp_path: Path, tmp_path_factory) -> Path:
+    """Fill the project with `a.txt`; return a directory next to it."""
+    (tmp_path / "a.txt").write_text("inside", encoding="utf-8")
+    directory = tmp_path_factory.mktemp("outside").resolve()
+    (directory / "keep.txt").write_text("needle TOP SECRET", encoding="utf-8")
+    return directory
+
+
+@pytest.mark.parametrize("name", ["keep.txt", "new/new.txt"])
+@pytest.mark.parametrize(
+    "spelling", ["absolute", "slashes", "device", "dot-device", "share", "parent"]
+)
+def test_absolute_paths_outside_are_refused(
+    call, tmp_path: Path, outside: Path, spelling: str, name: str
+) -> None:
+    # All of them name a file in the temporary directory of this test.
+    target = outside / name
+    drive, rest = os.path.splitdrive(target)
+    path = {
+        "absolute": str(target),
+        "slashes": target.as_posix(),
+        "device": "\\\\?\\" + str(target),
+        "dot-device": "\\\\.\\" + str(target),
+        "share": f"\\\\127.0.0.1\\{drive[:1] or 'x'}${rest}",
+        "parent": str(tmp_path / ".." / outside.name / name),
+    }[spelling]
+    _assert_refused(call, tmp_path, path, outside)
+    if spelling in {"device", "dot-device", "share"}:
+        _assert_refused(call, tmp_path, path.replace("\\", "/"), outside)
+
+
+def test_share_is_refused_before_it_is_contacted(monkeypatch, tmp_path: Path) -> None:
+    def fail(*args: Any) -> None:
+        """Fail the test instead of letting the system look up a server."""
+        pytest.fail("the path must not be looked up")
+
+    monkeypatch.setattr(idle, "_confine", fail)
+    for path in ["\\\\server.invalid\\share\\x", "//server.invalid/share/x", "//x"]:
+        with pytest.raises(PermissionError, match="^path is outside the project$"):
+            idle._resolve_user_path(path, str(tmp_path))
+
+
+def test_drive_relative_path_is_refused(call, tmp_path: Path, outside: Path) -> None:
+    # The drive of the project, so that the name could only mean a file in it.
+    drive = os.path.splitdrive(tmp_path)[0] or "C:"
+    for path in [f"{drive}a.txt", f"{drive}new.txt", drive]:
+        _assert_refused(call, tmp_path, path, outside)
+
+
+@pytest.mark.parametrize("name", ["keep.txt", "new.txt"])
+def test_parent_traversal_is_refused(
+    call, tmp_path: Path, outside: Path, name: str
+) -> None:
+    up = os.path.relpath(outside, tmp_path.resolve()).replace("\\", "/")
+    assert up.startswith("../")
+    for path in [f"{up}/{name}", f"./{up}/{name}", f"no/../{up}/{name}"]:
+        _assert_refused(call, tmp_path, path, outside)
+        _assert_refused(call, tmp_path, path.replace("/", "\\"), outside)
+
+
+def test_directory_link_out_of_the_project_is_refused(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    (outside / "sub").mkdir()
+    _link_directory(tmp_path / "link", outside)
+    for path in ["link", "link/keep.txt", "link/new.txt", "link/sub", "link/no/new"]:
+        _assert_refused(call, tmp_path, path, outside)
+    assert (tmp_path / "link").exists()
+
+
+def test_link_to_a_missing_directory_outside_is_refused(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    (outside / "gone").mkdir()
+    _link_directory(tmp_path / "link", outside / "gone")
+    (outside / "gone").rmdir()
+    for path in ["link", "link/new.txt"]:
+        _assert_refused(call, tmp_path, path, outside)
+
+
+def test_file_link_out_of_the_project_is_refused(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    path = _link_file(tmp_path / "link.txt", outside / "keep.txt")
+    _assert_refused(call, tmp_path, path, outside)
+
+
+def test_home_directory_is_not_expanded(
+    call, monkeypatch, tmp_path: Path, outside: Path
+) -> None:
+    home = outside / "me"
+    for directory in [home, outside / "other"]:
+        directory.mkdir()
+        (directory / "x.txt").write_text("TOP SECRET", encoding="utf-8")
+    for variable in ["HOME", "USERPROFILE"]:
+        monkeypatch.setenv(variable, str(home))
+    monkeypatch.setenv("USERNAME", "me")
+    before = _files(outside)
+    for name in ["~", "~other"]:
+        # The name is that of an ordinary directory, which does not exist yet.
+        status, body = call("GET", f"/api/file?path={name}/x.txt")
+        assert status == 400 and b"SECRET" not in body
+        body = {"path": f"{name}/x.txt", "source": "mine"}
+        assert call("POST", "/api/save", body=body)[0] == 200
+        assert (tmp_path / name / "x.txt").read_text(encoding="utf-8") == "mine"
+        action = {"action": "delete", "path": name}
+        assert call("POST", "/api/file-action", body=action)[0] == 200
+        assert not (tmp_path / name).exists()
+    assert _files(outside) == before
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["a.txt\0", "a\n.txt", "\x1f", "a\x7f", "a\x85b"]
+    + ["a.txt.", "a.txt ", "a.txt. .", "...", "new./b.txt", "new /b.txt", ".. /a", " "]
+    + ["", None, 7, ["a.txt"]],
+)
+def test_ambiguous_and_empty_names_are_refused(
+    call, tmp_path: Path, outside: Path, path: Any
+) -> None:
+    if path is None:
+        # A missing path is refused where a file must be named.
+        assert call("GET", "/api/file")[0] == 400
+        for body in [{"action": "delete"}, {"action": "rename", "path": "a.txt"}]:
+            status, answer = call("POST", "/api/file-action", body=body)
+            assert (status, json.loads(answer)) == (400, OUTSIDE)
+        assert (tmp_path / "a.txt").exists()
+        return
+    _assert_refused(call, tmp_path, path, outside)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="ordinary file names elsewhere")
+def test_windows_streams_and_devices_are_refused(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    for path in ["a.txt:x", "a.txt::$DATA", "NUL", "new/nul", "new::$INDEX_ALLOCATION"]:
+        _assert_refused(call, tmp_path, path, outside)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="no network paths elsewhere")
+def test_project_on_a_share_accepts_its_own_paths() -> None:
+    root = PureWindowsPath("//server/share/project")
+    for path in ["//server/share/project/a", "\\\\SERVER\\share\\project\\a", "a"]:
+        assert idle._is_plain_path(path, root)
+    for path in ["//server/share/project2/a", "//server/other/a", "//server/share"]:
+        assert not idle._is_plain_path(path, root)
+
+
+def test_terminal_ignores_a_directory_in_the_request(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    before = _files(outside)
+    body = {"command": "echo x> made.txt", "cwd": str(outside), "path": str(outside)}
+    assert call("POST", "/api/terminal", body=body)[0] == 200
+    assert (tmp_path / "made.txt").exists() and _files(outside) == before
+
+
+def test_only_the_exact_project_directory_counts(monkeypatch, tmp_path: Path) -> None:
+    # Windows can hold directories whose names differ in case only.
+    root = (tmp_path / "project").resolve()
+    other = root.with_name("PROJECT") / "a.txt"
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: other)
+    with pytest.raises(PermissionError):
+        idle._confine(root / "a.txt", root)
+
+
+def test_project_root_is_never_changed(call, tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.txt").write_text("inside", encoding="utf-8")
+    _link_directory(tmp_path / "self", tmp_path)
+    spellings = [".", "./", "sub/..", "sub/../", str(tmp_path), "self"]
+    for path in spellings:
+        requests = [
+            ("/api/file-action", {"action": "delete", "path": path}),
+            ("/api/file-action", {"action": "new_file", "path": path}),
+            ("/api/file-action", {"action": "new_dir", "path": path}),
+            ("/api/file-action", {"action": "duplicate", "path": path}),
+            ("/api/file-action", {"action": "rename", "path": path, "newPath": "b"}),
+            ("/api/file-action", {"action": "rename", "path": "sub", "newPath": path}),
+            ("/api/save", {"path": path, "source": ""}),
+            ("/api/run", {"path": path, "source": ""}),
+        ]
+        for route, body in requests:
+            assert call("POST", route, body=body)[0] == 400, (route, body)
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["self", "sub"]
+    assert (tmp_path / "sub" / "a.txt").read_text(encoding="utf-8") == "inside"
+
+
+@pytest.mark.parametrize(
+    "name", ["a.c4", "src/deep/a.c4", "with space.c4", "citt\u00e0 \u65e5.c4", ".env"]
+)
+def test_files_of_the_project_keep_working(call, tmp_path: Path, name: str) -> None:
+    """Save, open, rename and delete the way the page does."""
+    root = tmp_path.resolve()
+    save = {"path": name, "source": NEW_FILE_TEXT}
+    status, answer = call("POST", "/api/save", body=save)
+    # The page keeps the absolute path of the answer for its next requests.
+    absolute = json.loads(answer)["path"]
+    assert status == 200 and Path(absolute) == root / name
+    spellings = [name, absolute, f"src/../{name}", str(tmp_path / name)]
+    if os.name == "nt":
+        spellings += [name.replace("/", "\\"), absolute.replace("\\", "/")]
+        spellings += [absolute.upper(), absolute.lower()]
+    for path in spellings:
+        status, answer = call("GET", "/api/file?path=" + quote(path))
+        assert status == 200, path
+        assert json.loads(answer) == {
+            "ok": True,
+            "source": NEW_FILE_TEXT,
+            "path": absolute,
+        }
+        for route in ["compile", "format"]:
+            assert call("POST", f"/api/{route}", body={**save, "path": path})[0] == 200
+    assert call("POST", "/api/save", body={"path": absolute, "source": "y"})[0] == 200
+    assert (root / name).read_text(encoding="utf-8") == "y"
+
+    for action, answered in [
+        ({"action": "rename", "path": name, "newPath": f"to/{name}"}, f"to/{name}"),
+        ({"action": "duplicate", "path": f"to/{name}", "newPath": "b"}, "b"),
+        ({"action": "delete", "path": "b"}, "b"),
+        ({"action": "delete", "path": f"to/{name}"}, f"to/{name}"),
+    ]:
+        status, answer = call("POST", "/api/file-action", body=action)
+        assert (status, json.loads(answer)) == (200, {"ok": True, "path": answered})
+    assert not [value for value in _files(root).values() if value is not None]
+
+
+def test_run_takes_a_path_of_the_project(call, tmp_path: Path) -> None:
+    for path in ["src/main.c4", str(tmp_path / "main.c4"), ""]:
+        body = {"path": path, "source": 'print("hi")\n'}
+        status, answer = call("POST", "/api/run", body=body)
+        assert status == 200 and json.loads(answer)["stdout"].strip() == "hi"
+    assert _files(tmp_path) == {}
+
+
+def test_error_of_a_file_does_not_repeat_the_resolved_path(
+    call, tmp_path: Path
+) -> None:
+    status, answer = call("GET", "/api/file?path=missing.c4")
+    assert status == 400 and tmp_path.name.encode() not in answer
+    assert json.loads(answer)["error"] != OUTSIDE["error"]
