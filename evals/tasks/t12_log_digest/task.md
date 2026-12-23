@@ -3,6 +3,7 @@
 Write a program in `{{SOLUTION_FILE}}` that reads `app.log` and writes
 `digest.json`. It is started with `{{RUN}}` in the directory that holds
 `app.log`, and must exit with status 0.
+A run that takes more than 10 seconds fails.
 
 ## Input
 
@@ -38,12 +39,13 @@ Entries are not in time order.
 - `top_error_components`: a list of at most three objects with the keys
   `component` and `errors` (its number of `ERROR` entries), for the components
   with the most `ERROR` entries: most errors first, equal numbers by component
-  name, compared by Unicode code point (upper case before lower case).
+  name, compared by Unicode code point (`A`-`Z` before `a`-`z`, and `Z`
+  before `É`).
   Component names are kept as written. Components without an `ERROR` entry
   are not listed.
 - `error_messages`: the messages of the `ERROR` entries, each with every run
   of digits `0`-`9` replaced by `<n>`; then without duplicates, and sorted by
-  Unicode code point (so upper case comes before lower case).
+  Unicode code point (`A`-`Z` before `a`-`z`, and `Z` before `É`).
 
 ## Example
 

@@ -120,3 +120,20 @@ def test_parsing_every_field_loosely_fails():
 def test_checking_only_the_length_of_a_timestamp_fails():
     found = failures_with((STAMP, r"(\S{10}T\S{8}Z)"))
     assert "malformed" in found
+
+
+def test_sorting_every_capital_first_fails():
+    found = failures_with(
+        (
+            "sorted(messages)",
+            "sorted(messages, key=lambda text: (not text[0].isupper(), text))",
+        )
+    )
+    assert "error_messages" in found
+
+
+def test_a_run_that_hangs_skips_the_second_log():
+    found = failures_with(
+        ("def main():", "def main():\n    __import__('time').sleep(60)")
+    )
+    assert "second log, not run" in found
