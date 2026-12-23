@@ -10,7 +10,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
-import shlex
 import subprocess
 import sys
 import threading
@@ -121,41 +120,50 @@ def test_secret_is_blocked_outside_secret() -> None:
             secret("does-not-exist")
 
 
-def _print_one_command() -> str:
-    """The command line of a program that prints 1, as one string for `run`.
+@pytest.fixture
+def python_name(monkeypatch) -> str:
+    """The file name of the running interpreter, made reachable through PATH.
 
-    A string is split with the rules of the platform: only the POSIX ones
-    remove the quotes that protect a path.
+    It is the one program every machine that runs the tests has. Its full path
+    may contain spaces, which a command given as one string would be split at.
+    Child processes inherit the changed PATH.
     """
-    if os.name == "nt":
-        return f"{sys.executable} -c print(1)"
-    return shlex.join([sys.executable, "-c", "print(1)"])
+    folder, name = os.path.split(sys.executable)
+    search_path = os.environ.get("PATH", os.defpath)
+    monkeypatch.setenv("PATH", folder + os.pathsep + search_path)
+    return name
 
 
-def test_run_is_blocked_outside_proc() -> None:
+@pytest.fixture
+def print_one(python_name: str) -> str:
+    """The command line of a program that prints 1, as one string for `run`."""
+    return f"{python_name} -c print(1)"
+
+
+def test_run_is_blocked_outside_proc(print_one: str) -> None:
     """`run` starts a process, so a sandbox without `proc` stops it."""
     with with_effects("fs"):
         with pytest.raises(EffectViolation, match="'proc'"):
-            run(_print_one_command())
+            run(print_one)
 
 
-def test_run_works_inside_proc_sandbox() -> None:
+def test_run_works_inside_proc_sandbox(print_one: str) -> None:
     """The `proc` effect alone is enough to run a local program."""
     with with_effects("proc"):
-        result = run(_print_one_command())
+        result = run(print_one)
     assert result.ok, result.stderr
     assert result.stdout.strip() == "1"
 
 
-def test_run_takes_no_host() -> None:
+def test_run_takes_no_host(print_one: str) -> None:
     """Commands run on this machine only: there is no `host` to give."""
     with pytest.raises(TypeError, match="host"):
-        run(_print_one_command(), host="web1")
+        run(print_one, host="web1")
 
 
-def test_command_result_has_no_host() -> None:
+def test_command_result_has_no_host(print_one: str) -> None:
     """The result describes the command and its outcome, not a machine."""
-    result = run(_print_one_command())
+    result = run(print_one)
     assert not hasattr(result, "host")
     assert {f.name for f in dataclasses.fields(result)} == {
         "cmd",
@@ -209,9 +217,9 @@ def test_e2e_sandbox_violation_can_be_caught(tmp_path: Path) -> None:
     assert not (tmp_path / "x.json").exists()
 
 
-def test_e2e_run_needs_the_proc_effect(tmp_path: Path) -> None:
+def test_e2e_run_needs_the_proc_effect(tmp_path: Path, print_one: str) -> None:
     """In a program, `sandbox [fs]` stops `run` and `sandbox [proc]` lets it go."""
-    command = json.dumps(_print_one_command())
+    command = json.dumps(print_one)
     src = (
         "sandbox [fs] {\n"
         "    try {\n"

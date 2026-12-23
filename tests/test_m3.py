@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -13,11 +14,17 @@ from cobra4.runtime import process, secrets
 # ---------- Commands ----------
 
 
-def test_run_local():
-    """`run` starts a program of this machine and captures its output."""
-    result = process.run("echo cobra4-test")
-    assert result.ok
-    assert "cobra4-test" in result.stdout
+def test_run_local(monkeypatch):
+    """`run` starts a program of this machine and returns its output and status."""
+    # The one program that is surely here is the running interpreter. It is
+    # found through PATH by its file name, because its folder may have a space.
+    folder, name = os.path.split(sys.executable)
+    search_path = os.environ.get("PATH", os.defpath)
+    monkeypatch.setenv("PATH", folder + os.pathsep + search_path)
+    result = process.run(f"{name} -c print(6*7)")
+    assert result.ok, result.stderr
+    assert result.returncode == 0
+    assert result.stdout.strip() == "42"
 
 
 # ---------- Secrets ----------

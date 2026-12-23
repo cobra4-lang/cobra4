@@ -163,7 +163,21 @@ def test_review_5_dispatch_analysis_quiet_when_priorities_differ():
 # ---------- #6: run(shell=True) is opt-in ----------
 
 
-def _redirecting_command(folder: Path) -> str:
+@pytest.fixture
+def python_name(monkeypatch) -> str:
+    """The file name of the running interpreter, made reachable through PATH.
+
+    It is the one program every machine that runs the tests has. Its full path
+    may contain spaces, which a command given as one string would be split at.
+    Child processes inherit the changed PATH.
+    """
+    folder, name = os.path.split(sys.executable)
+    search_path = os.environ.get("PATH", os.defpath)
+    monkeypatch.setenv("PATH", folder + os.pathsep + search_path)
+    return name
+
+
+def _redirecting_command(python_name: str, folder: Path) -> str:
     """Write a script that prints its arguments into `folder`, and return a
     command line that runs it with `> redirected.txt` at the end.
 
@@ -174,17 +188,15 @@ def _redirecting_command(folder: Path) -> str:
     (folder / "show_args.py").write_text(
         "import sys\nprint(sys.argv[1:])\n", encoding="utf-8"
     )
-    # Only the POSIX splitting rules remove quotes around a path.
-    python = sys.executable if os.name == "nt" else shlex.quote(sys.executable)
-    return f"{python} show_args.py a > redirected.txt"
+    return f"{python_name} show_args.py a > redirected.txt"
 
 
-def test_review_6_run_local_default_no_shell(tmp_path, monkeypatch):
+def test_review_6_run_local_default_no_shell(tmp_path, monkeypatch, python_name):
     """Default exec MUST split argv; shell metacharacters stay literal."""
     from cobra4.runtime.process import _run_local, run
 
     monkeypatch.chdir(tmp_path)
-    command = _redirecting_command(tmp_path)
+    command = _redirecting_command(python_name, tmp_path)
     for runner in (_run_local, run):
         result = runner(command)
         assert result.ok, result.stderr
@@ -195,7 +207,7 @@ def test_review_6_run_local_default_no_shell(tmp_path, monkeypatch):
     assert not (tmp_path / "redirected.txt").exists()
 
 
-def test_review_6_run_local_shell_opt_in(tmp_path, monkeypatch):
+def test_review_6_run_local_shell_opt_in(tmp_path, monkeypatch, python_name):
     """shell=True still works for users who want shell features."""
     from cobra4.runtime.process import _run_local, run
 
@@ -208,7 +220,7 @@ def test_review_6_run_local_shell_opt_in(tmp_path, monkeypatch):
 
     # The command that stays literal without a shell is a redirection with one.
     monkeypatch.chdir(tmp_path)
-    result = run(_redirecting_command(tmp_path), shell=True)
+    result = run(_redirecting_command(python_name, tmp_path), shell=True)
     assert result.ok, result.stderr
     assert result.stdout == ""
     redirected = (tmp_path / "redirected.txt").read_text(encoding="utf-8")
