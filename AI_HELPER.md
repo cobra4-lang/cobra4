@@ -1070,7 +1070,9 @@ users = sql {
 
 ### 8.2 Tooling è plugin-aware
 
-- `c4 fmt` preserva `lang use` e i blocchi plugin verbatim.
+- `c4 fmt` preserva `lang use` e i blocchi plugin verbatim. Un file che
+  contiene un commento resta invariato e il comando esce con stato 1
+  (vedi "Formatting" in `docs/tooling/cli.md`).
 - `c4 check` non flagga i builtin del plugin (es. `sql_run`) come undefined.
 - `c4 run`/`c4 build` applicano il preprocessing prima di parser.
 
@@ -1129,7 +1131,9 @@ c4 run src/main.c4 --watch               # re-run on file change
 c4 studio                                # IDE browser: edit/run/lint/Python generato/grafo
 c4 check src/main.c4 --strict            # tipi + linting plugin-aware
 c4 doctor                                # verifica install locale, progetto, extras, plugin
-c4 fmt src/main.c4 -w                    # format in-place, preserva plugin syntax
+c4 fmt src/main.c4 -w                    # format in-place, preserva plugin syntax;
+                                         # file con commenti: invariato, stato 1
+                                         # (vedi docs/tooling/cli.md, "Formatting")
 c4 repl                                  # REPL multilinea con history + tab
 c4 doc src/main.c4                       # markdown da docstring
 c4 doc src/main.c4 --html -o docs/main.html

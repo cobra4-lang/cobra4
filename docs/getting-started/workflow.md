@@ -36,6 +36,10 @@ c4 run src/main.c4
 c4 test
 ```
 
+`c4 fmt` leaves a file that has a comment unchanged and exits with status
+`1`. This includes the `src/main.c4` that each template creates; see
+[Formatting](../tooling/cli.md#formatting).
+
 Use `c4 run FILE --watch` while iterating on one entry point. Use
 `c4 studio` when you want the project tree, snippets, terminal, graph,
 and generated Python/source-map view in one place.
