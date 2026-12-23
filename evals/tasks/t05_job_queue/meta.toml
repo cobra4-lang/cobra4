@@ -1,0 +1,6 @@
+# Exam task: an HTTP service that accepts jobs and works in the background.
+id = "t05_job_queue"
+title = "Job queue behind an HTTP service"
+kind = "home"
+mode = "daemon"
+needs_port = true
