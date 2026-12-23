@@ -12,7 +12,7 @@ Style:
 Output is deterministic; running ``c4 fmt`` twice is a no-op.
 
 Tools call ``format_source_safely``: it refuses, instead of returning a
-text that is no longer the same program or that lost a comment.
+text that differs from the source in more than spacing.
 """
 
 from __future__ import annotations
@@ -21,9 +21,12 @@ import re
 from dataclasses import dataclass, field, fields
 from typing import Optional
 
+from lark.exceptions import LarkError
+
 from cobra4 import ast_nodes as N
-from cobra4.lexer import get_parser
-from cobra4.parser import ParseError, parse
+from cobra4.lexer import get_parser, tokenize
+from cobra4.parser import parse
+from cobra4.plugins.api import LanguagePlugin
 from cobra4.plugins.loader import _LANG_USE_RE, preserve_plugin_constructs
 
 
@@ -78,15 +81,17 @@ class _Program:
     module: N.Module
     directives: list[str]  # leading `lang use NAME` lines
     constructs: list[tuple[str, str]]  # (placeholder, plugin construct)
-    comments: list[str]
+    text: str  # the source with placeholders and without directives
+    rewritten_by: Optional[str]  # plugin whose syntax did not survive in `text`
 
 
 def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
     """Format ``source``, or refuse when the result is not the same program.
 
-    ``format_module`` works from the syntax tree, which has no comments and
-    no redundant syntax, so its output can differ from what was written.
-    The finished text is therefore read again and compared with the input.
+    ``format_module`` works from the syntax tree, which has no comments, no
+    redundant syntax and only the parsed value of a literal, so its output
+    can differ from what was written. The finished text is therefore read
+    again and compared with the input: only spacing may change.
 
     Raises ``ParseError`` when ``source`` does not parse, ``ValueError``
     when it asks for an unknown language plugin and ``FormatRefused`` when
@@ -94,7 +99,11 @@ def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
     """
     before = _read_program(source, source_path)
 
-    formatted = format_module(before.module)
+    try:
+        formatted = format_module(before.module)
+    except Exception:
+        # Whatever went wrong in there, no text came out that could be used.
+        raise FormatRefused("the formatter could not print this program") from None
     # Undo the replacements last to first: a construct found later can hold
     # the placeholder of an earlier one, and placeholder 1 is a prefix of
     # placeholder 10.
@@ -105,17 +114,26 @@ def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
 
     try:
         after = _read_program(formatted, source_path)
-    except (ParseError, ValueError):
+    except Exception:
+        # A result that cannot be read back, for any reason, proves nothing.
         raise FormatRefused("the result does not parse") from None
+    if before.rewritten_by is not None:
+        raise FormatRefused(
+            "the formatter cannot keep the syntax of the plugin "
+            f'"{before.rewritten_by}"'
+        )
     if (
         not _same_tree(before.module, after.module)
         or before.directives != after.directives
         or before.constructs != after.constructs
     ):
         raise FormatRefused("the result would compute something different")
-    if before.comments != after.comments:
+    if not _same_tokens(before.text, after.text):
+        raise FormatRefused("the result would change the code, not only its spacing")
+    comments, kept = _comments(before.text), _comments(after.text)
+    if comments != kept:
         # The formatter never writes a comment, so a difference is a loss.
-        lost = len(before.comments) - len(after.comments)
+        lost = len(comments) - len(kept)
         raise FormatRefused(f"{lost} comment(s) would be lost")
     return formatted
 
@@ -123,11 +141,11 @@ def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
 def _read_program(source: str, source_path: str) -> _Program:
     """Parse ``source`` with its plugin constructs replaced by placeholders.
 
-    Comments are collected from the text with placeholders, so a ``#``
-    inside a plugin construct is not taken for a comment.
+    Tokens and comments are later compared on the text with placeholders,
+    so a ``#`` inside a plugin construct is not taken for a comment.
     """
-    directives, header = _split_header(source)
-    body, constructs, _plugins = preserve_plugin_constructs(source)
+    directives, header, original_body = _split_header(source)
+    body, constructs, plugins = preserve_plugin_constructs(source)
     # `body` starts at the first statement. Putting the header back keeps
     # its comments in view and the line numbers of parse errors right.
     text = header + body
@@ -135,12 +153,29 @@ def _read_program(source: str, source_path: str) -> _Program:
         module=parse(text, source_path=source_path),
         directives=directives,
         constructs=constructs,
-        comments=_comments(text),
+        text=text,
+        rewritten_by=_rewriting_plugin(original_body, plugins),
     )
 
 
-def _split_header(source: str) -> tuple[list[str], str]:
-    """Return the leading ``lang use`` lines and the text above the body.
+def _rewriting_plugin(body: str, plugins: list[LanguagePlugin]) -> Optional[str]:
+    """Return the first plugin that expands its syntax in ``body``, if any.
+
+    ``preserve_plugin_constructs`` runs the source rewriting of a plugin
+    that cannot preserve its constructs, and does not report it. The same
+    steps are repeated here to see whether that changed anything. When it
+    did not, the text with placeholders is still what the user wrote.
+    """
+    for plugin in plugins:
+        if plugin.preserve_for_format is not None:
+            body, _constructs = plugin.preserve_for_format(body)
+        elif plugin.transform_source(body) != body:
+            return plugin.name
+    return None
+
+
+def _split_header(source: str) -> tuple[list[str], str, str]:
+    """Return the leading ``lang use`` lines, the text above the body, the body.
 
     The header ends where ``preserve_plugin_constructs`` starts the body.
     Directives are blanked in the returned text, because the grammar does
@@ -148,7 +183,8 @@ def _split_header(source: str) -> tuple[list[str], str]:
     """
     directives: list[str] = []
     header: list[str] = []
-    for line in source.splitlines(keepends=True):
+    lines = source.splitlines(keepends=True)
+    for line in lines:
         stripped = line.strip()
         if _LANG_USE_RE.match(line.rstrip("\n")):
             directives.append(stripped)
@@ -157,7 +193,24 @@ def _split_header(source: str) -> tuple[list[str], str]:
             header.append(line)
         else:
             break
-    return directives, "".join(header)
+    # Every header line gave one entry, so the body starts right after them.
+    return directives, "".join(header), "".join(lines[len(header) :])
+
+
+def _same_tokens(left: str, right: str) -> bool:
+    """Tell whether two texts differ only in spacing, line breaks and comments.
+
+    The lexer already leaves out blanks and comments. A text it rejects
+    counts as different, because nothing can be shown about it.
+    """
+    try:
+        sides = [
+            [(t.type, str(t)) for t in tokenize(text) if t.type != "_NL"]
+            for text in (left, right)
+        ]
+    except LarkError:
+        return False
+    return sides[0] == sides[1]
 
 
 def _comments(text: str) -> list[str]:

@@ -11,10 +11,12 @@ import io
 import json
 
 import pytest
+from lark.exceptions import LexError
 
 from cobra4 import cli, idle
 from cobra4.parser import ParseError
-from cobra4.tools.fmt import FormatRefused, format_source_safely
+from cobra4.tools import fmt
+from cobra4.tools.fmt import FormatRefused, _comments, format_source_safely
 from cobra4.tools.lsp import _Server, _Writer
 
 # ---------- the entry point ----------
@@ -78,6 +80,7 @@ def test_hash_inside_a_string_is_not_a_comment():
         '"a # b"',
         '"""a # b"""',
         "'''a # b'''",
+        '"""a\n# b"""',
         'r"a # b"',
         "r'a # b'",
         '"{x} # b"',
@@ -88,10 +91,51 @@ def test_hash_inside_a_string_is_not_a_comment():
 )
 def test_hash_inside_every_string_form(literal):
     """No string form of the language hides or invents a comment."""
-    assert " # b" in format_source_safely(f"x = 1\ns = {literal}\n")
-    # The same literal followed by a real comment: exactly one is counted.
-    with pytest.raises(FormatRefused, match=r"^1 comment"):
-        format_source_safely(f"x = 1\ns = {literal} # real\n")
+    assert _comments(f"x = 1\ns = {literal}\n") == []
+    assert _comments(f"x = 1\ns = {literal} # real\n") == ["# real"]
+
+
+@pytest.mark.parametrize("literal", ['"a # b"', 'r"a # b"', '"{x} # b"', r'"\" # b"'])
+def test_strings_the_formatter_writes_as_they_were(literal):
+    """These string forms come back unchanged, so they are accepted."""
+    source = f"x = 1\ns = {literal}\n"
+    assert format_source_safely(source) == source
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "n = 12345678901234567890123\n",  # digits beyond float precision
+        "t = (1,)\n",  # read by the parser as a plain 1
+        "x = 1.50\n",
+        "s = 'single'\n",
+        "a = (1 * 2) + 3\n",  # redundant parentheses
+        "f(a, b,)\n",  # trailing comma
+    ],
+)
+def test_refuses_when_more_than_spacing_would_change(source):
+    """The same syntax tree is not enough: the tokens must match too."""
+    with pytest.raises(FormatRefused) as info:
+        format_source_safely(source)
+    assert str(info.value) == "the result would change the code, not only its spacing"
+
+
+def test_refuses_when_the_program_cannot_be_tokenized(monkeypatch):
+    """Without tokens there is no proof that only spacing changed."""
+
+    def fail(_text):
+        """Stand in for a lexer that rejects the text."""
+        raise LexError("unreadable")
+
+    monkeypatch.setattr(fmt, "tokenize", fail)
+    with pytest.raises(FormatRefused, match="not only its spacing"):
+        format_source_safely("x = 1\n")
+
+
+def test_token_reason_comes_before_the_comment_reason():
+    """The first reason found is the one reported."""
+    with pytest.raises(FormatRefused, match="not only its spacing"):
+        format_source_safely("t = (1,)  # note\n")
 
 
 def test_formats_a_program_it_can_reproduce():
@@ -140,6 +184,28 @@ def test_construct_of_one_plugin_inside_another_is_restored():
     assert format_source_safely(source) == source
 
 
+@pytest.mark.parametrize(
+    "plugin, body",
+    [
+        ("prom", "metric counter hits\n"),
+        ("graphql", 'd = graphql"""type A { x: ID }"""\n'),
+    ],
+)
+def test_refuses_when_a_plugin_cannot_keep_its_syntax(plugin, body):
+    """Expanded plugin syntax must not be written back to the file."""
+    with pytest.raises(FormatRefused) as info:
+        format_source_safely(f"lang use {plugin}\n\n{body}")
+    assert str(info.value) == (
+        f'the formatter cannot keep the syntax of the plugin "{plugin}"'
+    )
+
+
+def test_formats_when_the_plugin_syntax_is_not_used():
+    """The directive alone is no reason to refuse."""
+    out = format_source_safely("lang use prom\n\nx=1\n")
+    assert out == "lang use prom\n\nx = 1\n"
+
+
 # ---------- c4 fmt ----------
 
 
@@ -153,6 +219,26 @@ def test_cli_write_leaves_the_file_untouched_on_refusal(tmp_path):
     assert rc == 1
     assert f.read_text(encoding="utf-8") == original
     assert f.read_bytes() == before
+
+
+def test_cli_write_keeps_the_digits_of_a_large_integer(tmp_path):
+    """The parser rounds this number; the file must keep what was written."""
+    f = tmp_path / "p.c4"
+    f.write_text("n = 12345678901234567890123\n", encoding="utf-8")
+    before = f.read_bytes()
+    assert cli.main(["fmt", "-w", str(f)]) == 1
+    assert f.read_bytes() == before
+
+
+def test_cli_reports_a_program_that_cannot_be_printed(tmp_path, capsys):
+    """An error inside the formatter is a refusal, not a traceback."""
+    f = tmp_path / "p.c4"
+    f.write_text("n = " + "1" * 400 + "\n", encoding="utf-8")
+    assert cli.main(["fmt", str(f)]) == 1
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert "the formatter could not print this program" in out.err
+    assert "Traceback" not in out.err
 
 
 def test_cli_without_write_prints_nothing_on_refusal(tmp_path, capsys):
