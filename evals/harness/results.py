@@ -96,7 +96,7 @@ class _Arm:
 
     passed: int
     total: int
-    tokens: float | None  # median over the runs that passed
+    tokens: float | None  # median over the passed runs, if all were measured
 
     @property
     def solved(self) -> bool:
@@ -116,7 +116,11 @@ def _sum_up(records: Iterable[RunRecord]) -> _Arm:
     runs = list(records)
     passed = [run for run in runs if run.passed]
     sizes = [run.tokens for run in passed if run.tokens is not None]
-    return _Arm(len(passed), len(runs), median(sizes) if sizes else None)
+    return _Arm(
+        len(passed),
+        len(runs),
+        median(sizes) if sizes and len(sizes) == len(passed) else None,
+    )
 
 
 def _table(rows: Iterable[list[str]]) -> list[str]:
@@ -127,16 +131,20 @@ def _table(rows: Iterable[list[str]]) -> list[str]:
 
 
 def _gate(
-    records: list[RunRecord], solved: int, home: tuple[float, float]
+    records: list[RunRecord], solved: int, home: tuple[float, float], complete: bool
 ) -> list[str]:
-    """Return the lines on the three conditions for a release."""
+    """Return the lines on the three conditions for a release.
+
+    ``home`` holds the tokens of both arms; it decides nothing unless it is
+    ``complete``, with every task that belongs in it.
+    """
     failed = [run for run in records if run.lang == "cobra4" and not run.passed]
     ours = sum(run.triage in TRIAGE[:3] for run in failed)
     open_ = sum(not run.triage for run in failed)
     first = "not met" if ours else "undecided" if open_ else "met"
     second = "met" if solved >= _NEEDED else "not met"
     third = "undecided"
-    if all(home):
+    if complete and all(home):
         third = "smaller" if home[0] < home[1] else "not smaller"
     return [
         f"1. Failed cobra4 runs attributable to cobra4: {ours}, "
@@ -157,6 +165,7 @@ def render_report(exam_dir: Path) -> str:
     rows = [heading]
     solved = {key: 0 for key, _title in _ARMS}
     counted, totals = 0, [0.0, 0.0]
+    unmeasured: list[str] = []
     kinds = {record.task: record.kind for record in records}
     for task, kind in sorted(kinds.items()):
         arms = [
@@ -166,11 +175,15 @@ def render_report(exam_dir: Path) -> str:
         rows.append([task, kind, *arms[0].cells(), *arms[1].cells()])
         for (key, _title), arm in zip(_ARMS, arms):
             solved[key] += arm.solved
-        # Sizes compare only where both programs work and were measured.
-        sizes = [arm.tokens for arm in arms if arm.solved and arm.tokens is not None]
-        if kind == "home" and len(sizes) == 2:
+        # Sizes compare only where both programs work.
+        if kind != "home" or not all(arm.solved for arm in arms):
+            continue
+        sizes = [arm.tokens for arm in arms if arm.tokens is not None]
+        if len(sizes) == len(arms):
             counted += 1
             totals = [total + size for total, size in zip(totals, sizes)]
+        else:
+            unmeasured.append(task)
 
     exams = ", ".join(sorted({record.exam for record in records}))
     models = ", ".join(sorted({record.model for record in records}))
@@ -184,12 +197,14 @@ def render_report(exam_dir: Path) -> str:
         "",
         f"- Tasks solved, of {len(kinds)}: "
         f"cobra4 {solved['cobra4']}, Python {solved['python']}.",
-        f"- Tokens over the {counted} home tasks solved in both arms: "
+        f"- Tokens over the {counted} home tasks solved and measured in both arms: "
         f"cobra4 {totals[0]:g}, Python {totals[1]:g}.",
+        "- Solved in both arms but not measured: "
+        f"{', '.join(unmeasured) or 'none'}.",
         "",
         "## Gate",
         "",
-        *_gate(records, solved["cobra4"], (totals[0], totals[1])),
+        *_gate(records, solved["cobra4"], (totals[0], totals[1]), not unmeasured),
         "",
         "## Failed runs",
         "",

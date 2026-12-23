@@ -57,3 +57,16 @@ def test_records_round_trip_and_reject_mistakes(tmp_path):
     set_triage(tmp_path, "t01", "python", 1, "model error", "why")
     record.triage, record.note = "model error", "why"
     assert load_records(tmp_path)[0] == record
+
+
+def test_report_names_solved_tasks_that_were_not_measured(tmp_path):
+    for task, tokens in (("t01", 80), ("t02", None), ("t03", None)):
+        for lang in ("cobra4", "python"):
+            size = tokens if lang == "cobra4" else 100
+            # t03 is not solved in Python, so there is nothing to compare.
+            passed = (task, lang) != ("t03", "python")
+            append_record(tmp_path, make_record(task, lang, 1, passed, tokens=size))
+    report = render_report(tmp_path)
+    assert "Solved in both arms but not measured: t02." in report
+    assert "against the Python ones: undecided" in report
+    assert "cobra4 80, Python 100" in report
