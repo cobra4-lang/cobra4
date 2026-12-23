@@ -31,8 +31,9 @@ exactly these keys:
 - `total`: the sum of their amounts, a JSON number rounded to two decimals;
 - `top_customer`: the customer whose orders that count in this country add up
   to the largest sum. If several customers share that sum, the one whose name
-  comes first alphabetically (compared character by character, by Unicode
-  code point).
+  comes first when names are compared character by character by Unicode code
+  point: an upper case letter comes before every lower case one, and `Z`
+  before `É`.
 
 The list is sorted by `total`, largest first; countries with the same total
 are sorted by `country`, A to Z.
@@ -51,6 +52,7 @@ an empty amount.
     A7,Jonas Weber,DE,12.00,pending
 
 gives
+
     {"countries": [
        {"country": "IT", "orders": 3, "total": 51.00, "top_customer": "Anna Neri"},
        {"country": "FR", "orders": 1, "total": 30.00, "top_customer": "Zoé Martin"}

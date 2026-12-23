@@ -15,6 +15,17 @@ def failures_of(old: str, new: str) -> str:
     return " ".join(result.failures)
 
 
+def failures_with(*swaps: tuple[str, str]) -> str:
+    """Check the reference with several fragments replaced; return the failures."""
+    source = reference_source(ID)
+    for old, new in swaps:
+        assert old in source, old
+        source = source.replace(old, new)
+    result = check_python_source(ID, source)
+    assert not result.passed
+    return " ".join(result.failures)
+
+
 def test_reference_solution_passes():
     result = check_python_source(ID, reference_source(ID))
     assert result.passed, result.failures
@@ -84,3 +95,65 @@ def test_naming_the_customer_of_the_largest_single_order_fails():
     wrong = wrong.replace("def read_orders", "BIGGEST = {}\n\n\ndef read_orders")
     result = check_python_source(ID, wrong)
     assert not result.passed and "top_customer" in " ".join(result.failures)
+
+
+TOP_KEY = "key=lambda name: (-by_customer[name], name)"
+TOP_LINE = "top = min(by_customer, key=lambda name: (-by_customer[name], name))"
+SORT_KEY = 'key=lambda entry: (-entry["total"], entry["country"])'
+SORT_LINE = f"countries.sort({SORT_KEY})"
+
+
+def test_taking_the_last_customer_and_reversing_an_ascending_sort_fails():
+    found = failures_with(
+        (TOP_LINE, "top = sorted(by_customer, key=by_customer.get)[-1]"),
+        (
+            SORT_LINE,
+            'countries.sort(key=lambda entry: entry["total"])\n'
+            "    countries.reverse()",
+        ),
+    )
+    assert "top_customer" in found and "country order" in found
+
+
+def test_breaking_country_ties_by_order_count_fails():
+    found = failures_with(
+        (SORT_KEY, 'key=lambda entry: (-entry["total"], -entry["orders"])')
+    )
+    assert "country order" in found
+
+
+def test_reversing_the_whole_country_key_fails():
+    found = failures_with(
+        (
+            SORT_KEY,
+            'key=lambda entry: (entry["total"], entry["country"]), reverse=True',
+        )
+    )
+    assert "country order" in found
+
+
+def test_ranking_customers_by_their_sum_over_all_countries_fails():
+    found = failures_with(
+        (
+            TOP_KEY,
+            "key=lambda name: (\n"
+            "            -sum(other.get(name, 0) for other in totals.values()),\n"
+            "            name,\n"
+            "        )",
+        )
+    )
+    assert "top_customer" in found
+
+
+def test_ranking_customers_by_their_number_of_orders_fails():
+    keep = 'totals[row["country"]][row["customer"]] += Decimal(row["amount"])'
+    found = failures_with(
+        (
+            keep,
+            keep + '\n            spot = (row["country"], row["customer"])'
+            "\n            COUNTS[spot] = COUNTS.get(spot, 0) + 1",
+        ),
+        (TOP_KEY, "key=lambda name: (-COUNTS[(country, name)], name)"),
+        ("def read_orders", "COUNTS = {}\n\n\ndef read_orders"),
+    )
+    assert "top_customer" in found
