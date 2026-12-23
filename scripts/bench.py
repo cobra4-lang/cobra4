@@ -1,11 +1,15 @@
-"""Built-in micro-benchmarks for cobra4.
+"""Micro-benchmarks of the cobra4 compiler and runtime, for developers.
 
-Run with::
+This script is not part of the installed package. Run it from the root of
+the repository; it always measures the cobra4 of the checkout it is in::
 
-    c4 bench               # all benchmarks
-    c4 bench parser        # subset
-    c4 bench --json out.json
-    c4 bench --compare baseline.json
+    python scripts/bench.py               # all benchmarks
+    python scripts/bench.py parser        # subset
+    python scripts/bench.py --json out.json
+    python scripts/bench.py --compare baseline.json
+
+To catch a regression, save a baseline with ``--json`` before a change and
+pass it to ``--compare`` after it.
 
 Each benchmark reports:
 - ``ops/s``: operations per second
@@ -19,12 +23,18 @@ this is meant to be the pre-CI sanity check, not a Criterion clone.
 
 from __future__ import annotations
 
+import argparse
 import json
 import statistics
 import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
+
+# Python puts only the folder of the script on the import path. The checkout
+# goes first, so that its own package is measured and not an installed one.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
 @dataclass
@@ -204,7 +214,7 @@ def run_benchmarks(
 
 
 def format_table(results: list[BenchResult]) -> str:
-    cols = ["target", "iters", "ops/s", "mean µs", "p50 µs", "p95 µs"]
+    cols = ["target", "iters", "ops/s", "mean us", "p50 us", "p95 us"]
     rows = [
         [
             r.name,
@@ -225,7 +235,7 @@ def format_table(results: list[BenchResult]) -> str:
 
 def format_compare(current: list[BenchResult], baseline: list[dict]) -> str:
     by_name = {b["name"]: b for b in baseline}
-    cols = ["target", "ops/s now", "ops/s base", "Δ%"]
+    cols = ["target", "ops/s now", "ops/s base", "change %"]
     rows = []
     for r in current:
         b = by_name.get(r.name, {})
@@ -247,35 +257,43 @@ def format_compare(current: list[BenchResult], baseline: list[dict]) -> str:
     return "\n".join([header, sep, body])
 
 
-# ---------- CLI handler ----------
+# ---------- command line ----------
 
 
-def cli_main(
-    targets: list[str],
-    *,
-    seconds: float,
-    json_path: str | None,
-    compare_path: str | None,
-) -> int:
-    results = run_benchmarks(targets if targets else None, seconds=seconds)
+def main(argv: list[str] | None = None) -> int:
+    """Run the benchmarks named on the command line and print a table."""
+    parser = argparse.ArgumentParser(description="cobra4 micro-benchmarks")
+    parser.add_argument(
+        "targets",
+        nargs="*",
+        help=f"Subset to run ({', '.join(_TARGETS)}). Empty = all.",
+    )
+    parser.add_argument(
+        "--seconds",
+        type=float,
+        default=1.0,
+        help="Wall-time budget per target (default 1.0)",
+    )
+    parser.add_argument("--json", help="Write per-target results to a JSON file")
+    parser.add_argument(
+        "--compare", help="Compare against a previously-saved JSON file"
+    )
+    args = parser.parse_args(argv)
 
-    if compare_path:
-        baseline = json.loads(open(compare_path).read())
+    results = run_benchmarks(args.targets or None, seconds=args.seconds)
+
+    if args.compare:
+        baseline = json.loads(Path(args.compare).read_text(encoding="utf-8"))
         print(format_compare(results, baseline))
     else:
         print(format_table(results))
 
-    if json_path:
-        with open(json_path, "w") as f:
-            json.dump([r.to_dict() for r in results], f, indent=2)
-        print(f"\nresults written to {json_path}")
+    if args.json:
+        text = json.dumps([r.to_dict() for r in results], indent=2)
+        Path(args.json).write_text(text, encoding="utf-8")
+        print(f"\nresults written to {args.json}")
     return 0
 
 
-__all__ = [
-    "BenchResult",
-    "run_benchmarks",
-    "format_table",
-    "format_compare",
-    "cli_main",
-]
+if __name__ == "__main__":
+    raise SystemExit(main())
