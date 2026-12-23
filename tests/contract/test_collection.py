@@ -155,3 +155,19 @@ def test_the_cobra4_is_named_once_however_the_suite_is_started(tmp_path, argumen
     status, text = run_pytest(tmp_path, *arguments)
     assert status == 0, text
     assert text.count("contract suite uses cobra4 from") == 1
+
+
+@pytest.mark.parametrize("arguments", [(), ("tests/contract",)])
+def test_a_session_without_cobra4_stops(tmp_path, arguments):
+    """A contract that expects a failure cannot hold because cobra4 is missing."""
+    fails = "#: row C6\n#: exit 1\n#: stderr-has Error\nraise ValueError()\n"
+    copy_suite(tmp_path, {"core/fails.c4": fails})
+    # First on the path, this package makes the import fail also where a real
+    # cobra4 is installed.
+    broken = tmp_path / "site" / "cobra4"
+    broken.mkdir(parents=True)
+    (broken / "__init__.py").write_text("raise ImportError\n", encoding="utf-8")
+    status, text = run_pytest(tmp_path, *arguments, PYTHONPATH=str(broken.parent))
+    assert status == 4, text
+    assert "the contracts have no cobra4 to run" in text
+    assert "passed" not in text

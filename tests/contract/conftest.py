@@ -106,7 +106,7 @@ def pytest_addoption(parser) -> None:
 
 
 def announce_cobra4(config: pytest.Config) -> None:
-    """Print once which cobra4 the contracts run; refuse the source tree if asked.
+    """Print once which cobra4 the contracts run; stop when it is not usable.
 
     pytest has a hook for header lines, but it leaves the header out under
     ``-q``, which this project always sets, so the line is written directly.
@@ -119,13 +119,16 @@ def announce_cobra4(config: pytest.Config) -> None:
     reporter = config.pluginmanager.get_plugin("terminalreporter")
     if reporter is not None:
         reporter.write_line(f"contract suite uses cobra4 from {found}")
+    if package is None:
+        # A contract that expects a failure could hold for the wrong reason.
+        raise pytest.UsageError(
+            "the contracts have no cobra4 to run: `import cobra4` fails in a "
+            "subprocess; install the package, or set PYTHONPATH to the absolute "
+            "path of the repository"
+        )
     # Unknown when this file was loaded after the command line was read.
     if not config.getoption("--contract-require-installed", default=False):
         return
-    if package is None:
-        raise pytest.UsageError(
-            "--contract-require-installed: no cobra4 can be imported"
-        )
     if package.is_relative_to(REPO):
         raise pytest.UsageError(
             f"--contract-require-installed: {package} is inside the repository; "
