@@ -108,9 +108,9 @@ c4 serve daemon.c4                        # event loop / scheduler / HTTP
 c4 test                                   # discover tests/test_*.c4
 ```
 
-For now, `c4 fmt` leaves a file that has a comment unchanged and exits with
-status 1, as it does on the examples in this repository; see "Formatting"
-in the CLI reference, `docs/tooling/cli.md`.
+For now, `c4 fmt` leaves a file that has a comment, and many files without
+one, unchanged and exits with status 1, as it does on the examples in this
+repository; see "Formatting" in the CLI reference, `docs/tooling/cli.md`.
 
 Optional extras: `pip install cobra4[aws,data,ssh,yaml,otel,dev]`.
 

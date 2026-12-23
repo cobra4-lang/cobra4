@@ -21,7 +21,7 @@ All notable changes to Cobra4 are recorded here.
 
 ### Changed
 
-- The formatter cannot keep comments yet, so `c4 fmt` now refuses a file that has one outside a plugin construct.
+- The formatter cannot keep comments yet, so `c4 fmt` now refuses a file that has one outside a plugin construct, and files with some common syntax it cannot write back yet.
 - Studio now refuses to duplicate a directory that holds a symbolic link or a junction, instead of copying through the link.
 - Studio now refuses to duplicate a directory into itself.
 - Studio no longer expands `~` in a path, and accepts an absolute path only inside the project directory.

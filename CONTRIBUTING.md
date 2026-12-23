@@ -76,9 +76,10 @@ npm install
 ## Style
 
 - **Python**: 4-space indent, type hints on public APIs, `black`-clean.
-- **cobra4**: `c4 fmt -w` sets the format of `.c4` files without comments. It
-  leaves a file that has a comment unchanged and exits with status 1 (see
-  "Formatting" in `docs/tooling/cli.md`), so format those by hand.
+- **cobra4**: `c4 fmt -w` formats the `.c4` files it can write back safely. It
+  leaves the others unchanged, including every file with a comment, and exits
+  with status 1 (see "Formatting" in `docs/tooling/cli.md`); format those by
+  hand.
 - **Tests**: pytest, no class wrappers unless fixtures demand it.
 - **Comments**: explain *why*, not *what*. If the code needs a comment
   to be readable, it probably needs renaming first.

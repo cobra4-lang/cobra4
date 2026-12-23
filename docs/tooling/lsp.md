@@ -17,6 +17,10 @@ Cursor, Neovim, or Helix.
 | Signature help (after `(`)      | resolves user-defined fns and built-ins                |
 | Format (Shift+Alt+F)            | canonical re-format from AST                           |
 
+Formatting makes no change, and gives no reason, when `c4 fmt` would refuse
+the file, for example because it has a comment; see
+[Formatting](cli.md#formatting). The same holds for formatting on save.
+
 ## VS Code
 
 The repository ships an extension at

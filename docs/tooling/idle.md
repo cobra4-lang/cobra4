@@ -120,6 +120,7 @@ snippets file.
   extension, and names with a colon are refused too, because the system can
   read all of these as something else. A name with a control character is
   refused as well and, on Linux and macOS, a name with a backslash.
+  Spaces around the whole path are ignored.
 
 The answer in each of these cases is the same message:
 `path is outside the project`. When an automatic save is refused, the
@@ -163,14 +164,14 @@ The limit on files is a guard for the editor's own file operations, not a
 sandbox. The Terminal tab and the programs you run from Studio have your
 full rights. Known limits:
 
-- Another program that changes the project while Studio handles a request
-  is not covered.
+- Another program that changes the project while Studio handles a request,
+  including one you run from Studio, is not covered.
 - A hard link cannot be told apart from an ordinary file.
 - Deleting or renaming an entry of the file tree that is itself a link acts
   on what the link points to, not on the link.
-- A delete that fails half way leaves the directory partly deleted. This
-  happens with a file that another program holds open and, on Windows, with
-  a read-only file, which includes files of a `.git` directory.
+- A delete that fails half way leaves the directory partly deleted. On
+  Windows this happens with a file that another program holds open or that
+  is read-only, which includes files of a `.git` directory.
 - During a long delete, a long copy, or a search over a large project, other
   file requests wait. On a project of 2,000 files, a save waited about 0.2
   seconds behind one search. Waits add up when several searches are queued.
