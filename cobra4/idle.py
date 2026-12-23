@@ -435,7 +435,7 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
 
         if action == "delete":
             if target.is_dir():
-                _check_tree(target, root, follow_links=False)
+                _check_tree(target, copying=False)
                 shutil.rmtree(target)
             else:
                 target.unlink()
@@ -456,8 +456,11 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
             if destination.exists():
                 return {"ok": False, "error": "target already exists"}
             if target.is_dir():
-                # A copy holds the files behind links, not the links.
-                _check_tree(target, root, follow_links=True)
+                # Both are checked paths, so their names tell whether the
+                # copy would lie in its own source, where it could not end.
+                if destination.parts[: len(target.parts)] == target.parts:
+                    return {"ok": False, "error": _COPY_INTO_ITSELF}
+                _check_tree(target, copying=True)
                 shutil.copytree(target, destination)
             else:
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -521,12 +524,14 @@ def _redirects(info: Any) -> bool:
 
 
 _UNSAFE_TREE = "directory contains a name that Studio cannot handle safely"
+_LINK_IN_COPY = "directory contains a link, and Studio does not copy through links"
+_COPY_INTO_ITSELF = "cannot copy a directory into itself"
 
 # The tag of junctions; `stat` names it on Windows only.
 _MOUNT_POINT_TAG = 0xA0000003
 
 
-def _check_tree(directory: Path, root: Path, *, follow_links: bool) -> None:
+def _check_tree(directory: Path, *, copying: bool) -> None:
     """Walk a directory before it is deleted or copied; raise PermissionError
     when that could act outside the project.
 
@@ -535,19 +540,21 @@ def _check_tree(directory: Path, root: Path, *, follow_links: bool) -> None:
     another entry than the one listed, so such a name refuses the operation
     before it changes anything. Elsewhere a name is read as it is written.
 
-    `follow_links` tells whether the operation goes through links, as a copy
-    does: then they must lead into the project, and what is behind them is
-    walked too. `directory` must be a path returned by `_resolve_user_path`.
+    The walk enters real directories only and never follows a link. A delete
+    leaves a link to `shutil`, which removes the link and not what it leads
+    to. A copy would go through it, so with `copying` any link refuses the
+    operation, wherever it leads: a copied tree holds no link, and every path
+    the copy builds is therefore `directory` followed by names seen here.
+
+    Links that lead into the project used to be followed for a copy. That is
+    sound only while the walk reaches every entry by the very path the copy
+    will use, and how a link is followed is decided by the system, not here.
+    Refusing every link removes the question. `directory` must be a path
+    returned by `_resolve_user_path`.
     """
     pending = [directory]
-    # As text: on Windows, equal paths can be two entries whose names differ
-    # in case only.
-    seen: set[str] = set()
     while pending:
         current = pending.pop()
-        if str(current) in seen:
-            continue
-        seen.add(str(current))
         names = os.listdir(current)
         if os.name == "nt" and not all(map(_is_plain_name, names)):
             raise PermissionError(_UNSAFE_TREE)
@@ -555,14 +562,14 @@ def _check_tree(directory: Path, root: Path, *, follow_links: bool) -> None:
             entry = current / name
             info = entry.lstat()
             if _redirects(info):
+                if copying:
+                    raise PermissionError(_LINK_IN_COPY)
                 # `shutil` knows only these two kinds of link.
                 tag = getattr(info, "st_reparse_tag", 0)
                 if not stat.S_ISLNK(info.st_mode) and tag != _MOUNT_POINT_TAG:
                     raise PermissionError(_UNSAFE_TREE)
-                if not follow_links:
-                    continue
-                entry = _confine(entry, root)
-            if entry.is_dir():
+            elif stat.S_ISDIR(info.st_mode):
+                # Not a link, so this is the directory with that name here.
                 pending.append(entry)
 
 

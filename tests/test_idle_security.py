@@ -603,6 +603,12 @@ def test_command_line_forwards_allow_remote(monkeypatch) -> None:
 
 
 OUTSIDE = {"ok": False, "error": "path is outside the project"}
+# The two answers for a directory that Studio does not copy.
+LINK_IN_COPY = {
+    "ok": False,
+    "error": "directory contains a link, and Studio does not copy through links",
+}
+COPY_INTO_ITSELF = {"ok": False, "error": "cannot copy a directory into itself"}
 NEW_FILE_TEXT = "x = 1\n"
 
 
@@ -635,6 +641,33 @@ def _files(directory: Path) -> dict[str, bytes | None]:
         str(path.relative_to(directory)): path.read_bytes() if path.is_file() else None
         for path in directory.rglob("*")
     }
+
+
+def _entries(directory: Path) -> dict[str, bytes | str | None]:
+    """Return everything below `directory` without going through any link.
+
+    A file has its content as value, a directory None and a link the word
+    "link", so that a tree whose links form a cycle can be compared too.
+    """
+    found: dict[str, bytes | str | None] = {}
+    pending = [directory]
+    while pending:
+        current = pending.pop()
+        for name in os.listdir(current):
+            entry = current / name
+            info = entry.lstat()
+            attributes = getattr(info, "st_file_attributes", 0)
+            key = str(entry.relative_to(directory))
+            if stat.S_ISLNK(info.st_mode) or (
+                attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
+                found[key] = "link"
+            elif stat.S_ISDIR(info.st_mode):
+                found[key] = None
+                pending.append(entry)
+            else:
+                found[key] = entry.read_bytes()
+    return found
 
 
 def _uses_of(path: Any) -> list[tuple[str, str, dict[str, Any] | None]]:
@@ -954,23 +987,39 @@ def test_duplicate_never_copies_files_from_outside(
     for path in ["real", "src"]:
         action = {"action": "duplicate", "path": path, "newPath": "copy"}
         status, answer = call("POST", "/api/file-action", body=action)
-        assert (status, json.loads(answer)) == (400, OUTSIDE)
+        # A directory with a link is not copied, wherever the link leads.
+        assert (status, json.loads(answer)) == (400, LINK_IN_COPY)
         assert not (tmp_path / "copy").exists()
 
 
-def test_directory_without_links_outside_is_duplicated(call, tmp_path: Path) -> None:
-    (tmp_path / "src" / "deep").mkdir(parents=True)
-    (tmp_path / "src" / "deep" / "a.txt").write_text("a", encoding="utf-8")
-    (tmp_path / "lib").mkdir()
-    (tmp_path / "lib" / "b.txt").write_text("b", encoding="utf-8")
-    _link_directory(tmp_path / "src" / "lib", tmp_path / "lib")
-    action = {"action": "duplicate", "path": "src"}
-    status, answer = call("POST", "/api/file-action", body=action)
-    assert (status, json.loads(answer)) == (200, {"ok": True, "path": "src copy"})
-    copied = {
-        name: text for name, text in _files(tmp_path / "src copy").items() if text
+@pytest.mark.parametrize(
+    ("new_path", "answered"),
+    # The second name starts like the source without being below it.
+    [(None, "src copy"), ("src2/new/copy", "src2/new/copy")],
+)
+def test_directory_without_links_is_duplicated(
+    call, tmp_path: Path, new_path: str | None, answered: str
+) -> None:
+    """A tree of real directories and files is copied whole."""
+    (tmp_path / "src" / "deep" / "deeper").mkdir(parents=True)
+    (tmp_path / "src" / "deep" / "empty").mkdir()
+    (tmp_path / "src" / "top.txt").write_text("top", encoding="utf-8")
+    (tmp_path / "src" / "deep" / "a b.txt").write_text("a", encoding="utf-8")
+    (tmp_path / "src" / "deep" / "deeper" / "c.txt").write_bytes(b"\x00c\r\n")
+    expected = {
+        "top.txt": b"top",
+        "deep": None,
+        os.path.join("deep", "a b.txt"): b"a",
+        os.path.join("deep", "empty"): None,
+        os.path.join("deep", "deeper"): None,
+        os.path.join("deep", "deeper", "c.txt"): b"\x00c\r\n",
     }
-    assert sorted(copied.values()) == [b"a", b"b"]
+    action = {"action": "duplicate", "path": "src", "newPath": new_path}
+    status, answer = call("POST", "/api/file-action", body=action)
+    assert (status, json.loads(answer)) == (200, {"ok": True, "path": answered})
+    # Every directory and every file is there, with the same content.
+    assert _entries(tmp_path / answered) == expected
+    assert _entries(tmp_path / "src") == expected
 
 
 def test_automatic_name_of_a_duplicate_is_checked_too(
@@ -1507,7 +1556,7 @@ def test_tree_with_an_odd_name_is_neither_deleted_nor_copied(
 
 
 @pytest.mark.skipif(os.name != "nt", reason="names are read as written elsewhere")
-def test_copy_checks_names_behind_an_inner_link(
+def test_copy_never_reaches_names_behind_an_inner_link(
     call, make_verbatim, tmp_path: Path
 ) -> None:
     (tmp_path / "real").mkdir()
@@ -1516,7 +1565,8 @@ def test_copy_checks_names_behind_an_inner_link(
     _link_directory(tmp_path / "sub" / "in", tmp_path / "real")
     body = {"action": "duplicate", "path": "sub", "newPath": "copy"}
     status, answer = call("POST", "/api/file-action", body=body)
-    assert (status, json.loads(answer)) == (400, UNSAFE_TREE)
+    # The link itself ends the copy, so no name behind it is ever used.
+    assert (status, json.loads(answer)) == (400, LINK_IN_COPY)
     assert _verbatim_names(tmp_path) == ["real", "sub"]
     # A delete removes the link only, so what is behind it does not matter.
     body = {"action": "delete", "path": "sub"}
@@ -1555,9 +1605,13 @@ def test_ordinary_tree_with_links_is_deleted(
     }
 
 
-@pytest.mark.parametrize("action", ["delete", "duplicate"])
+@pytest.mark.parametrize(
+    ("action", "expected"),
+    # A delete cannot leave such a link to `shutil`; a copy refuses every link.
+    [("delete", UNSAFE_TREE), ("duplicate", LINK_IN_COPY)],
+)
 def test_tree_with_a_link_of_another_kind_is_refused(
-    monkeypatch, tmp_path: Path, action: str
+    monkeypatch, tmp_path: Path, action: str, expected: dict[str, Any]
 ) -> None:
     root = tmp_path.resolve()
     (root / "sub" / "x").mkdir(parents=True)
@@ -1572,7 +1626,7 @@ def test_tree_with_a_link_of_another_kind_is_refused(
 
     monkeypatch.setattr(Path, "lstat", lstat)
     body = {"action": action, "path": "sub", "newPath": "copy"}
-    assert idle.file_action(str(root), body) == UNSAFE_TREE
+    assert idle.file_action(str(root), body) == expected
     assert (root / "sub" / "x").is_dir() and not (root / "copy").exists()
 
 
@@ -1594,6 +1648,139 @@ def test_copy_tells_apart_names_that_differ_in_case_only(
         _link_directory(tmp_path / "sub" / name / "out", outside)
         body = {"action": "duplicate", "path": "sub", "newPath": "copy"}
         status, answer = call("POST", "/api/file-action", body=body)
-        assert (status, json.loads(answer)) == (400, OUTSIDE)
+        assert (status, json.loads(answer)) == (400, LINK_IN_COPY)
         assert not (tmp_path / "copy").exists()
         os.unlink(tmp_path / "sub" / name / "out")
+
+
+def _refused_copy(
+    call, project: Path, body: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Send a duplicate; check the refusal and that the project is as before."""
+    before = _entries(project)
+    status, answer = call("POST", "/api/file-action", body=body)
+    assert (status, json.loads(answer)) == (400, expected)
+    assert _entries(project) == before
+
+
+@pytest.mark.parametrize("new_path", ["copy", None])
+def test_link_that_leads_elsewhere_from_another_path_is_not_copied(
+    call, tmp_path: Path, outside: Path, new_path: str | None
+) -> None:
+    """A link behind another link is never copied, under either name."""
+    project = tmp_path.resolve()
+    (project / "lib" / "x" / "y").mkdir(parents=True)
+    (project / "sub").mkdir()
+    (project / "sub" / "b.txt").write_text("b", encoding="utf-8")
+    _link_directory(project / "sub" / "j", project / "lib" / "x" / "y")
+    # A relative link: seen from the directory it is in, it stays in the
+    # project; seen from `sub/j`, it leads to the file next to the project.
+    (project / outside.name).mkdir()
+    (project / outside.name / "keep.txt").write_text("inner", encoding="utf-8")
+    target = os.path.relpath(outside / "keep.txt", project / "sub" / "j")
+    _symlink(project / "lib" / "x" / "y" / "l", target)
+    assert (project / "lib" / "x" / "y" / "l").read_text(encoding="utf-8") == "inner"
+    before = _files(outside)
+    body = {"action": "duplicate", "path": "sub", "newPath": new_path}
+    _refused_copy(call, project, body, LINK_IN_COPY)
+    status, answer = call("GET", "/api/search?q=SECRET")
+    assert (status, json.loads(answer)["results"]) == (200, [])
+    assert _files(outside) == before
+
+
+@pytest.mark.parametrize(
+    "leads_to",
+    ["a directory of the project", "outside", "its own parent", "the project"],
+)
+def test_directory_with_an_inner_directory_link_is_not_copied(
+    call, tmp_path: Path, outside: Path, leads_to: str
+) -> None:
+    """A link to a directory refuses the copy, wherever it leads."""
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "b.txt").write_text("b", encoding="utf-8")
+    (tmp_path / "sub" / "deep").mkdir(parents=True)
+    (tmp_path / "sub" / "own.txt").write_text("own", encoding="utf-8")
+    target = {
+        "a directory of the project": tmp_path / "lib",
+        "outside": outside,
+        "its own parent": tmp_path / "sub" / "deep",
+        "the project": tmp_path,
+    }[leads_to]
+    # A junction on Windows, so this needs no special right.
+    _link_directory(tmp_path / "sub" / "deep" / "in", target)
+    before = _files(outside)
+    body = {"action": "duplicate", "path": "sub", "newPath": "copy"}
+    _refused_copy(call, tmp_path, body, LINK_IN_COPY)
+    assert _files(outside) == before
+
+
+@pytest.mark.parametrize("kind", ["directory", "file", "missing"])
+def test_directory_with_an_inner_symbolic_link_is_not_copied(
+    call, tmp_path: Path, kind: str
+) -> None:
+    """A symbolic link refuses the copy, also one that leads nowhere."""
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "b.txt").write_text("b", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "own.txt").write_text("own", encoding="utf-8")
+    # All three targets are in the project: where a link leads does not count.
+    target = {
+        "directory": os.path.join("..", "lib"),
+        "file": os.path.join("..", "lib", "b.txt"),
+        "missing": os.path.join("..", "lib", "gone.txt"),
+    }[kind]
+    _symlink(tmp_path / "sub" / "l", target, directory=kind == "directory")
+    body = {"action": "duplicate", "path": "sub", "newPath": "copy"}
+    _refused_copy(call, tmp_path, body, LINK_IN_COPY)
+
+
+@pytest.mark.parametrize(
+    "new_path",
+    ["sub/new", "sub/new/copy", "sub/d/copy", "k/copy"]
+    # Windows ignores the case of a name, so this is the same place.
+    + (["SUB/D/copy"] if os.name == "nt" else []),
+)
+def test_directory_is_not_copied_into_itself(
+    call, tmp_path: Path, new_path: str
+) -> None:
+    """A destination below the source is refused, and no parent is created."""
+    (tmp_path / "sub" / "d").mkdir(parents=True)
+    (tmp_path / "sub" / "b.txt").write_text("b", encoding="utf-8")
+    # Another way to name a place below `sub`; the link is not part of `sub`.
+    _link_directory(tmp_path / "k", tmp_path / "sub" / "d")
+    body = {"action": "duplicate", "path": "sub", "newPath": new_path}
+    _refused_copy(call, tmp_path, body, COPY_INTO_ITSELF)
+
+
+def test_directory_is_not_copied_onto_itself(call, tmp_path: Path) -> None:
+    """The source as its own destination is refused as an existing target."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.txt").write_text("b", encoding="utf-8")
+    body = {"action": "duplicate", "path": "sub", "newPath": "sub"}
+    expected = {"ok": False, "error": "target already exists"}
+    _refused_copy(call, tmp_path, body, expected)
+
+
+def test_tree_with_links_of_both_kinds_is_deleted(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    """A delete still removes a tree with links, and only the links."""
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "b.txt").write_text("b", encoding="utf-8")
+    (tmp_path / "sub" / "deep").mkdir(parents=True)
+    (tmp_path / "sub" / "deep" / "x.txt").write_text("x", encoding="utf-8")
+    _link_directory(tmp_path / "sub" / "deep" / "in", tmp_path / "lib")
+    _link_directory(tmp_path / "sub" / "out", outside)
+    _symlink(tmp_path / "sub" / "deep" / "dir", str(tmp_path / "lib"), directory=True)
+    _symlink(tmp_path / "sub" / "file", os.path.join("..", "lib", "b.txt"))
+    before = _files(outside)
+    body = {"action": "delete", "path": "sub"}
+    status, answer = call("POST", "/api/file-action", body=body)
+    assert (status, json.loads(answer)) == (200, {"ok": True, "path": "sub"})
+    # The links are gone with the directory; what they led to is untouched.
+    assert _files(outside) == before
+    assert _files(tmp_path) == {
+        "a.txt": b"inside",
+        "lib": None,
+        os.path.join("lib", "b.txt"): b"b",
+    }
