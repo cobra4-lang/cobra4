@@ -6,7 +6,7 @@ Write the program in `{{SOLUTION_FILE}}`. It is a command-line tool:
 
 It prints on standard output the most frequent words of `FILE`, which it reads
 as UTF-8. A sample, `sample.txt`, is in the working directory; the program must
-use whatever file it is given.
+use whatever file it is given. A run that takes more than 10 seconds fails.
 
 ## Arguments
 
@@ -16,7 +16,8 @@ use whatever file it is given.
 - `--ignore-case`: turn words into lower case before counting them.
 - The value of `--top` and `--min-length` is the argument that follows the
   option. It is a non-negative integer, written with digits only.
-- When an option is given more than once, the last one wins.
+- When an option is given more than once, the last one wins. Every value given
+  must still be valid, also one that a later value replaces.
 
 ## Words and output
 

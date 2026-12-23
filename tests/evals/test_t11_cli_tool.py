@@ -60,3 +60,54 @@ def test_missing_file_reported_as_usage_error_fails():
 )
 def test_careless_rule_fails(old, new, word):
     _fails(old, new, word)
+
+
+# The values an option was given, in the order of the command line.
+GIVEN = "[int(v) for p, v in zip(sys.argv, sys.argv[1:]) if p == '{}']"
+
+
+@pytest.mark.parametrize(
+    "pick",
+    ["max({})", "min({})", "{}[0]"],
+    ids=["largest-wins", "smallest-wins", "first-wins"],
+)
+@pytest.mark.parametrize("option", ["--top", "--min-length"])
+def test_wrong_repeated_option_fails(option, pick):
+    name = option[2:].replace("-", "_")
+    values = GIVEN.format(option)
+    _fails(
+        "return parser.parse_args()",
+        "args = parser.parse_args()\n"
+        f"    if {values}:\n"
+        f"        args.{name} = {pick.format(values)}\n"
+        "    return args",
+        "output",
+    )
+
+
+def test_lax_length_value_fails():
+    _fails(
+        '"--min-length", type=count_argument',
+        '"--min-length", type=lambda t: int(t) if int(t) >= 0 else int("x")',
+        "status 2",
+    )
+
+
+def test_text_lowered_before_splitting_fails():
+    _fails(
+        'r"[A-Za-z]+", text)',
+        'r"[A-Za-z]+", text.lower() if args.ignore_case else text)',
+        "output",
+    )
+
+
+def test_only_the_last_value_checked_fails():
+    _fails(
+        "return parser.parse_args()",
+        "argv = sys.argv[1:]\n"
+        "    for name in ('--top', '--min-length'):\n"
+        "        while argv.count(name) > 1:\n"
+        "            del argv[argv.index(name) : argv.index(name) + 2]\n"
+        "    return parser.parse_args(argv)",
+        "status 2",
+    )
