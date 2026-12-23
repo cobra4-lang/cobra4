@@ -302,6 +302,9 @@ a smaller model belong in a directory of their own.
   `PYTHONPATH`, `PORT` and every `COBRA4_` setting of the shell. Apart from
   that, solutions run with the rights and the environment of the person who runs
   the exam. The harness guards against accidents, not against a hostile program.
+- The commands `c4` and `py` of a workspace set `COBRA4_HTTP_BIND` but keep the
+  other `COBRA4_` settings of an examinee's shell: these reach the examinee's own
+  runs, not the check.
 - The gate belongs to the final exam, and the report prints its three
   conditions for any exam. On the baseline, on 0.6.2, all three read as met:
   the gate can show that a later version got worse, not that it got better. Its
@@ -341,3 +344,5 @@ are in the history and are not listed here.
   workspace; every case of a checker can be passed in both languages. What the
   two measures count is now written down; the measures themselves did not
   change.
+- After the baseline exam: the commands `c4` and `py` of a workspace also set
+  `COBRA4_HTTP_BIND` to `127.0.0.1`, as the check does.

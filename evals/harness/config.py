@@ -9,11 +9,13 @@ from pathlib import Path
 # Set for every solution, by the harness and by the wrappers of a workspace.
 # The harness reads standard output as UTF-8, so programs must write UTF-8;
 # unbuffered output keeps what a daemon printed before it was stopped. The
-# servers of an exam are local, and no proxy may stand in between.
+# servers of an exam are local, and no proxy may stand in between; those that a
+# cobra4 program starts must not be reachable from other machines.
 SOLUTION_ENV = {
     "PYTHONIOENCODING": "utf-8",
     "PYTHONUNBUFFERED": "1",
     "NO_PROXY": "127.0.0.1,localhost",
+    "COBRA4_HTTP_BIND": "127.0.0.1",
 }
 
 

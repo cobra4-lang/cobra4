@@ -33,6 +33,16 @@ def test_prepare_workspace_renders_placeholders_and_wrappers(tmp_tasks, tmp_path
     assert (ws / "out.txt").read_text(encoding="utf-8") == "CAF\u00c9\n"
 
 
+def test_wrappers_listen_on_the_loopback_address(tmp_tasks, tmp_path, cobra4_home):
+    ws = tmp_path / "ws"
+    prepare_workspace(load_task("t00_upper", tmp_tasks), ws, lang="cobra4", port=1)
+    for name in ("c4", "py"):
+        shell = (ws / name).read_text(encoding="utf-8").splitlines()
+        assert "export COBRA4_HTTP_BIND=127.0.0.1" in shell
+        batch = (ws / f"{name}.cmd").read_text(encoding="utf-8").splitlines()
+        assert 'set "COBRA4_HTTP_BIND=127.0.0.1"' in batch
+
+
 def test_prepare_cobra4_workspace(tmp_tasks, tmp_path, cobra4_home):
     task = load_task("t99_echo", tmp_tasks)
     manual = tmp_path / "manual.md"

@@ -184,8 +184,6 @@ class Solution:
             if key.upper() not in _PROXIES and not key.upper().startswith("COBRA4_")
         }
         env.update(SOLUTION_ENV)
-        # The servers of an exam are for this machine only.
-        env["COBRA4_HTTP_BIND"] = "127.0.0.1"
         # Only what this solution is given may reach it.
         env.pop("PYTHONPATH", None)
         env.pop("PORT", None)
