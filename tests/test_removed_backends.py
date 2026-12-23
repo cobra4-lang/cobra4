@@ -303,3 +303,28 @@ def test_log_ignores_the_opentelemetry_switch() -> None:
     assert line.endswith("level=info msg=x")
     assert json.loads(done.stdout) == []
     assert not hasattr(observe, "enable_otel")
+
+
+# ---------- parallel loops ----------
+
+
+@pytest.mark.parametrize("mode", ["process", "thread"])
+def test_parallel_for_takes_no_mode(mode: str) -> None:
+    """``mode`` is not an option any more, whatever its value."""
+    # One worker, so that no version of the function would start a process.
+    with pytest.raises(TypeError, match="mode"):
+        parallel_for([1], lambda x: x, workers=1, mode=mode)
+
+
+def test_async_parallel_for_takes_no_mode() -> None:
+    """The variant for async functions refuses ``mode`` too."""
+    with pytest.raises(TypeError, match="mode"):
+        asyncio.run(async_parallel_for([1], lambda x: x, mode="process"))
+
+
+def test_parallel_loops_keep_the_input_order() -> None:
+    """Both variants still run every item and keep the results in order."""
+    expected = [n * n for n in range(20)]
+    assert parallel_for(range(20), lambda x: x * x, workers=4) == expected
+    result = asyncio.run(async_parallel_for(range(20), lambda x: x * x, workers=4))
+    assert result == expected
