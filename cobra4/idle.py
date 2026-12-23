@@ -1163,6 +1163,42 @@ _TOKEN_PARAM = "token"
 _TOKEN_SCRIPT_MARK = '"__C4_STUDIO_TOKEN__"'
 _TOKEN_URL_MARK = "__C4_STUDIO_TOKEN_URL__"
 
+# The page and its logo are loaded by address, without a chance to set a
+# header, so only these take the token from the query string.
+_LOGO_PATH = "/assets/logo-128.png"
+_TOKEN_IN_QUERY_PATHS = frozenset({"/", _LOGO_PATH})
+
+# Where the page keeps the token for a reload of the same tab.
+_TOKEN_STORAGE_KEY = "cobra4-studio-token"
+
+# Answer to a request for the page without a valid token. It is a constant,
+# with nothing from the request or the server. The script reopens the page
+# with the token this tab holds; when that token was just refused, it only
+# forgets it, so it cannot loop.
+_REOPEN_PAGE = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cobra4 Studio</title>
+</head>
+<body>
+<p>Open the link that Cobra4 Studio printed in the terminal.</p>
+<script>
+try {{
+  if (new URLSearchParams(location.search).has("{_TOKEN_PARAM}")) {{
+    sessionStorage.removeItem("{_TOKEN_STORAGE_KEY}");
+  }} else {{
+    const stored = sessionStorage.getItem("{_TOKEN_STORAGE_KEY}");
+    if (stored) location.replace("/?{_TOKEN_PARAM}=" + encodeURIComponent(stored));
+  }}
+}} catch (error) {{
+  // Storage is not available: the sentence above is all there is to do.
+}}
+</script>
+</body>
+</html>
+"""
+
 # How much of an unread request body is discarded after a refusal, and for
 # how many seconds, before the connection is closed.
 _DISCARD_LIMIT = 1024 * 1024
@@ -1211,8 +1247,12 @@ class _IdleHandler(BaseHTTPRequestHandler):
         self._refuse(code, HTTPStatus(code).phrase.lower())
 
     def _refuse(self, status: int, error: str) -> None:
-        """Send a refusal, then close the connection."""
+        """Send a refusal as JSON, then close the connection."""
         self._send_json({"ok": False, "error": error}, status=status)
+        self._discard_input()
+
+    def _discard_input(self) -> None:
+        """Throw away what is left of a refused request and close."""
         self.close_connection = True
         # Closing a socket with unread input resets the connection, and the
         # client may then lose the answer. Discard a bounded amount first.
@@ -1233,50 +1273,68 @@ class _IdleHandler(BaseHTTPRequestHandler):
     def _gate(self) -> bool:
         """Return True when the request may reach a route, else refuse it.
 
-        A refusal always has the same body, so it does not tell which check
-        failed. The request body is read only after every other check.
+        A refusal never tells which check failed. The request body is read
+        only after every other check.
         """
-        status = self._gate_status()
-        if status == HTTPStatus.OK:
-            return True
-        self._refuse(status, "forbidden")
-        return False
+        if not self._source_allowed():
+            self._refuse(HTTPStatus.FORBIDDEN, "forbidden")
+            return False
+        if not self._token_matches():
+            if self.command == "GET" and self._target.path == "/":
+                # A reload, or an old link: help the user back to the page.
+                self._send_html(_REOPEN_PAGE, status=HTTPStatus.FORBIDDEN)
+                self._discard_input()
+            else:
+                self._refuse(HTTPStatus.FORBIDDEN, "forbidden")
+            return False
+        if self.command == "POST":
+            status = self._load_payload()
+            if status != HTTPStatus.OK:
+                self._refuse(status, "forbidden")
+                return False
+        return True
 
-    def _gate_status(self) -> HTTPStatus:
-        """Check the request; OK, or the status of the first failed check."""
+    def _source_allowed(self) -> bool:
+        """Check Host and Origin, and parse the request target."""
         allowed = self.idle_server.allowed_hosts
         # A header that appears more than once is ambiguous and never valid.
         hosts = self.headers.get_all("Host") or []
         if len(hosts) != 1 or hosts[0].lower() not in allowed:
-            return HTTPStatus.FORBIDDEN
+            return False
         origins = self.headers.get_all("Origin") or []
         if origins and (
             len(origins) != 1 or origins[0] not in {f"http://{h}" for h in allowed}
         ):
-            return HTTPStatus.FORBIDDEN
+            return False
         try:
             self._target = urlparse(self.path)
         except ValueError:
-            return HTTPStatus.FORBIDDEN
-        if not self._token_matches():
-            return HTTPStatus.FORBIDDEN
-        if self.command == "POST":
-            types = self.headers.get_all("Content-Type") or []
-            if (
-                len(types) != 1
-                or types[0].partition(";")[0].strip().lower() != "application/json"
-            ):
-                return HTTPStatus.UNSUPPORTED_MEDIA_TYPE
-            payload = self._read_json_object()
-            if payload is None:
-                return HTTPStatus.BAD_REQUEST
-            self._payload = payload
+            return False
+        return True
+
+    def _load_payload(self) -> HTTPStatus:
+        """Read the JSON object of a POST; OK, or the status of the refusal."""
+        types = self.headers.get_all("Content-Type") or []
+        if (
+            len(types) != 1
+            or types[0].partition(";")[0].strip().lower() != "application/json"
+        ):
+            return HTTPStatus.UNSUPPORTED_MEDIA_TYPE
+        payload = self._read_json_object()
+        if payload is None:
+            return HTTPStatus.BAD_REQUEST
+        self._payload = payload
         return HTTPStatus.OK
 
     def _token_matches(self) -> bool:
-        """Compare the token of the request, header first, with the server's."""
-        values = self.headers.get_all(_TOKEN_HEADER)
-        if values is None:
+        """Compare the token of the request with the server's.
+
+        It comes from the header. Only the page and the logo may give it in
+        the query string instead.
+        """
+        values = self.headers.get_all(_TOKEN_HEADER) or []
+        in_query = self.command == "GET" and self._target.path in _TOKEN_IN_QUERY_PATHS
+        if not values and in_query:
             query = parse_qs(self._target.query, keep_blank_values=True)
             values = query.get(_TOKEN_PARAM, [])
         if len(values) != 1:
@@ -1307,7 +1365,7 @@ class _IdleHandler(BaseHTTPRequestHandler):
         if parsed.path == "/":
             self._send_html(_page_with_token(self.idle_server.token))
             return
-        if parsed.path == "/assets/logo-128.png":
+        if parsed.path == _LOGO_PATH:
             self._send_bytes(_logo_bytes(), "image/png")
             return
         if parsed.path == "/api/sample":
@@ -1439,8 +1497,11 @@ class _IdleHandler(BaseHTTPRequestHandler):
             return
         self._send_json({"ok": True, "path": str(target)})
 
-    def _send_html(self, text: str) -> None:
-        self._send_bytes(text.encode("utf-8"), "text/html; charset=utf-8")
+    def _send_html(self, text: str, *, status: int = 200) -> None:
+        """Send an HTML page."""
+        self._send_bytes(
+            text.encode("utf-8"), "text/html; charset=utf-8", status=status
+        )
 
     def _send_json(self, payload: dict[str, Any], *, status: int = 200) -> None:
         self.send_response(status)
@@ -1452,14 +1513,19 @@ class _IdleHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(json.dumps(payload).encode("utf-8"))
 
-    def _send_bytes(self, payload: bytes, content_type: str) -> None:
-        """Send the page or the logo, whose URLs carry the token.
+    def _send_bytes(
+        self, payload: bytes, content_type: str, *, status: int = 200
+    ) -> None:
+        """Send a page or the logo, whose URLs can carry the token.
 
-        The headers keep those URLs out of caches and referrers.
+        The headers keep those URLs out of caches and referrers, and the page
+        out of frames on other sites.
         """
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("cache-control", "no-store")
         self.send_header("referrer-policy", "no-referrer")
+        self.send_header("x-content-type-options", "nosniff")
+        self.send_header("x-frame-options", "DENY")
         self.send_header("content-type", content_type)
         self.send_header("content-length", str(len(payload)))
         self.end_headers()
@@ -2742,7 +2808,7 @@ svg.graph {{ display: block; width: 100%; height: 100%; min-height: 420px; }}
 <div class="app">
   <header class="bar">
     <div class="brand">
-      <img src="/assets/logo-128.png?token={_TOKEN_URL_MARK}" alt="cobra4 logo">
+      <img src="{_LOGO_PATH}?{_TOKEN_PARAM}={_TOKEN_URL_MARK}" alt="cobra4 logo">
       <div><strong>Cobra4 Studio</strong><span>v{__version__}</span></div>
     </div>
     <div class="pathbar">
@@ -2944,6 +3010,12 @@ svg.graph {{ display: block; width: 100%; height: 100%; min-height: 420px; }}
 const STUDIO_TOKEN = {_TOKEN_SCRIPT_MARK};
 // Keep the token out of the address bar and the browser history.
 history.replaceState(null, "", location.pathname);
+// A reload then has no token in its address, so this tab remembers it.
+try {{
+  sessionStorage.setItem("{_TOKEN_STORAGE_KEY}", STUDIO_TOKEN);
+}} catch (error) {{
+  // Storage is not available: a reload needs the printed link again.
+}}
 const source = document.getElementById("source");
 const sourceHighlight = document.getElementById("sourceHighlight");
 const pathInput = document.getElementById("path");

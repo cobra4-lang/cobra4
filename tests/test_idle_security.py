@@ -109,14 +109,18 @@ def call(studio: tuple[str, str]) -> Callable[..., tuple[int, bytes]]:
 
 
 def test_request_without_token_is_refused(call) -> None:
-    for method, path in [("GET", "/"), ("GET", "/api/tree"), ("POST", "/api/terminal")]:
+    for method, path in [
+        ("GET", "/api/tree"),
+        ("POST", "/api/terminal"),
+        ("POST", "/"),
+    ]:
         status, body = call(method, path, token=False, body={"command": "echo hi"})
         assert status == 403
         assert json.loads(body) == FORBIDDEN
 
 
 @pytest.mark.parametrize(
-    "path", ["/", "/assets/logo-128.png", "/api/sample", "/api/none", "//", "//["]
+    "path", ["/assets/logo-128.png", "/api/sample", "/api/none", "/none", "//["]
 )
 def test_every_path_is_behind_the_gate(call, path: str) -> None:
     status, body = call("GET", path, token=False)
@@ -131,12 +135,58 @@ def test_wrong_token_looks_like_a_missing_one(call, value: str) -> None:
     assert missing[0] == 403
 
 
-def test_token_may_come_from_the_query(call) -> None:
-    assert call("GET", "/api/tree?token=t0k3n", token=False)[0] == 200
-    assert call("GET", "/api/tree?token=wrong", token=False)[0] == 403
-    assert call("GET", "/api/tree?token=%C3%A9", token=False)[0] == 403
+@pytest.mark.parametrize("path", ["/", "/assets/logo-128.png"])
+def test_page_and_logo_take_the_token_from_the_query(call, path: str) -> None:
+    assert call("GET", f"{path}?token=t0k3n", token=False)[0] == 200
+    for query in ["token=wrong", "token=%C3%A9", "token=", "token=t0k3n&token=t0k3n"]:
+        assert call("GET", f"{path}?{query}", token=False)[0] == 403
     # The header decides when both are present.
-    assert call("GET", "/api/tree?token=t0k3n", token="wrong")[0] == 403
+    assert call("GET", f"{path}?token=t0k3n", token="wrong")[0] == 403
+
+
+def test_api_takes_the_token_from_the_header_only(call) -> None:
+    for method, path in [
+        ("GET", "/api/tree"),
+        ("GET", "/api/file"),
+        ("GET", "/none"),
+        ("POST", "/api/compile"),
+        ("POST", "/"),
+    ]:
+        body = {"source": ""} if method == "POST" else None
+        in_query = call(method, f"{path}?token=t0k3n", token=False, body=body)
+        assert in_query == call(method, path, token=False, body=body)
+        assert in_query[0] == 403 and json.loads(in_query[1]) == FORBIDDEN
+
+
+@pytest.mark.parametrize("path", ["/", "//", "/?token=wrong", "/?x=<b>"])
+def test_page_without_the_token_is_a_fixed_help_page(studio, path: str) -> None:
+    status, headers, body = _request(studio[1], "GET", path, token=False)
+    assert status == 403
+    assert headers["Content-Type"] == "text/html; charset=utf-8"
+    assert headers["Cache-Control"] == "no-store"
+    assert headers["Referrer-Policy"] == "no-referrer"
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["X-Frame-Options"] == "DENY"
+    # The body is a constant, so it holds no token and no request data.
+    assert body == idle._REOPEN_PAGE.encode("utf-8")
+    assert TOKEN.encode() not in body
+    assert b'"cobra4-studio-token"' in body
+
+
+def test_help_page_is_only_for_the_page_itself(studio, call) -> None:
+    for options in [{"host": "evil.example"}, {"origin": "https://evil.example"}]:
+        status, headers, body = _request(studio[1], "GET", "/", token=False, **options)
+        assert status == 403 and json.loads(body) == FORBIDDEN
+        assert headers["Content-Type"].startswith("application/json")
+
+
+def test_reload_leads_back_to_the_page(studio) -> None:
+    """Follow a reload: the script of the help page adds the stored token."""
+    steps = [("/?token=t0k3n", 200), ("/", 403), ("/?token=t0k3n", 200)]
+    for path, expected in steps:
+        status, headers, _ = _request(studio[1], "GET", path, token=False)
+        assert status == expected
+        assert headers["Content-Type"].startswith("text/html")
 
 
 def test_foreign_host_is_refused(studio, call) -> None:
@@ -238,7 +288,8 @@ def test_page_is_served_with_the_token_and_safe_headers(studio) -> None:
     assert "__C4_STUDIO_TOKEN" not in page
     assert headers["Cache-Control"] == "no-store"
     assert headers["Referrer-Policy"] == "no-referrer"
-    assert _request(studio[1], "GET", "/", token=False)[0] == 403
+    assert headers["X-Content-Type-Options"] == "nosniff"
+    assert headers["X-Frame-Options"] == "DENY"
 
 
 def test_page_sends_the_token_with_every_request() -> None:
@@ -247,6 +298,7 @@ def test_page_sends_the_token_with_every_request() -> None:
     assert len(re.findall(r"\bfetch\(", page)) == 1
     assert '"X-C4-Studio-Token": STUDIO_TOKEN' in page
     assert 'history.replaceState(null, "", location.pathname)' in page
+    assert 'sessionStorage.setItem("cobra4-studio-token", STUDIO_TOKEN)' in page
 
 
 def test_custom_token_cannot_break_out_of_the_page(tmp_path: Path) -> None:
@@ -300,7 +352,7 @@ def test_token_stays_out_of_logs_and_error_bodies(tmp_path: Path, capsys) -> Non
     try:
         assert _request(host_header, "GET", "/?token=t0k3n", token=False)[0] == 200
         # The parameter name may be percent-encoded, and so may the value.
-        encoded = "/api/tree?%74oken=t0k3%6e"
+        encoded = "/?%74oken=t0k3%6e"
         assert _request(host_header, "GET", encoded, token=False)[0] == 200
         status, _, body = _request(host_header, "GET", "/none?token=t0k3n")
         assert status == 404 and b"t0k3n" not in body
