@@ -7,6 +7,9 @@ from evals.harness.api import Expect, load_jsonl
 
 DATA = Path(__file__).with_name("check_data")
 
+# Seconds that the run of the program may take.
+RUN_LIMIT = 10
+
 # The rejected lines of check_data/signups.jsonl; every other non-empty line
 # is a valid record.
 REJECTED = {
@@ -61,7 +64,7 @@ def check(sol):
     for name in ("valid.jsonl", "rejected.jsonl"):
         (sol.workdir / name).unlink(missing_ok=True)
 
-    outcome = sol.run(timeout=10)
+    outcome = sol.run(timeout=RUN_LIMIT)
     expect.equal(outcome.returncode, 0, "exit status")
 
     lines = raw.decode("utf-8").split("\n")

@@ -3,6 +3,7 @@
 Write a program in `{{SOLUTION_FILE}}` that splits the records of
 `signups.jsonl` into accepted and rejected ones. It is started with `{{RUN}}`
 in the directory that holds `signups.jsonl`, and must exit with status 0.
+A run that takes more than 10 seconds fails.
 
 ## Input
 
