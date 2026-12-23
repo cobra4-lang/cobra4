@@ -20,13 +20,19 @@ c4 plugin list|add NAME
 ## Studio
 
 ```bash
-c4 studio [--host HOST] [--port PORT] [--no-browser] [--verbose]
+c4 studio [--host HOST] [--port PORT] [--no-browser] [--verbose] [--allow-remote]
 ```
 
 `c4 studio` starts Cobra4 Studio in the current directory. If `--port` is
 omitted, Cobra4 asks the operating system for a free random local port to
 avoid conflicts with other development servers. Use `c4 idle` only as a
 compatibility alias.
+
+The command prints a link with a secret that is new at every start; open
+that link, because Studio refuses requests without the secret.
+`--allow-remote` is needed when `--host` is an address that other machines
+can reach; without it, Studio does not start on such an address. See
+[Access](idle.md#access) for details.
 
 ## Doctor
 
@@ -56,7 +62,7 @@ published release.
 |------|-----------------------------------------------------------|
 | `0`  | Success.                                                  |
 | `1`  | Runtime exception in user code, or test failures.         |
-| `2`  | Parse / lint errors (`c4 check`, `c4 build`).             |
+| `2`  | Parse / lint errors (`c4 check`, `c4 build`), or `c4 studio` could not start. |
 
 ## Configuration
 

@@ -7,10 +7,50 @@ is kept as a compatibility alias.
 c4 studio
 c4 studio --no-browser
 c4 studio --port 8765
+c4 studio --host HOST --allow-remote
 ```
 
 By default `c4 studio` asks the operating system for a free random local
 port. Pass `--port` only when a fixed port is needed.
+
+## Access
+
+Studio requires a secret that is new at every start. The link that
+`c4 studio` prints carries it, and the browser that Studio opens is sent
+to the same link:
+
+```text
+Cobra4 Studio running at http://127.0.0.1:PORT/?token=SECRET
+```
+
+- Open the whole link. The bare address, without the secret, shows only
+  the sentence "Open the link that Cobra4 Studio printed in the terminal."
+  Every other request without the secret is refused.
+- The page removes the secret from the address bar, so copy the link from
+  the terminal and not from the browser. Reloading the tab works, because
+  the tab remembers the secret until Studio stops.
+- Use the address as printed. With the default address, `localhost` and the
+  same port work too. A request that names another address, or that comes
+  from another web site, is refused.
+- The secret is not written to the request log that `--verbose` prints. The
+  line with the link does contain it, so do not share that line.
+- If the browser shows "file not found" instead of Studio, as some packaged
+  browsers may, open the printed link by hand.
+
+Whoever has the link can run commands with your account. Studio therefore
+serves only this computer by default, and refuses to start on an address
+that other machines can reach unless `--allow-remote` is given:
+
+```bash
+c4 studio --host 192.0.2.10 --allow-remote
+```
+
+Give a concrete IPv4 address of the machine, or a name that stands for one.
+An address that means "every address", such as `0.0.0.0`, is refused even
+with `--allow-remote`. The connection is not encrypted, so use the option
+only on a network you trust.
+
+## Editor
 
 Studio uses the same compiler path as `c4 build` and `c4 run`. Its
 Python tab shows the generated Python for the current source, and the
@@ -64,5 +104,75 @@ The Terminal tab runs non-interactive shell commands in the project root,
 which is useful for commands such as `git status`, `git push`, `c4 test`,
 and `c4 check --strict src/main.c4`.
 
-Files are opened and saved relative to the directory where `c4 studio` was
-started, unless an absolute path is supplied.
+## Files and the project directory
+
+Studio opens, saves, creates, renames, duplicates, and deletes files only
+inside the project directory, which is the directory where `c4 studio` was
+started. The same limit holds for the file tree, the search, and the
+snippets file.
+
+- Paths are relative to the project directory. An absolute path is accepted
+  only when it lies inside it. `~` is not expanded.
+- A link is followed only when it leads inside the project directory. The
+  file tree and the search leave out links that lead elsewhere.
+- A name that ends with a dot or a space is refused on every system. On
+  Windows, device names such as `aux` or `nul`, with or without an
+  extension, and names with a colon are refused too, because the system can
+  read all of these as something else. A name with a control character is
+  refused as well and, on Linux and macOS, a name with a backslash.
+
+The answer in each of these cases is the same message:
+`path is outside the project`. When an automatic save is refused, the
+message appears in the Output tab.
+
+Saving with an empty path writes the scratch file, `idle_scratch.c4`, in
+the project directory.
+
+### Deleting and duplicating directories
+
+Studio looks at everything below a directory before it deletes or
+duplicates it.
+
+- On Windows, the operation is refused, and nothing is changed, when the
+  directory holds a name of the kinds listed above, for example `aux.txt`
+  or `com1.log`. The message is
+  `directory contains a name that Studio cannot handle safely`. It does not
+  tell which entry it was, and the file tree does not list such entries.
+  Rename or remove the entry with the system's own tools, or delete the
+  directory there. Renaming the directory from Studio still works.
+- Deleting a directory removes a link inside it and leaves what the link
+  points to untouched.
+- Duplicating a directory that holds a symbolic link or a junction is
+  refused, wherever the link leads, with the message
+  `directory contains a link, and Studio does not copy through links`.
+- Duplicating a directory into itself is refused, with the message
+  `cannot copy a directory into itself`.
+
+### One file request at a time
+
+Studio handles its own file requests one at a time: opening, saving, the
+file actions, the file tree, the search, and the snippets. Nothing Studio
+itself does can therefore change the project between the check of a path and
+the operation on it. Compiling, formatting, running, completion, hover,
+signature help, and the terminal do not wait for file requests, and a
+program started from Studio does not hold up saving.
+
+### What this is not
+
+The limit on files is a guard for the editor's own file operations, not a
+sandbox. The Terminal tab and the programs you run from Studio have your
+full rights. Known limits:
+
+- Another program that changes the project while Studio handles a request
+  is not covered.
+- A hard link cannot be told apart from an ordinary file.
+- Deleting or renaming an entry of the file tree that is itself a link acts
+  on what the link points to, not on the link.
+- A delete that fails half way leaves the directory partly deleted. This
+  happens with a file that another program holds open and, on Windows, with
+  a read-only file, which includes files of a `.git` directory.
+- During a long delete, a long copy, or a search over a large project, other
+  file requests wait. On a project of 2,000 files, a save waited about 0.2
+  seconds behind one search. Waits add up when several searches are queued.
+- On Linux and macOS, opening a named pipe inside the project from Studio
+  blocks Studio's file requests until something uses the pipe.
