@@ -122,7 +122,7 @@ def test_cli_fmt_validates():
 def test_cli_plugin_list_includes_all_builtins():
     p = _run_cli("plugin", "list")
     assert p.returncode == 0
-    for name in ("graphql", "llm", "prom", "regex", "sql", "yaml"):
+    for name in ("llm", "prom", "regex", "sql", "yaml"):
         assert f"{name}:" in p.stdout
 
 

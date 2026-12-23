@@ -15,6 +15,8 @@ from lark.exceptions import LexError
 
 from cobra4 import cli, idle
 from cobra4.parser import ParseError
+from cobra4.plugins.api import _registry
+from cobra4.plugins.builtin import sql as _sql  # noqa: F401  (fills the registry)
 from cobra4.tools import fmt
 from cobra4.tools.fmt import FormatRefused, _comments, format_source_safely
 from cobra4.tools.lsp import _Server, _Writer
@@ -256,14 +258,25 @@ def test_construct_of_one_plugin_inside_another_is_restored():
     assert format_source_safely(source) == source
 
 
+@pytest.fixture
+def sql_cannot_preserve(monkeypatch):
+    """Take away the hook with which the SQL plugin keeps its blocks.
+
+    The formatter then sees a plugin whose syntax only survives expanded.
+    """
+    monkeypatch.setattr(_registry["sql"], "preserve_for_format", None)
+
+
 @pytest.mark.parametrize(
     "plugin, body",
     [
         ("prom", "metric counter hits\n"),
-        ("graphql", 'd = graphql"""type A { x: ID }"""\n'),
+        ("sql", "d = sql { SELECT 1 }\n"),
     ],
 )
-def test_refuses_when_a_plugin_cannot_keep_its_syntax(plugin, body):
+def test_refuses_when_a_plugin_cannot_keep_its_syntax(
+    plugin, body, sql_cannot_preserve
+):
     """Expanded plugin syntax must not be written back to the file."""
     with pytest.raises(FormatRefused) as info:
         format_source_safely(f"lang use {plugin}\n\n{body}")
