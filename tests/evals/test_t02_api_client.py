@@ -101,3 +101,18 @@ def test_empty_program_fails():
 )
 def test_wrong_variant_fails(fragment, wrong_fragment, word):
     assert word in failures_of(fragment, wrong_fragment)
+
+
+def test_a_program_that_hangs_breaks_the_run_limit_and_ends_the_check():
+    failures = failures_of("\nmain()", '\n__import__("time").sleep(60)\nmain()')
+    assert "more than 10 seconds" in failures
+    assert "one page: not run" in failures
+
+
+def test_an_unrounded_sum_passes():
+    # The statement gives a tolerance, not a way of rounding.
+    source = reference_source(ID)
+    unrounded = source.replace("round(value, 2)", "value")
+    assert unrounded != source
+    result = check_python_source(ID, unrounded)
+    assert result.passed, result.failures

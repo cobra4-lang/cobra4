@@ -2,16 +2,17 @@
 
 Write `{{SOLUTION_FILE}}`, a program that reads a catalogue from an HTTP API
 and writes two reports. It is started with `{{RUN}}`, runs once and ends with
-exit status 0.
+exit status 0. A run that takes more than 10 seconds fails.
 
 The environment variable `API_URL` holds the address of the API, without a
 slash at the end (for example `http://127.0.0.1:8080`). The API runs only while
 your program is checked. The files in `samples/` are answers of the API, there
-to show their shape; your program must not read them.
+to show their shape; the data your program is checked with is different.
 
 ## The API
 
-Every request is a `GET`; every answer is JSON in UTF-8.
+Every request is a `GET`; every answer is JSON in UTF-8. The status is always 200
+or 404, as described here.
 
 `/items?page=N` answers status 200 with one page of the catalogue:
 
@@ -44,7 +45,9 @@ Write two JSON files in UTF-8 in the working directory:
   - `items`: the number of items;
   - `in_stock`: the number of items whose stock is above zero;
   - `stock_value`: the sum of price times stock over the items that have a
-    stock record, rounded to two decimals.
+    stock record.
+
+Numbers are compared with a tolerance of 0.005.
 
 ## Example
 

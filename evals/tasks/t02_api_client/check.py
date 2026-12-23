@@ -29,6 +29,8 @@ MANY_PAGES = [
         (39, "Sieve", 8.2, 6),
     ],
 ]
+RUN_LIMIT = 10  # seconds a run may take, as the statement says
+
 # A catalogue of one page, in which nothing is in stock.
 ONE_PAGE = [[(41, "Éclair box", 2.3, None), (7, "Tongs", 5.1, 0)]]
 
@@ -64,11 +66,11 @@ def make_handler(pages):
 
 
 def check_catalogue(sol, expect, pages, label):
-    """Run the program on one catalogue and compare reports and requests."""
+    """Compare reports and requests of one run; tell whether it ended in time."""
     for name in ("inventory.json", "summary.json"):
         (sol.workdir / name).unlink(missing_ok=True)
     with FixtureServer(make_handler(pages)) as server:
-        outcome = sol.run(env={"API_URL": server.url}, timeout=40)
+        outcome = sol.run(env={"API_URL": server.url}, timeout=RUN_LIMIT)
 
     rows = sorted(item for page in pages for item in page)
     inventory = [
@@ -79,7 +81,12 @@ def check_catalogue(sol, expect, pages, label):
         "in_stock": sum(1 for row in rows if row[3]),
         "stock_value": round(sum(row[2] * (row[3] or 0) for row in rows), 2),
     }
-    expect.equal(outcome.returncode, 0, f"{label}: exit status")
+    in_time = expect.that(
+        outcome.returncode is not None,
+        f"{label}: the run took more than {RUN_LIMIT} seconds",
+    )
+    if in_time:
+        expect.equal(outcome.returncode, 0, f"{label}: exit status")
     expect.close(
         load_json(sol.workdir / "inventory.json"), inventory, f"{label}: inventory.json"
     )
@@ -93,11 +100,14 @@ def check_catalogue(sol, expect, pages, label):
     for row in rows:
         path = f"/items/{row[0]}/stock"
         expect.that(server.hits[path] > 0, f"{label}: {path} was never requested")
+    return in_time
 
 
 def check(sol):
     """Check the program on a catalogue of several pages and on one of one page."""
     expect = Expect()
-    check_catalogue(sol, expect, MANY_PAGES, "several pages")
-    check_catalogue(sol, expect, ONE_PAGE, "one page")
+    if check_catalogue(sol, expect, MANY_PAGES, "several pages"):
+        check_catalogue(sol, expect, ONE_PAGE, "one page")
+    else:
+        expect.that(False, "one page: not run, because the run before took too long")
     return expect.result()
