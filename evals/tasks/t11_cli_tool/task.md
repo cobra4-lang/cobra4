@@ -15,7 +15,7 @@ use whatever file it is given. A run that takes more than 10 seconds fails.
 - `--min-length L`: ignore words with fewer than `L` letters; the default is 0.
 - `--ignore-case`: turn words into lower case before counting them.
 - The value of `--top` and `--min-length` is the argument that follows the
-  option. It is a non-negative integer, written with digits only.
+  option. It is a non-negative integer, written with the digits `0` to `9` only.
 - When an option is given more than once, the last one wins. Every value given
   must still be valid, also one that a later value replaces.
 

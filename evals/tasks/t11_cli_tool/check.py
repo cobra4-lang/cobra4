@@ -51,12 +51,22 @@ SUCCESSES = [
     ),
     ("discorso.txt --top 9 --top 0".split(), []),
     (["vuoto.txt"], []),
+    (["numeri.txt"], []),
 ]
 
 # (arguments, exit status, why) of the runs that must be refused.
 REFUSALS = [
     (["--top", "3"], 2, "no FILE"),
     (["discorso.txt", "--reverse"], 2, "unknown option"),
+    (["discorso.txt", "-x"], 2, "unknown short option"),
+    (["discorso.txt", "--top", "abc"], 2, "value that is not a number"),
+    (["discorso.txt", "--top", "2.5"], 2, "decimal value"),
+    ("--min-length 2.5 discorso.txt".split(), 2, "decimal length"),
+    (
+        ["--min-length", "\u0663", "discorso.txt"],
+        2,
+        "digit of another script",
+    ),
     ("discorso.txt --top +3 --top 2".split(), 2, "signed value, then replaced"),
     (
         "--min-length +3 --min-length 2 discorso.txt".split(),
@@ -82,7 +92,7 @@ def _lines(text: str) -> list[str]:
 def check(sol):
     """Run the program on unseen files with good and bad command lines."""
     expect = Expect()
-    for name in ("discorso.txt", "appunti.txt"):
+    for name in ("discorso.txt", "appunti.txt", "numeri.txt"):
         (sol.workdir / name).write_bytes((DATA / name).read_bytes())
     (sol.workdir / "vuoto.txt").write_bytes(b"")
     (sol.workdir / "nessuno.txt").unlink(missing_ok=True)

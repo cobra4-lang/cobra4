@@ -111,3 +111,39 @@ def test_only_the_last_value_checked_fails():
         "    return parser.parse_args(argv)",
         "status 2",
     )
+
+
+# The line of the reference in front of which the value mistakes are planted.
+VALUE_CHECK = 'if not re.fullmatch(r"[0-9]+", text):'
+
+
+@pytest.mark.parametrize(
+    "mistake",
+    [
+        "if text.isalpha():\n        sys.exit(1)",
+        "if text.isalpha():\n        return 5",
+        "if re.fullmatch(r'[0-9]+[.][0-9]+', text):\n        return int(float(text))",
+        "if text.isdecimal():\n        return int(text)",
+    ],
+    ids=["crash-on-word", "word-ignored", "decimal-truncated", "any-digits"],
+)
+def test_lenient_or_fragile_value_fails(mistake):
+    _fails(VALUE_CHECK, f"{mistake}\n    {VALUE_CHECK}", "status 2")
+
+
+def test_crash_on_a_file_without_words_fails():
+    _fails(
+        'words = re.findall(r"[A-Za-z]+", text)',
+        'words = re.findall(r"[A-Za-z]+", text)\n'
+        "    if text and not words:\n"
+        "        sys.exit(1)",
+        "numeri.txt",
+    )
+
+
+def test_short_unknown_option_accepted_fails():
+    _fails(
+        "return parser.parse_args()",
+        'return parser.parse_args([a for a in sys.argv[1:] if a != "-x"])',
+        "status 2",
+    )
