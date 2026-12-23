@@ -1,0 +1,5 @@
+id = "t01_sales_report"
+title = "Sales report per country"
+kind = "home"
+mode = "batch"
+needs_port = false

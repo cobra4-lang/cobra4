@@ -1,0 +1,86 @@
+"""Tests of the exam task t01_sales_report: its checker and its reference."""
+
+from evals.harness.testing import check_python_source, reference_source
+
+ID = "t01_sales_report"
+
+
+def failures_of(old: str, new: str) -> str:
+    """Check the reference with one fragment replaced; return the failures."""
+    source = reference_source(ID)
+    wrong = source.replace(old, new)
+    assert wrong != source
+    result = check_python_source(ID, wrong)
+    assert not result.passed
+    return " ".join(result.failures)
+
+
+def test_reference_solution_passes():
+    result = check_python_source(ID, reference_source(ID))
+    assert result.passed, result.failures
+
+
+def test_empty_program_fails():
+    assert not check_python_source(ID, "").passed
+
+
+def test_counting_refunded_orders_fails():
+    found = failures_of(
+        'row["status"] != "paid"', 'row["status"] not in ("paid", "refunded")'
+    )
+    assert "countries" in found
+
+
+def test_sorting_ascending_fails():
+    found = failures_of('(-entry["total"],', '(entry["total"],')
+    assert "country order" in found
+
+
+def test_ignoring_the_tie_between_customers_fails():
+    found = failures_of(
+        "key=lambda name: (-by_customer[name], name)",
+        "key=lambda name: -by_customer[name]",
+    )
+    assert "top_customer" in found
+
+
+def test_counting_every_empty_amount_as_skipped_fails():
+    found = failures_of(
+        'if row["status"] != "paid":',
+        'skipped += row["amount"] == "" and row["status"] != "paid"\n'
+        '            if row["status"] != "paid":',
+    )
+    assert "skipped" in found
+
+
+def test_listing_countries_without_counted_orders_fails():
+    found = failures_of(
+        'if row["status"] != "paid":',
+        'totals[row["country"]][row["customer"]] += 0\n'
+        '            if row["status"] != "paid":',
+    )
+    assert "country order" in found
+
+
+def test_ignoring_the_tie_between_countries_fails():
+    found = failures_of(
+        'key=lambda entry: (-entry["total"], entry["country"])',
+        'key=lambda entry: -entry["total"]',
+    )
+    assert "country order" in found
+
+
+def test_naming_the_customer_of_the_largest_single_order_fails():
+    source = reference_source(ID)
+    keep = 'totals[row["country"]][row["customer"]] += Decimal(row["amount"])'
+    key = "key=lambda name: (-by_customer[name], name)"
+    assert keep in source and key in source
+    # Remember each customer's largest order and rank by it instead of the sum.
+    wrong = source.replace(
+        keep,
+        keep + '\n            spot = (row["country"], row["customer"])'
+        '\n            BIGGEST[spot] = max(BIGGEST.get(spot, 0), Decimal(row["amount"]))',
+    ).replace(key, "key=lambda name: (-BIGGEST[(country, name)], name)")
+    wrong = wrong.replace("def read_orders", "BIGGEST = {}\n\n\ndef read_orders")
+    result = check_python_source(ID, wrong)
+    assert not result.passed and "top_customer" in " ".join(result.failures)

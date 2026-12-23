@@ -1,0 +1,66 @@
+order_id,customer,country,amount,status
+B1001,Louis Petit,FR,33.25,paid
+B1002,Niccolò Fabbri,IT,15.80,paid
+B1003,Zoë Conti,IT,100.00,paid
+B1004,Paolo Gatti,IT,605.25,refunded
+B1005,Mia Schäfer,DE,15.25,paid
+B1006,Ben Krüger,DE,90.25,paid
+B1007,Jürgen Groß,DE,110.50,paid
+B1008,Louis Petit,FR,805.25,pending
+B1009,Lucía Ortega,ES,809.25,refunded
+B1010,Klara Vogt,DE,363.50,refunded
+B1011,Lucía Ortega,ES,768.50,refunded
+B1012,Klara Vogt,DE,290.00,paid
+B1013,Iñaki Peña,ES,734.50,pending
+B1014,Iñaki Peña,ES,329.50,pending
+B1015,Jürgen Groß,DE,120.00,paid
+B1016,Lucía Ortega,ES,397.50,refunded
+B1017,Lucía Ortega,ES,371.25,refunded
+B1018,Ben Krüger,DE,32.75,paid
+B1019,Jürgen Groß,DE,130.25,paid
+B1020,Niccolò Fabbri,IT,674.75,pending
+B1021,Iñaki Peña,ES,,pending
+B1022,Iñaki Peña,ES,778.50,pending
+B1023,Paolo Gatti,IT,34.13,paid
+B1024,Inès Moreau,FR,30.00,paid
+B1025,Mia Schäfer,DE,18.75,paid
+B1026,Klara Vogt,DE,457.25,refunded
+B1027,Louis Petit,FR,416.75,pending
+B1028,Sara De Luca,IT,31.21,paid
+B1029,Ben Krüger,DE,244.00,refunded
+B1030,Chiara Nicolò,IT,300.50,paid
+B1031,Klara Vogt,DE,,refunded
+B1032,Lucía Ortega,ES,,paid
+B1033,Paolo Gatti,IT,763.00,refunded
+B1034,Sara De Luca,IT,670.25,refunded
+B1035,Klara Vogt,DE,845.50,refunded
+B1036,Sara De Luca,IT,383.50,refunded
+B1037,Ben Krüger,DE,27.50,paid
+B1038,Paolo Gatti,IT,22.05,paid
+B1039,Hélène Dubois,FR,,paid
+B1040,Louis Petit,FR,783.50,pending
+B1041,Niccolò Fabbri,IT,,pending
+B1042,Ben Krüger,DE,872.50,refunded
+B1043,Louis Petit,FR,41.00,paid
+B1044,Paolo Gatti,IT,25.34,paid
+B1045,Lucía Ortega,ES,551.25,refunded
+B1046,Rémi Lefèvre,FR,210.00,paid
+B1047,Niccolò Fabbri,IT,,pending
+B1048,Louis Petit,FR,38.00,paid
+B1049,Mia Schäfer,DE,38.75,paid
+B1050,Chiara Nicolò,IT,199.75,paid
+B1051,Niccolò Fabbri,IT,27.52,paid
+B1052,Niccolò Fabbri,IT,25.21,paid
+B1053,Sara De Luca,IT,399.00,refunded
+B1054,Niccolò Fabbri,IT,28.88,paid
+B1055,Louis Petit,FR,32.00,paid
+B1056,Louis Petit,FR,817.75,pending
+B1057,Inès Moreau,FR,44.25,paid
+B1058,Chiara Nicolò,IT,,paid
+B1059,Klara Vogt,DE,,paid
+B1060,Inès Moreau,FR,38.50,paid
+B1061,Hélène Dubois,FR,455.75,paid
+B1062,Ben Krüger,DE,48.75,paid
+B1063,Paolo Gatti,IT,45.35,paid
+B1064,Zoë Conti,IT,400.25,paid
+B1065,Klara Vogt,IT,150.00,paid
