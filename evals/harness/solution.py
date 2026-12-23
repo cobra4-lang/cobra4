@@ -160,9 +160,16 @@ class Solution:
 
     def _environment(self) -> dict[str, str]:
         """Return the environment of the program, without a caller's additions."""
-        # Proxy variables exist in both cases, so they are matched in one.
-        env = {k: v for k, v in os.environ.items() if k.upper() not in _PROXIES}
+        # Proxy variables exist in both cases, so they are matched in one. The
+        # COBRA4_ settings change what a cobra4 program does.
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key.upper() not in _PROXIES and not key.upper().startswith("COBRA4_")
+        }
         env.update(SOLUTION_ENV)
+        # The servers of an exam are for this machine only.
+        env["COBRA4_HTTP_BIND"] = "127.0.0.1"
         # Only what this solution is given may reach it.
         env.pop("PYTHONPATH", None)
         env.pop("PORT", None)

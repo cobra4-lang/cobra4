@@ -159,3 +159,17 @@ print(sorted((k.upper(), v) for k, v in os.environ.items() if "PROXY" in k.upper
 """
     outcome = python_solution(tmp_path / "s", source).run()
     assert outcome.stdout.strip() == "[('NO_PROXY', '127.0.0.1,localhost')]"
+
+
+def test_solution_does_not_inherit_the_cobra4_settings_of_the_caller(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("COBRA4_HTTP_BIND", "0.0.0.0")
+    monkeypatch.setenv("COBRA4_MADE_UP", "1")
+    monkeypatch.setenv("cobra4_lower_case", "1")
+    source = """
+import os
+print(sorted((k, v) for k, v in os.environ.items() if k.upper().startswith("COBRA4_")))
+"""
+    outcome = python_solution(tmp_path / "s", source).run()
+    assert outcome.stdout.strip() == "[('COBRA4_HTTP_BIND', '127.0.0.1')]"

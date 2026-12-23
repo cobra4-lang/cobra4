@@ -273,6 +273,10 @@ in a directory of their own.
 - The environment of a worker may also put text of its own in front of the
   examinee. In the baseline exam it did, in both arms, and some of it named
   cobra4; the notes of that exam say what.
+- Solutions are not sandboxed. The harness removes the proxy variables,
+  `PYTHONPATH`, `PORT` and every `COBRA4_` setting of the shell; apart from that,
+  solutions run with the rights and the environment of the person who runs the
+  exam. The harness guards against accidents, not against a hostile program.
 - The gate belongs to the final exam, and the report prints its three
   conditions for any exam. On the baseline, on 0.6.2, all three read as met:
   the gate can show that a later version got worse, not that it got better. Its
@@ -300,3 +304,5 @@ are in the history and are not listed here.
 - After the baseline exam: a failure can be triaged as `exam fault`, and the runs
   of a task can be retired after a fix to cobra4. Such runs are listed in the
   report and no longer counted. The baseline has none.
+- After the baseline exam: a solution no longer receives the `COBRA4_` settings
+  of the person who runs the exam, and `COBRA4_HTTP_BIND` is always `127.0.0.1`.
