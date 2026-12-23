@@ -268,27 +268,23 @@ def sql_cannot_preserve(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "plugin, body",
-    [
-        ("prom", "metric counter hits\n"),
-        ("sql", "d = sql { SELECT 1 }\n"),
-    ],
+    "body",
+    ["sql { SELECT 1 }\n", "d = sql { SELECT 1 }\n"],
+    ids=["statement", "expression"],
 )
-def test_refuses_when_a_plugin_cannot_keep_its_syntax(
-    plugin, body, sql_cannot_preserve
-):
+def test_refuses_when_a_plugin_cannot_keep_its_syntax(body, sql_cannot_preserve):
     """Expanded plugin syntax must not be written back to the file."""
     with pytest.raises(FormatRefused) as info:
-        format_source_safely(f"lang use {plugin}\n\n{body}")
+        format_source_safely(f"lang use sql\n\n{body}")
     assert str(info.value) == (
-        f'the formatter cannot keep the syntax of the plugin "{plugin}"'
+        'the formatter cannot keep the syntax of the plugin "sql"'
     )
 
 
-def test_formats_when_the_plugin_syntax_is_not_used():
+def test_formats_when_the_plugin_syntax_is_not_used(sql_cannot_preserve):
     """The directive alone is no reason to refuse."""
-    out = format_source_safely("lang use prom\n\nx=1\n")
-    assert out == "lang use prom\n\nx = 1\n"
+    out = format_source_safely("lang use sql\n\nx=1\n")
+    assert out == "lang use sql\n\nx = 1\n"
 
 
 # ---------- c4 fmt ----------
