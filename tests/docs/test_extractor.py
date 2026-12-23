@@ -132,6 +132,50 @@ def test_a_fence_that_never_closes_is_a_mistake(tmp_path, text):
     assert mistake_in(tmp_path, text).startswith("page.md:2: this fence never closes")
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\n```python\nx\n\nText\n\n```cobra4\nfn (\n```\n",
+        "\n~~~python\nx\n\nText\n\n~~~cobra4\nfn (\n~~~\n",
+        "\n```\nx\n\nText\n\n````{ .cobra4 }\nfn (\n````\n",
+        "\n```cobra4\na = 1\n\nText\n\n```bash\nls\n```\n",
+        "\n```python\nx\n\n- ```cobra4\n  fn (\n  ```\n",
+        "\n```python\nx\n\n1. Step:\n\n    ```cobra4\n    fn (\n    ```\n\n```\n",
+        "\n```python\nx\n\n> ```cobra4\n> fn (\n> ```\n\n```\n",
+        "\n- ```python\n  x\n\n  ```cobra4\n  fn (\n  ```\n",
+        "\n> ```python\n> x\n>\n> ```cobra4\n> fn (\n> ```\n",
+    ],
+    ids=[
+        "backticks",
+        "tildes",
+        "no-language",
+        "open-cobra4",
+        "next-after-a-list-marker",
+        "next-in-a-list",
+        "next-in-a-quote",
+        "both-in-a-list",
+        "both-in-a-quote",
+    ],
+)
+def test_a_fence_left_open_before_another_block_is_a_mistake(tmp_path, text):
+    """The end of the next block must not pass for the end of this one."""
+    assert mistake_in(tmp_path, text).startswith("page.md:2: ")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "````markdown\n```cobra4\nfn (\n```\n````\n",
+        "~~~markdown\n```cobra4\nfn (\n```\n~~~\n",
+        "```markdown\n~~~~cobra4\nfn (\n~~~~\n```\n",
+        "> ````markdown\n> ```cobra4\n> fn (\n> ```\n> ````\n",
+    ],
+)
+def test_a_block_may_show_fences_that_cannot_close_it(tmp_path, text):
+    """Shorter fences and those of the other character are text."""
+    assert blocks_of(tmp_path, text) == []
+
+
 def test_code_left_of_its_fence_is_a_mistake(tmp_path):
     """Renderers disagree about where such a block ends."""
     text = "- a\n\n    ```cobra4\n    a = 1\nb = 2\n    ```\n"

@@ -210,9 +210,8 @@ def _pieces(name: str, text: str, root: Path) -> list[_Piece]:
     at = 0
     while at < len(lines):
         line, number = lines[at], at + 1
-        if opening := _OPENING.fullmatch(line):
-            before = opening[1]
-            fence, info = (opening[2] or opening[4]), (opening[3] or opening[5] or "")
+        if opening := _opening(line):
+            before, fence, info = opening
             code, at = _fenced_lines(name, lines, at, before, fence)
             pieces.append(_Piece("fence", number, info, code))
             continue
@@ -231,6 +230,14 @@ def _pieces(name: str, text: str, root: Path) -> list[_Piece]:
     return pieces
 
 
+def _opening(line: str) -> tuple[str, str, str] | None:
+    """Split a line that opens a fence: what stands before it, fence, information."""
+    match = _OPENING.fullmatch(line)
+    if match is None:
+        return None
+    return match[1], match[2] or match[4], (match[3] or match[5] or "").strip()
+
+
 def _fenced_lines(
     name: str, lines: list[str], start: int, before: str, fence: str
 ) -> tuple[tuple[str, ...], int]:
@@ -238,6 +245,11 @@ def _fenced_lines(
 
     ``before`` is what stands before the fence. Its quote marks and its width are
     taken away from every line, because they belong to the page.
+
+    A line inside that opens a fence with a language, and could close this one if
+    it had none, is a mistake. Markdown takes it as text; here it almost always
+    means that this fence was left open, and the end of the next block would pass
+    for its end and hide that block.
     """
     depth = before.count(">")
     # After the last quote mark and its optional space only indentation counts.
@@ -250,6 +262,15 @@ def _fenced_lines(
         line = _unquoted(lines[index], depth)
         if line is None:
             break  # The quotation ended, and the fence with it.
+        # The line as it is in the page: the next block may stand in a list or a
+        # quotation that this fence is not in.
+        inside = _opening(lines[index])
+        if inside and inside[2] and inside[1].startswith(fence):
+            reason = (
+                f"this fence is still open at line {index + 1}, where another one "
+                "opens; close it, or make it longer than the fences it shows"
+            )
+            raise _mistake(name, start + 1, reason)
         content = line.lstrip(" \t")
         columns = len(line[: len(line) - len(content)].expandtabs(4))
         if width and content and columns < width:

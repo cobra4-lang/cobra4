@@ -74,11 +74,19 @@ case [first, *rest] { print(first) }
 ## Mistakes
 
 These fail the session with the file and the line, because a block could be
-missed: a source that is gone or is not UTF-8, a fence that never closes, code
-that stands left of its fence, a marker that is misspelt, has no reason or is not
-followed by a cobra4 block, a fragment with an output, an include that names no
-file of the project, and a page that includes a file with cobra4 blocks that is
-not a source.
+missed:
+
+- a source that is gone or is not UTF-8,
+- a fence, of any language, that never closes,
+- a fence that is still open where another one with a language opens, in a list or
+  a quotation too: the end of the second block would pass for the end of the
+  first, and hide it. To show fences inside a block, make the outer fence longer
+  than they are, or use the other character (backticks or tildes),
+- code that stands left of its fence,
+- a marker that is misspelt, has no reason or is not followed by a cobra4 block,
+- a fragment with an output,
+- an include that names no file of the project,
+- a page that includes a file with cobra4 blocks that is not a source.
 
 ## The two lists
 
