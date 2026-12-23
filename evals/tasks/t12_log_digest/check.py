@@ -6,6 +6,10 @@ from evals.harness.api import Expect, load_json
 
 DATA = Path(__file__).with_name("check_data")
 
+# Seconds for one run, and for both together: a whole check must stay under 15.
+RUN_LIMIT = 10
+TOTAL_LIMIT = 14
+
 # The digest of check_data/app.log.
 EXPECTED = {
     "entries": 29,
@@ -54,34 +58,39 @@ QUIET = {
 def check(sol):
     """Run the program on two logs and compare both digests."""
     expect = Expect()
-    # Each run stays well inside the 15 seconds that a whole check may take.
-    if _check_log(expect, sol, "app.log", EXPECTED, ""):
-        _check_log(expect, sol, "quiet.log", QUIET, "second log, ")
+    spent = _check_log(expect, sol, "app.log", EXPECTED, "", RUN_LIMIT)
+    # A program that hung once is not run again.
+    if spent is not None:
+        limit = min(RUN_LIMIT, TOTAL_LIMIT - spent)
+        _check_log(expect, sol, "quiet.log", QUIET, "second log, ", limit)
     return expect.result()
 
 
-def _check_log(expect, sol, source, wanted, prefix):
-    """Run on one log and compare digest.json; False when the run hung."""
+def _check_log(expect, sol, source, wanted, prefix, limit):
+    """Run on one log and compare digest.json.
+
+    Return the seconds the run took, or None when it did not end.
+    """
     (sol.workdir / "app.log").write_bytes((DATA / source).read_bytes())
     digest_path = sol.workdir / "digest.json"
     digest_path.unlink(missing_ok=True)
 
-    outcome = sol.run(timeout=7)
+    outcome = sol.run(timeout=limit)
     expect.equal(outcome.returncode, 0, f"{prefix}exit status")
-    finished = outcome.returncode is not None
+    spent = None if outcome.returncode is None else outcome.seconds
 
     digest = load_json(digest_path)
     if not expect.that(
         isinstance(digest, dict),
         f"{prefix}digest.json is missing or not a JSON object",
     ):
-        return finished
+        return spent
     expect.equal(sorted(digest), sorted(wanted), f"{prefix}keys of digest.json")
     for key, value in wanted.items():
         expect.equal(digest.get(key), value, f"{prefix}{key}")
     found = digest.get("error_messages")
     _explain_messages(expect, found, wanted["error_messages"], prefix)
-    return finished
+    return spent
 
 
 def _explain_messages(expect, messages, wanted, prefix):
