@@ -1,5 +1,7 @@
 """The checker of t05_job_queue accepts the reference, rejects wrong ones."""
 
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from evals.harness.testing import check_python_source, reference_source
@@ -97,11 +99,22 @@ def test_empty_program_fails():
     assert not check_python_source(ID, "").passed
 
 
+@pytest.fixture(scope="module")
+def verdicts():
+    """Check the wrong variants a few at a time: they spend their time waiting."""
+    pool = ThreadPoolExecutor(5)
+    source = reference_source(ID)
+    yield {
+        name: pool.submit(check_python_source, ID, source.replace(right, changed))
+        for name, (right, changed, _word) in VARIANTS.items()
+    }
+    pool.shutdown(cancel_futures=True)
+
+
 @pytest.mark.parametrize("name", VARIANTS)
-def test_wrong_variant_fails(name):
+def test_wrong_variant_fails(name, verdicts):
     """Each wrong variant fails for the reason it is wrong."""
     right, changed, word = VARIANTS[name]
-    wrong = reference_source(ID).replace(right, changed)
-    assert wrong != reference_source(ID)
-    result = check_python_source(ID, wrong)
+    assert right in reference_source(ID) and right != changed
+    result = verdicts[name].result()
     assert not result.passed and word in " ".join(result.failures), result.failures
