@@ -15,6 +15,17 @@ def failures_of(old: str, new: str) -> str:
     return " ".join(result.failures)
 
 
+def failures_with(*swaps: tuple[str, str]) -> str:
+    """Check the reference with several fragments replaced; return the failures."""
+    source = reference_source(ID)
+    for old, new in swaps:
+        assert old in source, old
+        source = source.replace(old, new)
+    result = check_python_source(ID, source)
+    assert not result.passed
+    return " ".join(result.failures)
+
+
 def test_reference_solution_passes():
     result = check_python_source(ID, reference_source(ID))
     assert result.passed, result.failures
@@ -60,3 +71,52 @@ def test_listing_components_without_errors_fails():
         'errors[component] += 0\n        if level == "ERROR":',
     )
     assert "second log, top_error_components" in found
+
+
+STAMP = r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"
+FIELDS = " (DEBUG|INFO|WARN|ERROR) ([^ :]+): (.+)"
+ANY_SPACE = r"\s+(DEBUG|INFO|WARN|ERROR)\s+([^\s:]+):\s+(.+)"
+ALL_LAX = r"(\S+)\s+(DEBUG|INFO|WARN|ERROR)\s+([\w-]+):\s*(.*)"
+
+
+def test_accepting_any_first_word_as_a_timestamp_fails():
+    found = failures_with((STAMP, r"(\S+)"))
+    assert "malformed" in found
+
+
+def test_allowing_only_word_characters_in_a_component_fails():
+    found = failures_with(("([^ :]+)", r"([\w-]+)"))
+    assert "entries" in found
+
+
+def test_allowing_only_lower_case_components_fails():
+    found = failures_with(("([^ :]+)", "([a-z-]+)"))
+    assert "entries" in found
+
+
+def test_accepting_an_empty_message_fails():
+    found = failures_with((": (.+)", ": (.*)"))
+    assert "malformed" in found
+
+
+def test_accepting_any_whitespace_between_fields_fails():
+    found = failures_with((FIELDS, ANY_SPACE))
+    assert "malformed" in found
+
+
+def test_replacing_digits_of_every_script_fails():
+    found = failures_with(('r"[0-9]+"', r'r"\d+"'))
+    assert "error_messages" in found
+
+
+def test_parsing_every_field_loosely_fails():
+    found = failures_with(
+        ('r"' + STAMP + FIELDS + '"', 'r"' + ALL_LAX + '"'),
+        ('r"[0-9]+"', r'r"\d+"'),
+    )
+    assert "malformed" in found
+
+
+def test_checking_only_the_length_of_a_timestamp_fails():
+    found = failures_with((STAMP, r"(\S{10}T\S{8}Z)"))
+    assert "malformed" in found

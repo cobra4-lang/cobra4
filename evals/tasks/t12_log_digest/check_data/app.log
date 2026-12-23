@@ -31,3 +31,28 @@ Traceback (most recent call last):
 2026-03-02T11:11:00Z ERROR data base: component with a space
  ...and 12 more
 2026-03-02T12:00:00Z INFO db: vacuum finished
+   
+2026-03-02T12:10:00Z ERROR auth: state 4 rejected
+2026-03-02T12:11:00Z ERROR Scheduler: state :idle rejected
+2026-03-02T12:12:00Z ERROR Scheduler: Timeout after 8 ms
+2026-03-02T12:13:00Z ERROR Scheduler: compteur ١٢ non remis à zéro, code ３
+2026-03-02T12:14:00Z ERROR db.pool_2: surface de 12 m² refusée
+2026-03-02T12:15:00Z ERROR db.pool_2: surface de 40 m² refusée
+2026-03-02T12:16:00Z ERROR Api/v2: route (v2) unknown: 404
+2026-03-02T12:17:00Z ERROR données: fichier 3 illisible
+2025-01-01T00:00:00+01:00 ERROR db: offset instead of Z
+yesterday ERROR db: not a timestamp
+2026-O3-02T12:19:00Z ERROR db: a letter where a digit belongs
+2027/01/03T00:00:00Z ERROR db: slashes in the date
+2027-01-01T00:00:00.250Z ERROR db: fraction of a second
+2027-01-02T00:00:00 ERROR db: no zone letter
+[pid 7] 2026-03-02T12:20:01Z ERROR db: text before the timestamp
+2026-03-02T12:20:02Z ERROR db: 
+2026-03-02T12:20:03Z  ERROR db: two spaces after the time
+2026-03-02T12:20:04Z ERROR  db: two spaces after the level
+2026-03-02T12:20:05Z ERROR	db: tab instead of a space
+2026-03-02T12:20:06Z ERROR db : space before the colon
+2026-03-02T12:20:07Z ERROR db:no space after the colon
+2026-03-02T12:20:08Z ERROR net:tcp: colon in the component
+2026-03-02T12:20:09Z ERROR : no component
+2026-03-02T12:20:10Z Error db: mixed-case level

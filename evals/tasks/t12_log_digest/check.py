@@ -8,22 +8,30 @@ DATA = Path(__file__).with_name("check_data")
 
 # The digest of check_data/app.log.
 EXPECTED = {
-    "entries": 21,
-    "malformed": 8,
-    "levels": {"DEBUG": 0, "INFO": 4, "WARN": 3, "ERROR": 14},
+    "entries": 29,
+    "malformed": 24,
+    "levels": {"DEBUG": 0, "INFO": 4, "WARN": 3, "ERROR": 22},
     "first": "2026-03-02T06:30:45Z",
     "last": "2026-03-02T23:47:12Z",
     "top_error_components": [
         {"component": "api", "errors": 4},
         {"component": "worker", "errors": 4},
-        {"component": "auth", "errors": 2},
+        {"component": "Scheduler", "errors": 3},
     ],
     "error_messages": [
         "Disk full on /dev/sda<n>",
+        "Timeout after <n> ms",
+        # Digits of other scripts stay as they are.
+        "compteur \u0661\u0662 non remis à zéro, code \uff13",
         "connexion refusée: hôte <n>.<n>.<n>.<n>",
+        "fichier <n> illisible",
         "jeton expiré pour l'utilisateur <n>",
         "job <n> failed after <n> attempts",
+        "route (v<n>) unknown: <n>",
         "smtp <n>: boîte pleine",
+        "state :idle rejected",
+        "state <n> rejected",
+        "surface de <n> m\u00b2 refusée",
         "timeout after <n> ms",
         "upgrade to v<n>.<n>.<n> refused",
         "Échec d'authentification (code <n>)",
@@ -46,31 +54,34 @@ QUIET = {
 def check(sol):
     """Run the program on two logs and compare both digests."""
     expect = Expect()
-    _check_log(expect, sol, "app.log", EXPECTED, "")
-    _check_log(expect, sol, "quiet.log", QUIET, "second log, ")
+    # Each run stays well inside the 15 seconds that a whole check may take.
+    if _check_log(expect, sol, "app.log", EXPECTED, ""):
+        _check_log(expect, sol, "quiet.log", QUIET, "second log, ")
     return expect.result()
 
 
 def _check_log(expect, sol, source, wanted, prefix):
-    """Run the program on one log and compare digest.json key by key."""
+    """Run on one log and compare digest.json; False when the run hung."""
     (sol.workdir / "app.log").write_bytes((DATA / source).read_bytes())
     digest_path = sol.workdir / "digest.json"
     digest_path.unlink(missing_ok=True)
 
-    outcome = sol.run(timeout=10)
+    outcome = sol.run(timeout=7)
     expect.equal(outcome.returncode, 0, f"{prefix}exit status")
+    finished = outcome.returncode is not None
 
     digest = load_json(digest_path)
     if not expect.that(
         isinstance(digest, dict),
         f"{prefix}digest.json is missing or not a JSON object",
     ):
-        return
+        return finished
     expect.equal(sorted(digest), sorted(wanted), f"{prefix}keys of digest.json")
     for key, value in wanted.items():
         expect.equal(digest.get(key), value, f"{prefix}{key}")
     found = digest.get("error_messages")
     _explain_messages(expect, found, wanted["error_messages"], prefix)
+    return finished
 
 
 def _explain_messages(expect, messages, wanted, prefix):
