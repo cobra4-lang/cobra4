@@ -15,6 +15,7 @@ import importlib.util
 import marshal
 import os
 import random
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -172,6 +173,88 @@ def test_fingerprint_covers_the_compiler_and_nothing_else():
     } <= set(names)
     assert not [n for n in names if n.startswith(("stdlib/", "templates/"))]
     assert all(n.endswith((".py", ".lark")) for n in names)
+
+
+def test_unreadable_compiler_file_does_not_stop_the_import(monkeypatch):
+    """Without a real fingerprint, no two processes may share a cache."""
+
+    def refuse(files):
+        """Fail the way an unreadable source file does."""
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(cache_key, "build_fingerprint", refuse)
+    # The undecorated function computes anew, like another process would.
+    compute = cache_key.compiler_fingerprint.__wrapped__
+    first, second = compute(), compute()
+    assert len(first) == len(second) == 32
+    assert first != second
+
+
+# Run by a process that holds one compiler in memory while the files on disk
+# become another one. Arguments: the installed package, the files to put there.
+_UPGRADE_WHILE_RUNNING = """
+import shutil, sys
+import cobra4.codegen, cobra4.lowering, cobra4.parser, cobra4.plugins
+import cobra4.runtime
+shutil.copytree(sys.argv[2], sys.argv[1], dirs_exist_ok=True)
+import upgrade_probe
+print(upgrade_probe.answer())
+"""
+
+
+def test_compiler_replaced_while_a_process_runs(tmp_path):
+    """Code of the compiler in memory is not stored as code of the new files."""
+    new_files = tmp_path / "new" / "cobra4"
+    installed = tmp_path / "site" / "cobra4"
+    app = tmp_path / "app"
+    app.mkdir()
+    source = app / "upgrade_probe.c4"
+    source.write_text("fn answer() {\n    return 42\n}\n", encoding="utf-8")
+    for target in (new_files, installed):
+        shutil.copytree(
+            Path(cobra4.__file__).parent,
+            target,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+
+    # The installed compiler is an older one: its programs import a runtime
+    # name that the new files no longer have.
+    codegen = installed / "codegen.py"
+    text = codegen.read_text(encoding="utf-8")
+    old_text = text.replace("import (\\n", "import (_c4_old_name,\\n", 1)
+    assert old_text != text
+    codegen.write_text(old_text, encoding="utf-8")
+    with open(installed / "runtime" / "__init__.py", "a", encoding="utf-8") as out:
+        out.write("\n_c4_old_name = None\n")
+
+    def run(code: str, *args: str) -> str:
+        """Run ``code`` with the installed copy and return what it prints."""
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", code, *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=app,
+            env={
+                **os.environ,
+                "PYTHONPATH": os.pathsep.join([str(installed.parent), str(app)]),
+            },
+            timeout=50,
+        )
+        assert proc.returncode == 0, proc.stderr
+        return proc.stdout.strip()
+
+    assert run(_UPGRADE_WHILE_RUNNING, str(installed), str(new_files)) == "42"
+    # The running process did cache its code, and a new one must not take it.
+    cached = (app / "__pycache__" / "upgrade_probe.cobra4.pyc").read_bytes()
+    assert b"_c4_old_name" in cached
+    fresh = (
+        "import cobra4, upgrade_probe;print(cobra4.__file__);"
+        "print(upgrade_probe.answer())"
+    )
+    where, answer = run(fresh).splitlines()
+    assert Path(where).samefile(installed / "__init__.py")
+    assert answer == "42"
 
 
 # ---------- both caches follow the fingerprint ----------

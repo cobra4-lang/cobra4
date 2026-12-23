@@ -82,8 +82,18 @@ def build_fingerprint(files: Iterable[tuple[str, Path]]) -> bytes:
 
 @functools.cache
 def compiler_fingerprint() -> bytes:
-    """Return the fingerprint of the running compiler, computed on first use."""
-    return build_fingerprint(compiler_files())
+    """Return the fingerprint of the running compiler, computed on first use.
+
+    The first use is in ``cobra4/__init__.py``, before the compiler is imported,
+    so that the value describes the code in memory even if the files change
+    later.
+    """
+    try:
+        return build_fingerprint(compiler_files())
+    except OSError:
+        # A file cannot be read. A value no other process has keeps cobra4
+        # usable, and code of an unknown compiler is never reused.
+        return secrets.token_bytes(32)
 
 
 def cache_path(source: Path) -> Path:
