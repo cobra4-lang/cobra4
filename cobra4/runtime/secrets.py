@@ -4,11 +4,12 @@ API: ``secret("path/to/key")`` returns the secret value as a string.
 
 Backend selection (in order):
 
-1. ``COBRA4_SECRETS_BACKEND`` env var → one of ``env`` / ``file`` / ``vault`` / ``aws-sm`` / ``gcp-sm``.
+1. ``COBRA4_SECRETS_BACKEND`` env var → ``env`` or ``file``.
 2. ``[secrets] backend = "..."`` in ``cobra4.toml`` next to the project.
 3. Default: ``env`` (read from ``COBRA4_SECRET_<UPPER_PATH>`` env vars).
 
-Backends are intentionally pluggable: ``register_backend("name", fn)``.
+Backends are intentionally pluggable: ``register_backend("name", fn)`` adds one,
+which can then be selected by name in the same ways.
 """
 
 from __future__ import annotations
@@ -31,12 +32,18 @@ def register_backend(name: str, fn: _Backend) -> None:
     _backends[name] = fn
 
 
+def _unknown_backend(name: str) -> ValueError:
+    """Build the error for a backend nobody registered, naming the known ones."""
+    return ValueError(
+        f"unknown secrets backend '{name}' (known backends: {', '.join(_backends)})"
+    )
+
+
 def use_backend(name: str) -> None:
+    """Select the backend for this process, ahead of any configuration."""
     global _active_backend
     if name not in _backends:
-        raise ValueError(
-            f"unknown secrets backend '{name}' — registered: {list(_backends)}"
-        )
+        raise _unknown_backend(name)
     _active_backend = name
 
 
@@ -66,7 +73,7 @@ def secret(path: str) -> str:
     _check_effect("secret")
     backend = _resolve_active()
     if backend not in _backends:
-        raise ValueError(f"secrets backend '{backend}' is not registered")
+        raise _unknown_backend(backend)
     return _backends[backend](path)
 
 
@@ -113,57 +120,11 @@ def _file_backend(path: str) -> str:
     raise SecretNotFound(f"no secrets at {direct} or {toml_path}")
 
 
-# ---------- vault / aws-sm / gcp-sm (lazy stubs) ----------
-
-
-def _vault_backend(path: str) -> str:
-    try:
-        import hvac  # type: ignore
-    except ImportError as e:  # pragma: no cover
-        raise RuntimeError("Vault backend requires `pip install hvac`.") from e
-    addr = os.environ.get("VAULT_ADDR")
-    token = os.environ.get("VAULT_TOKEN")
-    if not addr or not token:
-        raise RuntimeError("Vault backend requires VAULT_ADDR and VAULT_TOKEN env vars")
-    client = hvac.Client(url=addr, token=token)
-    mount, _, key = path.partition("/")
-    secret_path = key
-    resp = client.secrets.kv.v2.read_secret_version(
-        path=secret_path, mount_point=mount or "secret"
-    )
-    return resp["data"]["data"][secret_path.rsplit("/", 1)[-1]]
-
-
-def _aws_sm_backend(path: str) -> str:
-    try:
-        import boto3  # type: ignore
-    except ImportError as e:  # pragma: no cover
-        raise RuntimeError("AWS Secrets Manager backend requires `cobra4[aws]`.") from e
-    client = boto3.client("secretsmanager")
-    resp = client.get_secret_value(SecretId=path)
-    return resp.get("SecretString", "")
-
-
-def _gcp_sm_backend(path: str) -> str:
-    try:
-        from google.cloud import secretmanager  # type: ignore
-    except ImportError as e:  # pragma: no cover
-        raise RuntimeError(
-            "GCP Secret Manager backend requires `google-cloud-secret-manager`."
-        ) from e
-    client = secretmanager.SecretManagerServiceClient()
-    resp = client.access_secret_version(name=f"{path}/versions/latest")
-    return resp.payload.data.decode("utf-8")
-
-
 # ---------- bootstrapping ----------
 
 
 register_backend("env", _env_backend)
 register_backend("file", _file_backend)
-register_backend("vault", _vault_backend)
-register_backend("aws-sm", _aws_sm_backend)
-register_backend("gcp-sm", _gcp_sm_backend)
 
 
 # ---------- testing helpers ----------

@@ -199,3 +199,59 @@ def test_file_queue_round_trip(
     assert list(q.poll(timeout=1)) == [{"n": 1}]
     assert list(q.poll(timeout=1)) == [{"n": 2}]
     assert list((tmp_path / "jobs").iterdir()) == []
+
+
+# ---------- secret ----------
+
+
+@pytest.fixture
+def default_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Select no backend: neither in the process, the environment nor a file."""
+    monkeypatch.setattr(secrets, "_active_backend", None)
+    monkeypatch.delenv("COBRA4_SECRETS_BACKEND", raising=False)
+    # The project file is searched from the current directory upwards.
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.mark.parametrize("backend", ["vault", "aws", "gcp", "aws-sm", "gcp-sm"])
+def test_removed_secret_backends_are_unknown(
+    blocked: _ImportBlocker,
+    default_secrets: None,
+    monkeypatch: pytest.MonkeyPatch,
+    backend: str,
+) -> None:
+    """Selecting a removed backend fails and names the known ones."""
+    monkeypatch.setenv("COBRA4_SECRETS_BACKEND", backend)
+    with pytest.raises(ValueError) as caught:
+        secrets.secret("X")
+    text = str(caught.value)
+    assert f"unknown secrets backend '{backend}'" in text
+    assert "env" in text and "file" in text
+    assert blocked.attempts == []
+
+
+def test_use_backend_refuses_a_removed_backend(default_secrets: None) -> None:
+    """Selecting a backend from code follows the same rule."""
+    with pytest.raises(ValueError, match="unknown secrets backend 'vault'"):
+        secrets.use_backend("vault")
+
+
+def test_secret_from_the_environment(
+    default_secrets: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without any selection a secret comes from the environment."""
+    monkeypatch.setenv("COBRA4_SECRET_DB_PASSWORD", "from-env")
+    assert secrets.secret("db/password") == "from-env"
+
+
+def test_secret_from_a_directory(
+    default_secrets: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The file backend reads one file per secret from its directory."""
+    (tmp_path / "db").mkdir()
+    (tmp_path / "db" / "password").write_text("from-file\n", encoding="utf-8")
+    monkeypatch.setenv("COBRA4_SECRETS_DIR", str(tmp_path))
+    monkeypatch.setenv("COBRA4_SECRETS_BACKEND", "file")
+    assert secrets.secret("db/password") == "from-file"
+    with pytest.raises(secrets.SecretNotFound):
+        secrets.secret("db/missing")
