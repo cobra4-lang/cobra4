@@ -309,6 +309,7 @@ def cmd_idle(args: argparse.Namespace) -> int:
         port=args.port,
         open_browser=not args.no_browser,
         verbose=args.verbose,
+        allow_remote=args.allow_remote,
     )
 
 
@@ -1079,6 +1080,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_idle.add_argument("--port", type=int, default=0)
     p_idle.add_argument("--no-browser", action="store_true")
     p_idle.add_argument("--verbose", action="store_true")
+    p_idle.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Allow a --host that other machines can reach",
+    )
     p_idle.set_defaults(handler=cmd_idle)
 
     p_studio = sub.add_parser("studio", help="Open Cobra4 Studio")
@@ -1086,6 +1092,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_studio.add_argument("--port", type=int, default=0)
     p_studio.add_argument("--no-browser", action="store_true")
     p_studio.add_argument("--verbose", action="store_true")
+    p_studio.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Allow a --host that other machines can reach",
+    )
     p_studio.set_defaults(handler=cmd_idle)
 
     p_lsp = sub.add_parser("lsp", help="Run the cobra4 language server on stdio")

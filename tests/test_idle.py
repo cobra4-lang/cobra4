@@ -252,6 +252,7 @@ def test_cli_idle_subcommand_wires_options(monkeypatch) -> None:
             port=args.port,
             no_browser=args.no_browser,
             verbose=args.verbose,
+            allow_remote=args.allow_remote,
         )
         return 0
 
@@ -263,15 +264,18 @@ def test_cli_idle_subcommand_wires_options(monkeypatch) -> None:
         "port": 0,
         "no_browser": True,
         "verbose": False,
+        "allow_remote": False,
     }
 
     seen.clear()
-    assert cli.main(["idle", "--host", "0.0.0.0", "--port", "0", "--no-browser"]) == 0
+    remote = ["--host", "0.0.0.0", "--allow-remote"]
+    assert cli.main(["idle", *remote, "--port", "0", "--no-browser"]) == 0
     assert seen == {
         "host": "0.0.0.0",
         "port": 0,
         "no_browser": True,
         "verbose": False,
+        "allow_remote": True,
     }
 
     seen.clear()
@@ -281,6 +285,7 @@ def test_cli_idle_subcommand_wires_options(monkeypatch) -> None:
         "port": 0,
         "no_browser": True,
         "verbose": False,
+        "allow_remote": False,
     }
 
 
@@ -297,3 +302,4 @@ def test_idle_module_main_defaults_to_random_port(monkeypatch) -> None:
     assert seen["host"] == "127.0.0.1"
     assert seen["port"] == 0
     assert seen["open_browser"] is False
+    assert seen["allow_remote"] is False

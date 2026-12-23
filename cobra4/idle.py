@@ -11,8 +11,11 @@ import argparse
 import base64
 import dataclasses
 from functools import lru_cache
+import ipaddress
 import json
 import os
+import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -25,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from cobra4 import __version__
 from cobra4 import ast_nodes as N
@@ -1149,7 +1152,18 @@ def _diagnostics_text(diagnostics: list[IdleDiagnostic]) -> str:
     return "\n".join(d.message for d in diagnostics)
 
 
+# Query parameter that carries the per-launch token.
+_TOKEN_PARAM = "token"
+
+# Marks in the page returned by `_html()`, filled in when the page is served:
+# the token as a script literal, and as a URL query value.
+_TOKEN_SCRIPT_MARK = '"__C4_STUDIO_TOKEN__"'
+_TOKEN_URL_MARK = "__C4_STUDIO_TOKEN_URL__"
+
+
 class _IdleHandler(BaseHTTPRequestHandler):
+    """Serve the Studio page and its JSON API."""
+
     server_version = "Cobra4IDLE/1.0"
 
     @property
@@ -1157,13 +1171,20 @@ class _IdleHandler(BaseHTTPRequestHandler):
         return self.server  # type: ignore[return-value]
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+        """Log in verbose mode only, without the token.
+
+        The whole query string is dropped, because a parameter name or value
+        can be percent-encoded in many ways that all mean the token.
+        """
         if self.idle_server.verbose:
-            super().log_message(fmt, *args)
+            text = (fmt % args).replace(self.idle_server.token, "[redacted]")
+            super().log_message("%s", re.sub(r"\?\S*", "?[redacted]", text))
 
     def do_GET(self) -> None:  # noqa: N802
+        """Serve the page, its logo and the read-only API routes."""
         parsed = urlparse(self.path)
         if parsed.path == "/":
-            self._send_html(_html())
+            self._send_html(_page_with_token(self.idle_server.token))
             return
         if parsed.path == "/assets/logo-128.png":
             self._send_bytes(_logo_bytes(), "image/png")
@@ -1190,6 +1211,7 @@ class _IdleHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:  # noqa: N802
+        """Serve the API routes that take a JSON object."""
         parsed = urlparse(self.path)
         if parsed.path == "/api/compile":
             payload = self._read_json()
@@ -1318,14 +1340,32 @@ class _IdleHandler(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(payload).encode("utf-8"))
 
     def _send_bytes(self, payload: bytes, content_type: str) -> None:
+        """Send the page or the logo, whose URLs carry the token.
+
+        The headers keep those URLs out of caches and referrers.
+        """
         self.send_response(200)
+        self.send_header("cache-control", "no-store")
+        self.send_header("referrer-policy", "no-referrer")
         self.send_header("content-type", content_type)
         self.send_header("content-length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
 
 
+def _is_loopback(host: str) -> bool:
+    """Tell whether `host` names this machine only, without resolving names."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class IdleServer(ThreadingHTTPServer):
+    """HTTP server for one Studio launch, with the secret `token` of it."""
+
     def __init__(
         self,
         server_address: tuple[str, int],
@@ -1333,10 +1373,18 @@ class IdleServer(ThreadingHTTPServer):
         *,
         cwd: str,
         verbose: bool = False,
+        token: str | None = None,
     ) -> None:
+        """Bind the server; a `token` is generated when none is given."""
+        if token is None:
+            token = secrets.token_urlsafe(32)
+        # Checked before the socket is bound, so that nothing is left open.
+        if not isinstance(token, str) or not token:
+            raise ValueError("token must be a non-empty string")
         super().__init__(server_address, handler_cls)
         self.cwd = cwd
         self.verbose = verbose
+        self.token = token
 
 
 def serve(
@@ -1346,7 +1394,26 @@ def serve(
     open_browser: bool = True,
     cwd: str | None = None,
     verbose: bool = False,
+    allow_remote: bool = False,
 ) -> int:
+    """Run Studio until Ctrl-C and return the exit code.
+
+    A `host` that other machines can reach is refused with exit code 2 unless
+    `allow_remote` is true.
+    """
+    if not _is_loopback(host):
+        if not allow_remote:
+            print(
+                f"error: {host!r} is not a loopback address; "
+                "pass --allow-remote to use it anyway",
+                file=sys.stderr,
+            )
+            return 2
+        print(
+            f"warning: Studio listens on {host!r}: anyone who can reach this "
+            "address and learns the link controls this account",
+            file=sys.stderr,
+        )
     server = IdleServer(
         (host, port),
         _IdleHandler,
@@ -1354,7 +1421,7 @@ def serve(
         verbose=verbose,
     )
     actual_port = server.server_address[1]
-    url = f"http://{host}:{actual_port}/"
+    url = f"http://{host}:{actual_port}/?{_TOKEN_PARAM}={server.token}"
     print(f"Cobra4 Studio running at {url}")
     print("Press Ctrl-C to stop.")
     if open_browser:
@@ -1375,12 +1442,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Allow a --host that other machines can reach",
+    )
     args = parser.parse_args(argv)
     return serve(
         host=args.host,
         port=args.port,
         open_browser=not args.no_browser,
         verbose=args.verbose,
+        allow_remote=args.allow_remote,
     )
 
 
@@ -1414,7 +1487,21 @@ def _logo_bytes() -> bytes:
         )
 
 
+def _page_with_token(token: str) -> str:
+    """Return the Studio page with `token` in its script and its logo URL."""
+    # A JSON string is a valid script literal; escaping these characters too
+    # keeps it from closing the script element or opening a comment.
+    literal = json.dumps(token)
+    for char in "<>&":
+        literal = literal.replace(char, f"\\u{ord(char):04x}")
+    values = {_TOKEN_SCRIPT_MARK: literal, _TOKEN_URL_MARK: quote(token, safe="")}
+    # One pass, so that a mark inside the token itself is never replaced.
+    pattern = "|".join(re.escape(mark) for mark in values)
+    return re.sub(pattern, lambda match: values[match.group()], _html())
+
+
 def _html() -> str:
+    """Return the Studio page, with marks where the token belongs."""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -2480,7 +2567,7 @@ svg.graph {{ display: block; width: 100%; height: 100%; min-height: 420px; }}
 <div class="app">
   <header class="bar">
     <div class="brand">
-      <img src="/assets/logo-128.png" alt="cobra4 logo">
+      <img src="/assets/logo-128.png?token={_TOKEN_URL_MARK}" alt="cobra4 logo">
       <div><strong>Cobra4 Studio</strong><span>v{__version__}</span></div>
     </div>
     <div class="pathbar">
@@ -2679,6 +2766,9 @@ svg.graph {{ display: block; width: 100%; height: 100%; min-height: 420px; }}
   </section>
 </div>
 <script>
+const STUDIO_TOKEN = {_TOKEN_SCRIPT_MARK};
+// Keep the token out of the address bar and the browser history.
+history.replaceState(null, "", location.pathname);
 const source = document.getElementById("source");
 const sourceHighlight = document.getElementById("sourceHighlight");
 const pathInput = document.getElementById("path");
@@ -2749,8 +2839,16 @@ let studioSettings = {{
   autoSave: false
 }};
 
+// Every request to the server goes through here, so that it carries the token.
+function studioFetch(path, options = {{}}) {{
+  return fetch(path, {{
+    ...options,
+    headers: {{...options.headers, "X-C4-Studio-Token": STUDIO_TOKEN}}
+  }});
+}}
+
 async function api(path, payload) {{
-  const response = await fetch(path, {{
+  const response = await studioFetch(path, {{
     method: "POST",
     headers: {{"content-type": "application/json"}},
     body: JSON.stringify(payload)
@@ -2759,7 +2857,7 @@ async function api(path, payload) {{
 }}
 
 async function getJson(path) {{
-  const response = await fetch(path);
+  const response = await studioFetch(path);
   return response.json();
 }}
 
@@ -3829,7 +3927,7 @@ async function formatNow() {{
 }}
 
 async function openPath() {{
-  const response = await fetch("/api/file?path=" + encodeURIComponent(pathInput.value));
+  const response = await studioFetch("/api/file?path=" + encodeURIComponent(pathInput.value));
   const result = await response.json();
   if (!result.ok) {{
     output.textContent = result.error || "open failed";
@@ -4021,7 +4119,7 @@ document.addEventListener("keydown", event => {{
 }});
 document.getElementById("newBtn").addEventListener("click", newScratch);
 
-fetch("/api/sample").then(r => r.json()).then(sample => {{
+studioFetch("/api/sample").then(r => r.json()).then(sample => {{
   source.value = sample.source;
   pathInput.value = sample.path;
   renderSourceHighlight();
