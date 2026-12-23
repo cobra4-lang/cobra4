@@ -255,3 +255,51 @@ def test_secret_from_a_directory(
     assert secrets.secret("db/password") == "from-file"
     with pytest.raises(secrets.SecretNotFound):
         secrets.secret("db/missing")
+
+
+# ---------- log ----------
+
+# Runs in its own interpreter, because ``log`` binds the real standard error
+# when it is imported. Prints the attempted OpenTelemetry imports as JSON.
+_LOG_PROGRAM = """
+import json, sys
+
+attempts = []
+
+class Recorder:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.partition(".")[0] == "opentelemetry":
+            attempts.append(fullname)
+            raise ModuleNotFoundError(fullname)
+
+sys.meta_path.insert(0, Recorder())
+
+from cobra4.runtime import log
+
+log("x")
+print(json.dumps(attempts))
+"""
+
+
+def test_log_ignores_the_opentelemetry_switch() -> None:
+    """``COBRA4_OTEL_EXPORT=1`` changes nothing: one line on standard error."""
+    env = {k: v for k, v in os.environ.items() if k != "COBRA4_LOG_FORMAT"}
+    env["COBRA4_OTEL_EXPORT"] = "1"
+    # The child must import the same cobra4 as this process.
+    root = str(Path(cobra4.__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = os.pathsep.join(
+        p for p in (root, env.get("PYTHONPATH", "")) if p
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", _LOG_PROGRAM],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    [line] = done.stderr.splitlines()
+    assert line.endswith("level=info msg=x")
+    assert json.loads(done.stdout) == []
+    assert not hasattr(observe, "enable_otel")
