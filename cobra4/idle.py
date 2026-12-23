@@ -4453,11 +4453,13 @@ async function savePath(options={{}}) {{
     path: pathInput.value,
     source: source.value
   }});
-  if (!options.silent) {{
+  // An automatic save reports only a failure, in the same place.
+  const report = !options.silent || !result.ok;
+  if (report) {{
     output.textContent = result.ok ? `saved ${{result.path}}` : (result.error || "save failed");
   }}
   if (result.path) pathInput.value = result.path;
-  if (!options.silent) setTab("outputView");
+  if (report) setTab("outputView");
   loadProjectTree(true);
   return result;
 }}
