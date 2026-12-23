@@ -74,9 +74,7 @@ def _c4_run(file: Path) -> tuple[int, str, str]:
     return proc.returncode, proc.stdout, proc.stderr
 
 
-@pytest.mark.parametrize(
-    "template", ["http-service", "etl-pipeline", "agent", "daemon"]
-)
+@pytest.mark.parametrize("template", ["http-service", "etl-pipeline", "daemon"])
 def test_init_creates_files(tmp_path: Path, template: str) -> None:
     code, _, stderr = _c4_init(tmp_path, template)
     assert code == 0, stderr
@@ -84,9 +82,7 @@ def test_init_creates_files(tmp_path: Path, template: str) -> None:
     assert (tmp_path / "myproj" / "cobra4.toml").exists()
 
 
-@pytest.mark.parametrize(
-    "template", ["http-service", "etl-pipeline", "agent", "daemon"]
-)
+@pytest.mark.parametrize("template", ["http-service", "etl-pipeline", "daemon"])
 def test_init_main_passes_check(tmp_path: Path, template: str) -> None:
     """Every template's main.c4 must be valid cobra4 — `c4 check` exits 0."""
     _c4_init(tmp_path, template)
@@ -102,15 +98,6 @@ def test_init_etl_template_runs_end_to_end(tmp_path: Path) -> None:
     code, _, stderr = _c4_run(main)
     assert code == 0, stderr
     assert "etl done" in stderr
-
-
-def test_init_agent_template_runs_end_to_end_with_mock(tmp_path: Path) -> None:
-    """The agent template uses MockProvider and should run offline."""
-    _c4_init(tmp_path, "agent")
-    main = tmp_path / "myproj" / "src" / "main.c4"
-    code, _, stderr = _c4_run(main)
-    assert code == 0, stderr
-    assert "agent" in stderr
 
 
 def test_init_refuses_existing_dir_without_force(tmp_path: Path) -> None:

@@ -645,8 +645,6 @@ def cmd_init(args: argparse.Namespace) -> int:
     elif args.template in ("http-service", "daemon"):
         print(f"  c4 run src/main.c4   # one-shot smoke test")
         print(f"  c4 serve src/main.c4 # boot the daemon")
-    elif args.template == "agent":
-        print(f"  c4 run src/main.c4   # mock provider, offline")
     return 0
 
 
@@ -1145,7 +1143,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--template",
         "-t",
         default="http-service",
-        help="Template: http-service | etl-pipeline | agent | daemon (default: http-service)",
+        help="Template: http-service | etl-pipeline | daemon (default: http-service)",
     )
     p_init.add_argument(
         "--list",

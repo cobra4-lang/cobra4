@@ -122,8 +122,7 @@ def test_cli_fmt_validates():
 def test_cli_plugin_list_includes_all_builtins():
     p = _run_cli("plugin", "list")
     assert p.returncode == 0
-    for name in ("llm", "sql"):
-        assert f"{name}:" in p.stdout
+    assert "sql:" in p.stdout
 
 
 def test_cli_doctor_human_output():

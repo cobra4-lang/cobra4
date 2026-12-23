@@ -256,7 +256,6 @@ def test_iac_apply_then_workflow_reads_resource_state(tmp_path: Path) -> None:
         "examples/03_etl.c4",
         "examples/05_schedule.c4",
         "examples/08_stdlib_dogfood.c4",
-        "examples/11_code_reviewer.c4",
     ],
 )
 def test_existing_examples_still_pass(ex: str) -> None:
