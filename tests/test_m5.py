@@ -1,4 +1,4 @@
-"""M5 tests: plugin loader and reference SQL plugin."""
+"""M5 tests: plugin loader and SQL plugin."""
 
 from __future__ import annotations
 
@@ -8,8 +8,7 @@ from contextlib import redirect_stderr
 
 import pytest
 
-from cobra4.plugins import preprocess, register_plugin
-from cobra4.plugins.api import LanguagePlugin
+from cobra4.plugins import preprocess
 
 
 def test_lang_use_strips_directive():
@@ -23,18 +22,6 @@ def test_lang_use_strips_directive():
 def test_unknown_plugin_raises():
     with pytest.raises(ValueError, match="unknown language plugin"):
         preprocess("lang use definitely_not_a_real_plugin_name\n")
-
-
-def test_register_and_load_custom_plugin():
-    register_plugin(
-        LanguagePlugin(
-            name="upper",
-            transform_source=lambda s: s.upper(),
-            description="testing",
-        )
-    )
-    res = preprocess("lang use upper\nx = 1\n")
-    assert "X = 1" in res.source
 
 
 def test_sql_plugin_rewrites_block():

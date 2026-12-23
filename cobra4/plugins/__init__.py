@@ -1,32 +1,17 @@
-"""cobra4 language plugins.
+"""SQL blocks: the source rewriting behind ``lang use sql``.
 
-Plugins extend the *language*, not just the runtime. They can register
-new keyword blocks, new literal forms, or rewrite syntax to core cobra4.
-
-A plugin is a Python module exposing the contract defined in
-:mod:`cobra4.plugins.api`. Users opt in per-source-file with::
+A file opts in with a directive at its top::
 
     lang use sql
 
-at the top. The loader scans for such ``lang use`` directives during
-parsing (before the main grammar consumes them) and activates the named
-plugins.
+``preprocess`` finds such directives before the main grammar runs and
+rewrites the syntax they enable to core cobra4. ``preserve_plugin_constructs``
+serves the formatter, which has to keep that syntax as it was written.
 
-M5 implementation pre-processes ``lang use`` directives via a regex pass
-on the source — far simpler than threading plugin grammar extensions
-through lark, while still giving users the full plugin programming model
-(parse helpers, lowering, runtime). For full grammar extension, M6 will
-introduce a dynamic Earley fallback.
+The machinery is internal: it runs the plugins that ship with cobra4 and
+offers no way to add one.
 """
 
-from cobra4.plugins.api import LanguagePlugin, register_plugin, get_plugin, list_plugins
-from cobra4.plugins.loader import preprocess, parse_with_plugins
+from cobra4.plugins.loader import preprocess, preserve_plugin_constructs
 
-__all__ = [
-    "LanguagePlugin",
-    "register_plugin",
-    "get_plugin",
-    "list_plugins",
-    "preprocess",
-    "parse_with_plugins",
-]
+__all__ = ["preprocess", "preserve_plugin_constructs"]

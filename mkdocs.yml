@@ -56,7 +56,6 @@ nav:
       - Fleet & secrets: cloud/fleet.md
       - Deploy adapters: cloud/deploy.md
   - Plugins:
-      - Authoring a language plugin: plugins/authoring.md
       - SQL blocks: plugins/builtin.md
   - Tooling:
       - CLI reference: tooling/cli.md

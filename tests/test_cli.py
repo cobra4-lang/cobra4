@@ -119,12 +119,6 @@ def test_cli_fmt_validates():
         assert "x = 1\n" in p.stdout
 
 
-def test_cli_plugin_list_includes_all_builtins():
-    p = _run_cli("plugin", "list")
-    assert p.returncode == 0
-    assert "sql:" in p.stdout
-
-
 def test_cli_doctor_human_output():
     p = _run_cli("doctor")
     assert p.returncode == 0

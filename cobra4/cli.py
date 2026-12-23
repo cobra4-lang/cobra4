@@ -13,8 +13,6 @@ import sys
 import tempfile
 import textwrap
 import traceback
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Optional
 
@@ -25,7 +23,7 @@ from cobra4.typecheck import check as typecheck
 from cobra4.dispatch_analysis import analyze as dispatch_analyze
 from cobra4.lowering import lower
 from cobra4.codegen import generate
-from cobra4.plugins import preprocess, list_plugins as plugin_list
+from cobra4.plugins import preprocess
 
 
 def _compile_file(path: Path) -> tuple[str, "object"]:
@@ -528,62 +526,6 @@ def _extract_docstring(body):
     return None
 
 
-def cmd_plugin(args: argparse.Namespace) -> int:
-    """Manage language plugins.
-
-    Subcommands:
-      - ``list``: show registered plugins (built-in + installed third-party).
-      - ``add NAME``: pip-install ``cobra4-lang-<NAME>`` from PyPI (or git URL).
-      - ``remove NAME``: pip uninstall the plugin package.
-    """
-    if args.action == "list":
-        import pkgutil
-        import cobra4.plugins.builtin as builtin_pkg
-
-        for mod in pkgutil.iter_modules(builtin_pkg.__path__):
-            try:
-                __import__(f"cobra4.plugins.builtin.{mod.name}")
-            except ImportError:
-                pass
-        plugins = plugin_list()
-        if not plugins:
-            sys.stdout.write("(no plugins registered)\n")
-            return 0
-        for p in plugins:
-            sys.stdout.write(f"{p.name}: {p.description}\n")
-        return 0
-    if args.action == "add":
-        if not args.name:
-            sys.stderr.write("usage: c4 plugin add NAME\n")
-            return 2
-        import subprocess as _sp
-
-        target = (
-            args.name
-            if "://" in args.name or args.name.startswith("git+")
-            else f"cobra4-lang-{args.name}"
-        )
-        cmd = [sys.executable, "-m", "pip", "install", target]
-        sys.stdout.write("$ " + " ".join(cmd) + "\n")
-        return _sp.call(cmd)
-    if args.action == "remove":
-        if not args.name:
-            sys.stderr.write("usage: c4 plugin remove NAME\n")
-            return 2
-        import subprocess as _sp
-
-        target = (
-            args.name
-            if args.name.startswith("cobra4-lang-")
-            else f"cobra4-lang-{args.name}"
-        )
-        cmd = [sys.executable, "-m", "pip", "uninstall", "-y", target]
-        sys.stdout.write("$ " + " ".join(cmd) + "\n")
-        return _sp.call(cmd)
-    sys.stderr.write(f"unknown plugin action '{args.action}'\n")
-    return 64
-
-
 def cmd_bench(args: argparse.Namespace) -> int:
     """Run the built-in micro-benchmarks. Useful for catching
     regressions before merging — save a baseline with
@@ -832,9 +774,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     _doctor_optional_extras(add)
 
-    if args.online:
-        _doctor_pypi(add)
-
     failed = any(c["status"] == "fail" for c in checks)
     result = {"ok": not failed, "checks": checks}
     if args.json:
@@ -868,8 +807,7 @@ def _doctor_project_config(project_file: Path, add) -> None:
         return
 
     deps = cfg.get("deps", {})
-    plugins = cfg.get("lang", {}).get("plugins", [])
-    add("ok", "cobra4.toml", f"{len(deps)} dep(s), {len(plugins)} plugin(s)")
+    add("ok", "cobra4.toml", f"{len(deps)} dep(s)")
 
     missing_deps = []
     for name in deps:
@@ -878,15 +816,6 @@ def _doctor_project_config(project_file: Path, add) -> None:
             missing_deps.append(name)
     if missing_deps:
         add("warn", "deps", "declared but not importable: " + ", ".join(missing_deps))
-
-    for plugin in plugins:
-        src = f"lang use {plugin}\nx = 1\n"
-        try:
-            preprocess(src)
-        except ValueError as exc:
-            add("fail", f"plugin:{plugin}", str(exc))
-        else:
-            add("ok", f"plugin:{plugin}", "available")
 
 
 def _doctor_optional_extras(add) -> None:
@@ -914,22 +843,6 @@ def _doctor_optional_extras(add) -> None:
     if missing:
         detail += "; optional groups not installed: " + ", ".join(missing)
     add("info", "optional extras", detail)
-
-
-def _doctor_pypi(add) -> None:
-    url = "https://pypi.org/pypi/cobra4/json"
-    try:
-        with urllib.request.urlopen(url, timeout=5) as response:
-            data = json.loads(response.read().decode("utf-8"))
-        latest = str(data.get("info", {}).get("version", "unknown"))
-    except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
-        add("warn", "pypi", f"could not query {url}: {exc}")
-        return
-
-    if latest == __version__:
-        add("ok", "pypi", f"latest published version is {latest}")
-    else:
-        add("warn", "pypi", f"installed {__version__}; latest published is {latest}")
 
 
 def _module_available(module: str) -> bool:
@@ -1065,11 +978,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_doctor.add_argument(
         "--json", action="store_true", help="Emit machine-readable JSON"
     )
-    p_doctor.add_argument(
-        "--online",
-        action="store_true",
-        help="Also compare with the latest PyPI release",
-    )
     p_doctor.set_defaults(handler=cmd_doctor)
 
     p_idle = sub.add_parser("idle", help="Open Cobra4 Studio (compatibility alias)")
@@ -1167,13 +1075,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="Override state-file path (default: ./.cobra4/state.json)",
     )
     p_infra.set_defaults(handler=cmd_infra)
-
-    p_plugin = sub.add_parser("plugin", help="Manage language plugins")
-    p_plugin.add_argument(
-        "action", choices=["list", "add", "remove"], default="list", nargs="?"
-    )
-    p_plugin.add_argument("name", nargs="?", help="Plugin name (for add/remove)")
-    p_plugin.set_defaults(handler=cmd_plugin)
 
     p_deps = sub.add_parser(
         "deps", help="Manage runtime dependencies (cobra4.toml [deps])"

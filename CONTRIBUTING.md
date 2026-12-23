@@ -20,7 +20,7 @@ cobra4/                # the package
   import_hook.py       # `.c4` import + mtime-keyed bytecode cache
   runtime/             # smart, io, concurrency, fleet, secrets, deploy, http, queues, schedule, observe
   stdlib/              # cobra4-written stdlib (.c4 files)
-  plugins/             # builtin: sql, regex, yaml (+ LanguagePlugin API)
+  plugins/             # SQL blocks (`lang use sql`)
   tools/               # repl, fmt, lsp
 docs/                  # mkdocs source — published to cobra4-lang.github.io
 examples/              # 10 end-to-end programs runnable with `c4 run`
@@ -88,7 +88,6 @@ npm install
 
 - Bug reports with a minimal reproducer (`.c4` snippet + expected vs
   actual).
-- New built-in language plugins (see [docs/plugins/authoring.md](docs/plugins/authoring.md)).
 - Stdlib expansions written *in cobra4* under [`cobra4/stdlib/`](cobra4/stdlib/).
 - Real-world examples in `examples/` — short, complete, exercising
   multiple features end-to-end.

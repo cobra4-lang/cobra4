@@ -4,9 +4,9 @@ The flow:
 
 1. Scan the source for ``lang use NAME`` lines (only at the top of file,
    before any non-blank/non-comment statement). Strip them from the source.
-2. For each name, look up the plugin in the registry. Auto-import a
-   conventional Python package: try ``cobra4.plugins.builtin.<name>``
-   first, then ``cobra4_lang_<name>`` from PyPI.
+2. For each name, look up the plugin in the registry, importing
+   ``cobra4.plugins.builtin.<name>`` the first time. Nothing outside the
+   cobra4 package is searched; any other name is an error.
 3. Apply each plugin's ``transform_source`` in declaration order.
 4. Return the transformed source, the active plugins, and the source map
    (line offsets so error reporting remains accurate).
@@ -20,7 +20,7 @@ import importlib
 import re
 from dataclasses import dataclass
 
-from cobra4.plugins.api import LanguagePlugin, get_plugin
+from cobra4.plugins.api import LanguagePlugin, _get_plugin
 
 _LANG_USE_RE = re.compile(r"^\s*lang\s+use\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
 
@@ -34,23 +34,16 @@ class PreprocessResult:
 
 
 def _autoload(name: str) -> LanguagePlugin | None:
-    plugin = get_plugin(name)
+    """Return the built-in plugin ``name``, or ``None`` if there is none."""
+    plugin = _get_plugin(name)
     if plugin is not None:
         return plugin
-    # Try built-in path.
+    # The module of a built-in plugin registers it when it is imported.
     try:
         importlib.import_module(f"cobra4.plugins.builtin.{name}")
     except ModuleNotFoundError:
         pass
-    plugin = get_plugin(name)
-    if plugin is not None:
-        return plugin
-    # Try external PyPI package convention.
-    try:
-        importlib.import_module(f"cobra4_lang_{name}")
-    except ModuleNotFoundError:
-        pass
-    return get_plugin(name)
+    return _get_plugin(name)
 
 
 def preprocess(source: str) -> PreprocessResult:
@@ -74,10 +67,7 @@ def preprocess(source: str) -> PreprocessResult:
     for name in plugin_names:
         p = _autoload(name)
         if p is None:
-            raise ValueError(
-                f"unknown language plugin '{name}' — install cobra4_lang_{name} "
-                f"or register it via cobra4.plugins.register_plugin(...)."
-            )
+            raise ValueError(f"unknown language plugin '{name}'")
         plugins.append(p)
 
     # Replace `lang use ...` lines with blank lines to preserve line numbers.
@@ -155,12 +145,3 @@ def preserve_plugin_constructs(source: str) -> tuple[str, list, list[LanguagePlu
             restorers.append((s, o))
             sentinel_idx += 1
     return body, restorers, plugins
-
-
-def parse_with_plugins(source: str, source_path: str | None = None):
-    """Convenience: preprocess then parse, returning (Module, [plugins])."""
-    from cobra4.parser import parse  # avoid cycle
-
-    res = preprocess(source)
-    module = parse(res.source, source_path=source_path)
-    return module, res.plugins
