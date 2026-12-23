@@ -161,7 +161,79 @@ def test_source_that_does_not_parse_raises_parse_error():
     assert info.value.line == 3
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "serve h on :1.5\n",  # accepted by the grammar, rejected later
+        "x = " + "(" * 300 + "1" + ")" * 300 + "\n",
+        "x = a" + ".b" * 3000 + "\n",
+    ],
+    ids=["port", "parentheses", "attributes"],
+)
+def test_refuses_when_reading_the_program_fails(source):
+    """A failure other than a parse error is a refusal, not a traceback."""
+    with pytest.raises(FormatRefused) as info:
+        format_source_safely(source)
+    assert str(info.value) == "the formatter could not read this program"
+
+
+def test_unknown_plugin_is_still_a_value_error():
+    """The message names the plugin, so it must reach the user."""
+    with pytest.raises(ValueError, match="no_such_plugin"):
+        format_source_safely("lang use no_such_plugin\nx = 1\n")
+
+
 # ---------- plugin constructs ----------
+
+# The compiler accepts a directive on any line of its own, while the
+# formatter would split it over two lines.
+LATE_DIRECTIVES = [
+    "x = 1\nlang use sql\nprint(x)\n",
+    "fn f() {\n    lang use sql\n    return 1\n}\n",
+    "lang use sql\n\nx = 1\nlang use regex\n",
+    "x = 1\r\nlang use sql\r\n",
+]
+
+
+@pytest.mark.parametrize("source", LATE_DIRECTIVES)
+def test_refuses_a_directive_below_the_first_statement(source):
+    """The reason points at the line the formatter cannot keep."""
+    with pytest.raises(FormatRefused) as info:
+        format_source_safely(source)
+    assert str(info.value) == (
+        'a "lang use" line below the first statement cannot be kept'
+    )
+
+
+@pytest.mark.parametrize("source", LATE_DIRECTIVES)
+def test_result_must_compile_to_the_same_program(source, monkeypatch):
+    """What the compiler reads is compared even without the explicit check."""
+    monkeypatch.setattr(fmt, "_has_directive", lambda _text: False)
+    with pytest.raises(FormatRefused) as info:
+        format_source_safely(source)
+    assert str(info.value) == "the result would compute something different"
+
+
+@pytest.mark.parametrize("source", LATE_DIRECTIVES)
+def test_cli_write_leaves_a_late_directive_untouched(source, tmp_path):
+    """``c4 fmt -w`` must not break a program that runs."""
+    f = tmp_path / "p.c4"
+    f.write_bytes(source.encode("utf-8"))
+    assert cli.main(["fmt", "-w", str(f)]) == 1
+    assert f.read_bytes() == source.encode("utf-8")
+
+
+def test_directive_text_inside_a_plugin_block_is_not_a_directive():
+    """Only the text outside preserved constructs is judged."""
+    block = "sql {\n    SELECT 1\n    lang use sql\n}"
+    out = format_source_safely(f"lang use sql\n\nx={block}\n")
+    assert out == f"lang use sql\n\nx = {block}\n"
+
+
+def test_plugin_construct_the_compiler_rejects_is_a_parse_error():
+    """A placeholder must not hide that the program does not compile."""
+    with pytest.raises(ParseError):
+        format_source_safely("lang use sql\n\nx = sql {\n  SELECT 1\n  FROM t\n}\n")
 
 
 def test_plugin_block_is_restored_and_its_hash_is_not_a_comment():
@@ -270,6 +342,21 @@ def test_cli_parse_error_still_returns_two(tmp_path, capsys):
     assert capsys.readouterr().out == ""
 
 
+def test_cli_reports_a_program_that_cannot_be_read(tmp_path, capsys):
+    """The refusal line replaces the traceback and the file is kept."""
+    f = tmp_path / "p.c4"
+    f.write_text("serve h on :1.5\n", encoding="utf-8")
+    before = f.read_bytes()
+    assert cli.main(["fmt", "-w", str(f)]) == 1
+    assert f.read_bytes() == before
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert out.err == (
+        f"c4 fmt: refusing to format {f}: the formatter could not read this "
+        "program. The file was not changed.\n"
+    )
+
+
 # ---------- Studio ----------
 
 
@@ -280,6 +367,14 @@ def test_studio_format_returns_the_original_on_refusal():
     assert result["ok"] is False and result["source"] == src
     assert len(result["diagnostics"]) == 1
     assert "something different" in result["diagnostics"][0]["message"]
+
+
+def test_studio_format_survives_a_program_that_cannot_be_read():
+    """The editor keeps its text here too."""
+    src = "serve h on :1.5\n"
+    result = idle.format_source(src)
+    assert result["ok"] is False and result["source"] == src
+    assert "could not read" in result["diagnostics"][0]["message"]
 
 
 # ---------- language server ----------
@@ -312,6 +407,8 @@ def _formatting_edits(text: str) -> list[dict]:
     [
         "a = (1 + 2) * 3\n",  # refused
         "x = = 1\n",  # does not parse
+        "serve h on :1.5\n",  # cannot be read
+        "x = 1\nlang use sql\n",  # directive below the first statement
         "lang use no_such_plugin\nx = 1\n",  # unknown plugin
     ],
 )

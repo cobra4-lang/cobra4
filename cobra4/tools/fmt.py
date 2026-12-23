@@ -25,9 +25,13 @@ from lark.exceptions import LarkError
 
 from cobra4 import ast_nodes as N
 from cobra4.lexer import get_parser, tokenize
-from cobra4.parser import parse
+from cobra4.parser import ParseError, parse
 from cobra4.plugins.api import LanguagePlugin
-from cobra4.plugins.loader import _LANG_USE_RE, preserve_plugin_constructs
+from cobra4.plugins.loader import (
+    _LANG_USE_RE,
+    preprocess,
+    preserve_plugin_constructs,
+)
 
 
 @dataclass
@@ -78,7 +82,8 @@ class FormatRefused(Exception):
 class _Program:
     """What must survive formatting, read from one source text."""
 
-    module: N.Module
+    module: N.Module  # read with placeholders; this is what gets formatted
+    compiled: N.Module  # what the compiler reads, plugin syntax expanded
     directives: list[str]  # leading `lang use NAME` lines
     constructs: list[tuple[str, str]]  # (placeholder, plugin construct)
     text: str  # the source with placeholders and without directives
@@ -97,7 +102,7 @@ def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
     when it asks for an unknown language plugin and ``FormatRefused`` when
     the result would lose or change something.
     """
-    before = _read_program(source, source_path)
+    before = _read_input(source, source_path)
 
     try:
         formatted = format_module(before.module)
@@ -122,8 +127,13 @@ def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
             "the formatter cannot keep the syntax of the plugin "
             f'"{before.rewritten_by}"'
         )
+    if _has_directive(before.text):
+        raise FormatRefused(
+            'a "lang use" line below the first statement cannot be kept'
+        )
     if (
         not _same_tree(before.module, after.module)
+        or not _same_tree(before.compiled, after.compiled)
         or before.directives != after.directives
         or before.constructs != after.constructs
     ):
@@ -136,6 +146,30 @@ def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
         lost = len(comments) - len(kept)
         raise FormatRefused(f"{lost} comment(s) would be lost")
     return formatted
+
+
+def _read_input(source: str, source_path: str) -> _Program:
+    """Read the source to format, reporting unexpected failures as refusals.
+
+    ``ParseError`` and the ``ValueError`` for an unknown plugin explain
+    themselves and pass through.
+    """
+    unreadable = "the formatter could not read this program"
+    try:
+        # Loads the plugins only, so a ValueError here is about their names.
+        preserve_plugin_constructs("\n".join(_split_header(source)[0]))
+    except ValueError:
+        raise
+    except Exception:
+        raise FormatRefused(unreadable) from None
+    try:
+        return _read_program(source, source_path)
+    except ParseError:
+        raise
+    except Exception:
+        # For example a tree too deep for the interpreter, or a value that
+        # the grammar accepts and the transformer rejects.
+        raise FormatRefused(unreadable) from None
 
 
 def _read_program(source: str, source_path: str) -> _Program:
@@ -151,6 +185,7 @@ def _read_program(source: str, source_path: str) -> _Program:
     text = header + body
     return _Program(
         module=parse(text, source_path=source_path),
+        compiled=parse(preprocess(source).source, source_path=source_path),
         directives=directives,
         constructs=constructs,
         text=text,
@@ -177,31 +212,44 @@ def _rewriting_plugin(body: str, plugins: list[LanguagePlugin]) -> Optional[str]
 def _split_header(source: str) -> tuple[list[str], str, str]:
     """Return the leading ``lang use`` lines, the text above the body, the body.
 
-    The header ends where ``preserve_plugin_constructs`` starts the body.
     Directives are blanked in the returned text, because the grammar does
     not know them.
     """
-    directives: list[str] = []
-    header: list[str] = []
     lines = source.splitlines(keepends=True)
-    for line in lines:
-        stripped = line.strip()
-        if _LANG_USE_RE.match(line.rstrip("\n")):
-            directives.append(stripped)
-            header.append("\n")
-        elif not stripped or stripped.startswith(("#", "//")):
-            header.append(line)
-        else:
-            break
-    # Every header line gave one entry, so the body starts right after them.
-    return directives, "".join(header), "".join(lines[len(header) :])
+    # The loader decides where the body starts. With every directive turned
+    # into a comment it loads no plugin and returns the body untouched, so
+    # the lines it left out are the header.
+    plain = "".join("#\n" if _is_directive(line) else line for line in lines)
+    body, _constructs, _plugins = preserve_plugin_constructs(plain)
+    size = len(lines) - len(body.splitlines())
+
+    directives = [line.strip() for line in lines[:size] if _is_directive(line)]
+    header = ["\n" if _is_directive(line) else line for line in lines[:size]]
+    return directives, "".join(header), "".join(lines[size:])
+
+
+def _is_directive(line: str) -> bool:
+    """Tell whether the compiler takes ``line`` for a ``lang use`` line."""
+    return _LANG_USE_RE.match(line.rstrip("\n")) is not None
+
+
+def _has_directive(text: str) -> bool:
+    """Tell whether a ``lang use`` line is left below the header of ``text``.
+
+    ``text`` has its leading directives blanked and its plugin constructs
+    replaced. The compiler accepts such a line anywhere, but to the grammar
+    it is two statements, which the formatter writes on two lines.
+    """
+    return any(_is_directive(line) for line in text.splitlines(keepends=True))
 
 
 def _same_tokens(left: str, right: str) -> bool:
-    """Tell whether two texts differ only in spacing, line breaks and comments.
+    """Tell whether two texts have the same tokens, line breaks left out.
 
-    The lexer already leaves out blanks and comments. A text it rejects
-    counts as different, because nothing can be shown about it.
+    The lexer already leaves out blanks and comments. Line breaks can still
+    matter, to end a statement or a ``lang use`` line; comparing the trees
+    covers that. A text the lexer rejects counts as different, because
+    nothing can be shown about it.
     """
     try:
         sides = [
