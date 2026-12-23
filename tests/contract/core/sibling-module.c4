@@ -1,0 +1,8 @@
+# A module next to the program is imported by its name.
+#: row S10
+#: file greetings.c4
+#| fn hello(name) = "hello " + name
+use greetings
+print(greetings.hello("Ada"))
+#: stdout
+#| hello Ada

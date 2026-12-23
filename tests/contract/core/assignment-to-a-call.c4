@@ -1,0 +1,6 @@
+# Only names, attributes and items can be assigned.
+#: row C1
+fn size() = 3
+size() = 4
+#: exit 2
+#: error 4 [E002] invalid assignment target
