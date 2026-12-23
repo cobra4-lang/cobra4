@@ -30,8 +30,12 @@ def _within(actual: float, expected: float, tol: float) -> bool:
     """Compare two numbers; NaN is close to nothing."""
     if actual == expected:
         return True
+    if tol == 0:  # a difference would round large integers
+        return False
     try:
-        return abs(actual - expected) <= tol
+        # The slack keeps a difference of exactly ``tol`` inside, whichever
+        # way its binary representation is rounded.
+        return abs(actual - expected) <= tol + 1e-9
     except OverflowError:  # an integer too large for a float
         return False
 
@@ -75,9 +79,11 @@ class Expect:
     def __init__(self) -> None:
         """Start without failures."""
         self._failures: list[str] = []
+        self._expected_something = False
 
     def that(self, condition: bool, message: str) -> bool:
         """Record ``message`` as a failure unless ``condition`` holds."""
+        self._expected_something = True
         if not condition:
             self._failures.append(message)
         return bool(condition)
@@ -92,7 +98,13 @@ class Expect:
         return self.that(found is None, f"{what}: {found}")
 
     def result(self) -> CheckResult:
-        """Return the verdict on what was expected so far."""
+        """Return the verdict on what was expected so far.
+
+        Without any expectation there is no verdict: that is a defect of the
+        checker, which would otherwise pass every program.
+        """
+        if not self._expected_something:
+            raise RuntimeError("no expectation was checked")
         return CheckResult(not self._failures, tuple(self._failures))
 
 

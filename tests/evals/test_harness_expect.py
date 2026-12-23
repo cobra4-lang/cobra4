@@ -1,5 +1,7 @@
 """Tests of the expectations and of the JSON loaders."""
 
+import pytest
+
 from evals.harness.expect import Expect, load_json, load_jsonl
 
 
@@ -38,3 +40,25 @@ def test_load_json_and_jsonl_return_none_for_bad_files(tmp_path):
     assert load_jsonl(path) == [{"a": "\u2028"}, [1]]
     path.write_text('{"a": 1}\nnope\n', encoding="utf-8")
     assert load_jsonl(path) is None
+
+
+def test_tolerance_includes_its_boundary():
+    e = Expect()
+    # These differ by 0.005 on paper, by slightly more or less in binary.
+    for actual, expected in ((10.12, 10.125), (10.13, 10.125), (1.015, 1.01)):
+        assert e.close(actual, expected, "boundary")
+    assert not e.close(10.1301, 10.125, "beyond")
+
+
+def test_equal_compares_large_integers_exactly():
+    e = Expect()
+    assert not e.equal(2**53 + 1, 2.0**53, "large")
+    assert e.equal(2**53, 2.0**53, "same")
+
+
+def test_result_without_any_expectation_is_an_error():
+    e = Expect()
+    with pytest.raises(RuntimeError, match="no expectation"):
+        e.result()
+    e.that(True, "one")
+    assert e.result().passed
