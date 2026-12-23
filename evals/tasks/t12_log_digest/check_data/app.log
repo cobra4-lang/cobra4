@@ -1,0 +1,33 @@
+2026-03-02T08:15:00Z INFO api: server started on port 8080
+2026-03-02T08:16:11Z ERROR worker: job 17 failed after 3 attempts
+    at run_job (worker line 88)
+	caused by: connection reset
+2026-03-02T09:00:05Z ERROR db: connexion refusée: hôte 10.0.0.7
+2026-03-02T07:59:59Z WARN cache: eviction of 120 keys
+2026-03-02T09:01:00Z ERROR db: connexion refusée: hôte 10.0.0.12
+Traceback (most recent call last):
+2026-03-02T09:02:30Z ERROR api: timeout after 30 ms
+2026-03-02T09:03:30Z ERROR api: timeout after 1500 ms
+2025-12-31T23:59:59Z TRACE api: entering handler
+2026-03-02T10:10:10Z ERROR worker: job 204 failed after 10 attempts
+2026-03-02T10:11:00Z ERROR auth: jeton expiré pour l'utilisateur 42
+2026-03-02T10:12:00Z ERROR cache: Disk full on /dev/sda1
+2026-03-02 10:12:30 ERROR db: separator and zone are missing
+2026-03-02T10:13:00Z ERROR worker: timeout after 45 ms
+  2027-01-01T00:00:00Z ERROR db: indented copy of an entry
+2026-03-02T10:14:00Z ERROR auth: Échec d'authentification (code 401)
+2026-03-02T10:14:30Z error db: lower-case level
+2026-03-02T23:47:12Z INFO mail-queue: 42 messages envoyés
+2026-03-02T11:00:00Z ERROR api: upgrade to v2.15.3 refused
+2027-05-05T05:05:05Z WARNING cache: unknown level
+--- log rotated ---
+2026-03-02T11:05:00Z ERROR mail-queue: smtp 550: boîte pleine
+2026-03-02T11:06:00Z ERROR worker: job 9 failed after 1 attempts
+2026-03-02T11:07:00Z ERROR api: timeout after 7 ms
+2026-03-02T11:08:00Z INFO auth: session 9931 opened
+2026-03-02T11:09:00Z ERROR db connection lost
+2026-03-02T06:30:45Z WARN api: slow request: 2300 ms
+2026-03-02T11:10:00Z WARN db: pool at 95%
+2026-03-02T11:11:00Z ERROR data base: component with a space
+ ...and 12 more
+2026-03-02T12:00:00Z INFO db: vacuum finished
