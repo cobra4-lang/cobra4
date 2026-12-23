@@ -1,0 +1,209 @@
+"""A child process that is ended together with all its descendants."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import signal
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+_OUTPUT_LIMIT = 10_000_000  # bytes kept of each output stream
+_GRACE = 2.0  # seconds a POSIX program has to end after SIGTERM
+
+
+class _JobLimits(ctypes.Structure):
+    """JOBOBJECT_EXTENDED_LIMIT_INFORMATION; only ``flags`` is ever set."""
+
+    _fields_ = [
+        ("times", ctypes.c_int64 * 2),
+        ("flags", ctypes.c_uint32),
+        ("working_set", ctypes.c_size_t * 2),
+        ("active_processes", ctypes.c_uint32),
+        ("affinity", ctypes.c_size_t),
+        ("classes", ctypes.c_uint32 * 2),
+        ("io_counters", ctypes.c_uint64 * 6),
+        ("memory", ctypes.c_size_t * 4),
+    ]
+
+
+class _JobAccounting(ctypes.Structure):
+    """JOBOBJECT_BASIC_ACCOUNTING_INFORMATION; only ``active`` is read."""
+
+    _fields_ = [
+        ("times", ctypes.c_int64 * 4),
+        ("page_faults", ctypes.c_uint32),
+        ("total", ctypes.c_uint32),
+        ("active", ctypes.c_uint32),
+        ("terminated", ctypes.c_uint32),
+    ]
+
+
+class _WindowsJob:
+    """A Windows job object: a process and every descendant it ever has.
+
+    Walking the tree by parent id misses a child whose parent has already
+    ended. A job does not, and Windows also ends its processes when the
+    harness itself dies and its handle is closed.
+    """
+
+    _ACCOUNTING, _EXTENDED_LIMITS, _KILL_ON_CLOSE = 1, 9, 0x2000
+
+    def __init__(self, process: subprocess.Popen) -> None:
+        """Take a process created suspended into a new job and let it run."""
+        self._api = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._api.CreateJobObjectW.restype = ctypes.c_void_p
+        self._handle = ctypes.c_void_p(self._api.CreateJobObjectW(None, None))
+        limits = _JobLimits(flags=self._KILL_ON_CLOSE)
+        handle = ctypes.c_void_p(int(process._handle))
+        ready = (
+            self._handle
+            and self._api.SetInformationJobObject(
+                self._handle,
+                self._EXTENDED_LIMITS,
+                ctypes.byref(limits),
+                ctypes.sizeof(limits),
+            )
+            and self._api.AssignProcessToJobObject(self._handle, handle)
+        )
+        if not ready:
+            error = ctypes.get_last_error()
+            self.close()
+            raise ctypes.WinError(error)
+        if ctypes.WinDLL("ntdll").NtResumeProcess(handle) != 0:
+            self.close()
+            raise OSError("cannot resume the program under test")
+
+    def active(self) -> bool:
+        """Tell whether a process of the job is still running."""
+        info = _JobAccounting()
+        done = self._api.QueryInformationJobObject(
+            self._handle,
+            self._ACCOUNTING,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+            None,
+        )
+        return bool(done) and info.active > 0
+
+    def kill(self) -> None:
+        """End every process of the job."""
+        self._api.TerminateJobObject(self._handle, 1)
+
+    def close(self) -> None:
+        """Release the handle, which also ends whatever is left."""
+        self._api.CloseHandle(self._handle)
+
+
+class _PosixGroup:
+    """A POSIX process group, led by a process started in its own session."""
+
+    def __init__(self, process: subprocess.Popen) -> None:
+        """Remember the group of ``process``."""
+        self._group = process.pid
+
+    def signal(self, number: int) -> bool:
+        """Send a signal to the group; tell whether it still has a member."""
+        try:
+            os.killpg(self._group, number)
+        except ProcessLookupError:
+            return False
+        except PermissionError:  # macOS: only ended members are left
+            return False
+        return True
+
+    def active(self) -> bool:
+        """Tell whether the group still has a member."""
+        return self.signal(0)
+
+    def kill(self) -> None:
+        """End every process of the group."""
+        self.signal(signal.SIGKILL)
+
+    def close(self) -> None:
+        """Nothing to release."""
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    """How a program ended.
+
+    ``returncode`` is ``None`` when the harness had to end the program, or
+    when there was no program to run.
+    """
+
+    returncode: int | None
+    stdout: str
+    stderr: str
+    seconds: float
+
+
+class ProcessTree:
+    """A started program, its descendants and its captured output."""
+
+    def __init__(self, command: list[str], cwd: Path, env: dict[str, str]) -> None:
+        """Start ``command``."""
+        # Files, not pipes: a forgotten child that holds a pipe open would
+        # block the reader after the program itself has ended.
+        self._streams = (tempfile.TemporaryFile(), tempfile.TemporaryFile())
+        self._started = time.perf_counter()
+        options: dict[str, Any] = {"start_new_session": True}
+        if os.name == "nt":
+            # Suspended, so that it cannot have children outside the job.
+            suspended = 0x4
+            flags = subprocess.CREATE_NEW_PROCESS_GROUP | suspended
+            options = {"creationflags": flags}
+        self.process = subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=self._streams[0],
+            stderr=self._streams[1],
+            **options,
+        )
+        try:
+            tree = _WindowsJob if os.name == "nt" else _PosixGroup
+            self._tree: _WindowsJob | _PosixGroup = tree(self.process)
+        except BaseException:
+            self.process.kill()
+            self.process.wait()
+            raise
+
+    def wait(self, timeout: float) -> bool:
+        """Wait for the program; tell whether it ended by itself."""
+        try:
+            self.process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+
+    def finish(self) -> RunOutcome:
+        """End the whole tree and return the outcome. Call it once."""
+        returncode = self.process.poll()
+        seconds = time.perf_counter() - self._started
+        if returncode is None and isinstance(self._tree, _PosixGroup):
+            # Windows has no counterpart that programs commonly handle.
+            self._tree.signal(signal.SIGTERM)
+            self.wait(_GRACE)
+        self._tree.kill()
+        self.process.wait()
+        # Ending is asynchronous: wait until files and ports are released.
+        deadline = time.monotonic() + 5
+        while self._tree.active() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self._tree.close()
+        stdout, stderr = (self._read(stream) for stream in self._streams)
+        return RunOutcome(returncode, stdout, stderr, seconds)
+
+    @staticmethod
+    def _read(stream: Any) -> str:
+        """Return the captured text of a stream and close it."""
+        with stream:
+            stream.seek(0)
+            data = stream.read(_OUTPUT_LIMIT)
+        return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
