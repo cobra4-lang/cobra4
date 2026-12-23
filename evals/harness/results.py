@@ -9,7 +9,15 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from statistics import median
 
-TRIAGE = ("language defect", "manual gap", "misleading message", "model error")
+EXAM_FAULT = "exam fault"
+# Why a run failed. The first three causes are attributable to cobra4.
+TRIAGE = (
+    "language defect",
+    "manual gap",
+    "misleading message",
+    "model error",
+    EXAM_FAULT,
+)
 
 _ARMS = (("cobra4", "cobra4"), ("python", "Python"))  # key and heading
 _NEEDED = 11  # tasks, of twelve, that the gate wants solved in cobra4
@@ -32,6 +40,7 @@ class RunRecord:
     lines: int
     triage: str = ""
     note: str = ""
+    not_counted: str = ""  # why the run does not count; empty when it does
 
 
 def _line(record: RunRecord) -> str:
@@ -70,24 +79,67 @@ def append_record(exam_dir: Path, record: RunRecord) -> None:
         stream.write(_line(record))
 
 
+def _replace_records(exam_dir: Path, changed: Iterable[RunRecord]) -> None:
+    """Write new lines for the ``changed`` runs and keep the others as they are.
+
+    What is recorded is evidence, so a line that does not change is copied
+    byte for byte, also when it was written before a field was added.
+    """
+    new = {(run.task, run.lang, run.run): _line(run) for run in changed}
+    path = exam_dir / "runs.jsonl"
+    lines = path.read_bytes().splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.strip():
+            old = RunRecord(**json.loads(line))
+            text = new.get((old.task, old.lang, old.run))
+            if text is not None:
+                lines[index] = text.encode("utf-8")
+    # Replace the file in one step, so that a crash cannot lose the runs.
+    partial = exam_dir / "runs.jsonl.tmp"
+    partial.write_bytes(b"".join(lines))
+    os.replace(partial, path)
+
+
 def set_triage(
     exam_dir: Path, task: str, lang: str, run: int, triage: str, note: str
 ) -> None:
-    """Store why a run failed."""
+    """Store why a run failed; a run failed by the exam no longer counts."""
     if triage not in TRIAGE:
         raise ValueError(f"unknown triage {triage!r}, expected one of {TRIAGE}")
-    records = load_records(exam_dir)
-    record = _find(records, task, lang, run)
+    record = _find(load_records(exam_dir), task, lang, run)
     if record is None:
         raise ValueError(f"no run {task} {lang} {run} in {exam_dir}")
     if record.passed:
         raise ValueError(f"run {task} {lang} {run} passed, there is nothing to triage")
     record.triage, record.note = triage, note
-    # Replace the file in one step, so that a crash cannot lose the runs.
-    partial = exam_dir / "runs.jsonl.tmp"
-    text = "".join(map(_line, records))
-    partial.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(partial, exam_dir / "runs.jsonl")
+    # The reason of a retired run stays. Without one the cause alone decides,
+    # so that a cause given by mistake can be corrected.
+    if record.not_counted in ("", EXAM_FAULT):
+        record.not_counted = EXAM_FAULT if triage == EXAM_FAULT else ""
+    _replace_records(exam_dir, [record])
+
+
+def retire_runs(exam_dir: Path, task: str, lang: str, reason: str) -> None:
+    """Stop counting the runs of a task in one language recorded so far.
+
+    Runs retired before keep the reason they were given then.
+    """
+    reason = " ".join(reason.split())
+    if not reason:
+        raise ValueError("a reason is needed to retire runs")
+    if reason == EXAM_FAULT:  # would read as the cause of a single run
+        raise ValueError(f"{reason!r} is a cause for triage, not a reason to retire")
+    runs = [
+        record
+        for record in load_records(exam_dir)
+        if (record.task, record.lang) == (task, lang)
+        and record.not_counted in ("", EXAM_FAULT)
+    ]
+    if not runs:
+        raise ValueError(f"no run of {task} {lang} is left to retire in {exam_dir}")
+    for record in runs:
+        record.not_counted = reason
+    _replace_records(exam_dir, runs)
 
 
 @dataclass(frozen=True)
@@ -154,11 +206,41 @@ def _gate(
     ]
 
 
-def render_report(exam_dir: Path) -> str:
-    """Return the report of an exam, in Markdown."""
-    records = load_records(exam_dir)
+def _by_run(records: Iterable[RunRecord]) -> list[RunRecord]:
+    """Return the runs sorted by task, language and number."""
+    return sorted(records, key=lambda run: (run.task, run.lang, run.run))
+
+
+def _verdict(record: RunRecord) -> str:
+    """Return the triage of a failed run with its note, on one line."""
+    note = f" ({' '.join(record.note.split())})" if record.note.strip() else ""
+    return (record.triage or "not triaged") + note
+
+
+def _left_out(records: list[RunRecord]) -> list[str]:
+    """Return the section on the runs that do not count, if there are any."""
     if not records:
+        return []
+    lines = ["", "## Runs not counted", ""]
+    for record in _by_run(records):
+        verdict = "passed" if record.passed else f"failed, {_verdict(record)}"
+        lines.append(
+            f"- {record.task}, {record.lang}, run {record.run}: {verdict}. "
+            f"Not counted: {record.not_counted}"
+        )
+    return lines
+
+
+def render_report(exam_dir: Path) -> str:
+    """Return the report of an exam, in Markdown.
+
+    Every figure comes from the runs that count. The others are only listed,
+    and a task that has no other runs keeps its row in the table.
+    """
+    everything = load_records(exam_dir)
+    if not everything:
         raise ValueError(f"no runs are recorded in {exam_dir}")
+    records = [record for record in everything if not record.not_counted]
     heading = ["Task", "Kind"]
     for _key, title in _ARMS:
         heading += [f"{title} solved", f"{title} runs", f"{title} tokens"]
@@ -166,7 +248,7 @@ def render_report(exam_dir: Path) -> str:
     solved = {key: 0 for key, _title in _ARMS}
     counted, totals = 0, [0.0, 0.0]
     unmeasured: list[str] = []
-    kinds = {record.task: record.kind for record in records}
+    kinds = {record.task: record.kind for record in everything}
     for task, kind in sorted(kinds.items()):
         arms = [
             _sum_up(run for run in records if (run.task, run.lang) == (task, key))
@@ -185,8 +267,8 @@ def render_report(exam_dir: Path) -> str:
         else:
             unmeasured.append(task)
 
-    exams = ", ".join(sorted({record.exam for record in records}))
-    models = ", ".join(sorted({record.model for record in records}))
+    exams = ", ".join(sorted({record.exam for record in everything}))
+    models = ", ".join(sorted({record.model for record in records})) or "none"
     lines = [f"# Exam {exams}", "", f"Model: {models}. Runs: {len(records)}.", ""]
     lines += _table(rows)
     lines += [
@@ -210,14 +292,13 @@ def render_report(exam_dir: Path) -> str:
         "",
     ]
     failed = [record for record in records if not record.passed]
-    for record in sorted(failed, key=lambda run: (run.task, run.lang, run.run)):
-        verdict = record.triage or "not triaged"
-        note = f" ({record.note})" if record.note else ""
+    for record in _by_run(failed):
         lines.append(
-            f"- {record.task}, {record.lang}, run {record.run}: {verdict}{note}"
+            f"- {record.task}, {record.lang}, run {record.run}: {_verdict(record)}"
         )
         # One line per failure, whatever text the program under test produced.
         lines += [f"  - {' '.join(failure.split())}" for failure in record.failures]
     if not failed:
         lines.append("None.")
+    lines += _left_out([record for record in everything if record.not_counted])
     return "\n".join(lines) + "\n"

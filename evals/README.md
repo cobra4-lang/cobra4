@@ -35,7 +35,7 @@ a list of wrong programs.
 - **Recorded for each run.** Pass or fail, the number of corrections, the size
   of the solution in tokens (counted by each language's own lexer, without
   comments) and in lines, and for each failed run why it failed: language
-  defect, manual gap, misleading message or model error.
+  defect, manual gap, misleading message, model error or exam fault.
 - **Three exams.**
   - *Baseline*, on the untouched 0.6.2 with its own manual, `AI_HELPER.md`: one
     run per task and arm.
@@ -48,7 +48,7 @@ a list of wrong programs.
 - **Gate for the release**, on the final exam:
   1. No failed run is attributable to cobra4: no language defect, no manual gap,
      no misleading message. Each such failure becomes a contract and a fix, and
-     the task is run again.
+     the task is run again (see "Recording").
   2. At least eleven of the twelve tasks are solved in cobra4.
   3. The comparison with Python is published with the release, whatever it says.
      If the cobra4 solutions of the home tasks are not smaller than the Python
@@ -66,6 +66,7 @@ a list of wrong programs.
 - The final check of a workspace is its `record`, which runs the checker itself.
   The person who runs the exam does it, not the examinee, exactly once per
   workspace and without a `check` before it. Its verdict is the one that counts.
+  "Recording" names the one case in which a workspace is recorded twice.
 - Checks run one at a time, on a machine that is otherwise quiet: several
   checkers measure time.
 - Two workspaces of the same daemon task are never checked at once.
@@ -215,10 +216,31 @@ python -m evals.harness triage --as "manual gap" --note "TEXT" \
 | `language defect` | the program is right by the manual and cobra4 misbehaves |
 | `manual gap` | the manual does not say what was needed |
 | `misleading message` | the message of a tool sent the examinee the wrong way |
+| `exam fault` | the exam made the run fail: the machine stalled, a checker was wrong |
 | `model error` | anything else |
 
 A run that passed cannot be triaged. A failure in the Python arm is examined
 first as a possible bug of the checker.
+
+Two kinds of runs stay in `runs.jsonl` but do not count. Their record says why,
+in its field `not_counted`, which is empty for a run that counts.
+
+- *The exam was at fault.* Triage the run as `exam fault`, with a note that says
+  what happened. This takes it out of the count. Then record the same workspace
+  again under the next free run number; this is the one case in which a
+  workspace is recorded twice. A checker that was wrong is first corrected and
+  listed under "Changes after the freeze".
+- *cobra4 was fixed after a failure.* Triage the failure, then retire every run
+  of that task and language recorded so far:
+
+  ```bash
+  python -m evals.harness retire --lang cobra4 --reason "TEXT" \
+      evals/results/EXAM t01_sales_report
+  ```
+
+  Then run the task again with fresh examinees in fresh workspaces, as many runs
+  as the exam asks for, under new run numbers. The numbers of retired runs are
+  not used again.
 
 ## Reporting
 
@@ -227,12 +249,13 @@ python -m evals.harness report evals/results/EXAM
 ```
 
 This writes `report.md` in the directory of the exam: a table of tasks and arms,
-the totals, the three conditions of the gate, and the failed runs with their
-triage. A task counts as solved when more than half of its runs pass: one of
+the totals, the three conditions of the gate, the failed runs with their triage,
+and the runs that do not count with the reason, if there are any. Every figure
+comes from the runs that count. A task counts as solved when more than half of its runs pass: one of
 one, two of three, but not one of two. Tokens are the median over the runs that
 passed, and the two arms are compared over the home tasks that both solved. The
-report counts every run in `runs.jsonl`, so the extra runs with a smaller model
-belong in a directory of their own.
+report does not tell models apart, so the extra runs with a smaller model belong
+in a directory of their own.
 
 ## Known limits
 
@@ -274,3 +297,6 @@ are in the history and are not listed here.
 - After the baseline exam: a task is solved when more than half of its runs
   pass; before, half was enough. No cell of the baseline changes, because each
   has one run.
+- After the baseline exam: a failure can be triaged as `exam fault`, and the runs
+  of a task can be retired after a fix to cobra4. Such runs are listed in the
+  report and no longer counted. The baseline has none.

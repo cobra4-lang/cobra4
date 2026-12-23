@@ -20,6 +20,7 @@ from evals.harness.results import (
     RunRecord,
     append_record,
     render_report,
+    retire_runs,
     set_triage,
 )
 from evals.harness.tasks import SOLUTION_FILE, load_task, load_tasks
@@ -70,6 +71,12 @@ def _parser() -> argparse.ArgumentParser:
     triage.add_argument("run", type=_count)
     triage.add_argument("--as", dest="triage", required=True, choices=TRIAGE)
     triage.add_argument("--note", default="")
+
+    retire = commands.add_parser("retire", help="stop counting the runs of a task")
+    retire.add_argument("exam_dir", type=Path)
+    retire.add_argument("task")
+    retire.add_argument("--lang", required=True, choices=langs)
+    retire.add_argument("--reason", required=True)
 
     report = commands.add_parser("report", help="write report.md")
     report.add_argument("exam_dir", type=Path)
@@ -135,6 +142,9 @@ def _execute(args: argparse.Namespace, root: Path | None) -> int:
         set_triage(
             args.exam_dir, args.task, args.lang, args.run, args.triage, args.note
         )
+    elif args.command == "retire":
+        task = load_task(args.task, root)
+        retire_runs(args.exam_dir, task.id, args.lang, args.reason)
     else:
         text = render_report(args.exam_dir)
         path = args.exam_dir / "report.md"

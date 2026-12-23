@@ -5,6 +5,8 @@ import json
 from contextlib import redirect_stdout
 from pathlib import Path
 
+import pytest
+
 from evals.harness.__main__ import main
 from evals.harness.results import load_records
 from tests.evals.conftest import UPPER
@@ -67,3 +69,45 @@ def test_no_verdict_without_the_cobra4_under_test(
     record = ("record", exam, *where, "--model", "m", "--run", 1)
     assert run_main(tmp_tasks, *record)[0] == 2
     assert not exam.exists()
+
+
+def test_a_task_is_retired_and_run_again(tmp_tasks, tmp_path):
+    ws, exam = tmp_path / "ws", tmp_path / "exam"
+    where = ("t00_upper", ws, "--lang", "python")
+    assert run_main(tmp_tasks, "prepare", *where, "--port", 18128)[0] == 0
+    record = ("record", exam, *where, "--model", "m")
+    # Nothing was handed in, so the first run fails.
+    assert run_main(tmp_tasks, *record, "--run", 1)[0] == 0
+    retire = ("retire", exam, "t00_upper", "--lang", "python", "--reason")
+    before = (exam / "runs.jsonl").read_bytes()
+    assert run_main(tmp_tasks, *retire, "")[0] == 2
+    unknown = ("retire", exam, "t77_none", "--lang", "python", "--reason", "x")
+    assert run_main(tmp_tasks, *unknown)[0] == 2
+    no_run = ("retire", exam, "t00_upper", "--lang", "cobra4", "--reason", "x")
+    assert run_main(tmp_tasks, *no_run)[0] == 2
+    with pytest.raises(SystemExit) as stop:
+        run_main(tmp_tasks, "retire", exam, "t00_upper", "--lang", "c", "--reason", "x")
+    assert stop.value.code == 2
+    assert (exam / "runs.jsonl").read_bytes() == before
+
+    assert run_main(tmp_tasks, *retire, "a fix")[0] == 0
+    (ws / "solution.py").write_text(UPPER, encoding="utf-8")
+    # The number of a retired run is not free again.
+    assert run_main(tmp_tasks, *record, "--run", 1)[0] == 2
+    assert run_main(tmp_tasks, *record, "--run", 2)[0] == 0
+    assert [run.not_counted for run in load_records(exam)] == ["a fix", ""]
+
+
+def test_a_workspace_is_recorded_again_after_a_fault_of_the_exam(tmp_tasks, tmp_path):
+    ws, exam = tmp_path / "ws", tmp_path / "exam"
+    where = ("t00_upper", ws, "--lang", "python")
+    assert run_main(tmp_tasks, "prepare", *where, "--port", 18129)[0] == 0
+    record = ("record", exam, *where, "--model", "m")
+    assert run_main(tmp_tasks, *record, "--run", 1)[0] == 0
+    triage = ("triage", exam, "t00_upper", "python", 1, "--as", "exam fault")
+    assert run_main(tmp_tasks, *triage, "--note", "the machine stalled")[0] == 0
+    (ws / "solution.py").write_text(UPPER, encoding="utf-8")
+    assert run_main(tmp_tasks, *record, "--run", 2)[0] == 0
+    assert run_main(tmp_tasks, "report", exam)[0] == 0
+    report = (exam / "report.md").read_text(encoding="utf-8")
+    assert "| yes | 1/1 |" in report and "## Runs not counted" in report
