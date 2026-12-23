@@ -10,14 +10,21 @@ Style:
 - ``fn name(a, b) { ... }`` — block bodies use newlines
 
 Output is deterministic; running ``c4 fmt`` twice is a no-op.
+
+Tools call ``format_source_safely``: it refuses, instead of returning a
+text that is no longer the same program or that lost a comment.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, fields
 from typing import Optional
 
 from cobra4 import ast_nodes as N
+from cobra4.lexer import get_parser
+from cobra4.parser import ParseError, parse
+from cobra4.plugins.loader import _LANG_USE_RE, preserve_plugin_constructs
 
 
 @dataclass
@@ -52,6 +59,147 @@ def format_module(module: N.Module) -> str:
         _stmt(f, s)
         prev_kind = type(s)
     return f.text()
+
+
+# ---------- Safe entry point ----------
+
+
+class FormatRefused(Exception):
+    """The formatted text would not be the same program.
+
+    The message is the reason, as one sentence without a final period.
+    """
+
+
+@dataclass
+class _Program:
+    """What must survive formatting, read from one source text."""
+
+    module: N.Module
+    directives: list[str]  # leading `lang use NAME` lines
+    constructs: list[tuple[str, str]]  # (placeholder, plugin construct)
+    comments: list[str]
+
+
+def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
+    """Format ``source``, or refuse when the result is not the same program.
+
+    ``format_module`` works from the syntax tree, which has no comments and
+    no redundant syntax, so its output can differ from what was written.
+    The finished text is therefore read again and compared with the input.
+
+    Raises ``ParseError`` when ``source`` does not parse, ``ValueError``
+    when it asks for an unknown language plugin and ``FormatRefused`` when
+    the result would lose or change something.
+    """
+    before = _read_program(source, source_path)
+
+    formatted = format_module(before.module)
+    # Undo the replacements last to first: a construct found later can hold
+    # the placeholder of an earlier one, and placeholder 1 is a prefix of
+    # placeholder 10.
+    for placeholder, construct in reversed(before.constructs):
+        formatted = formatted.replace(placeholder, construct)
+    if before.directives:
+        formatted = "\n".join(before.directives) + "\n\n" + formatted
+
+    try:
+        after = _read_program(formatted, source_path)
+    except (ParseError, ValueError):
+        raise FormatRefused("the result does not parse") from None
+    if (
+        not _same_tree(before.module, after.module)
+        or before.directives != after.directives
+        or before.constructs != after.constructs
+    ):
+        raise FormatRefused("the result would compute something different")
+    if before.comments != after.comments:
+        # The formatter never writes a comment, so a difference is a loss.
+        lost = len(before.comments) - len(after.comments)
+        raise FormatRefused(f"{lost} comment(s) would be lost")
+    return formatted
+
+
+def _read_program(source: str, source_path: str) -> _Program:
+    """Parse ``source`` with its plugin constructs replaced by placeholders.
+
+    Comments are collected from the text with placeholders, so a ``#``
+    inside a plugin construct is not taken for a comment.
+    """
+    directives, header = _split_header(source)
+    body, constructs, _plugins = preserve_plugin_constructs(source)
+    # `body` starts at the first statement. Putting the header back keeps
+    # its comments in view and the line numbers of parse errors right.
+    text = header + body
+    return _Program(
+        module=parse(text, source_path=source_path),
+        directives=directives,
+        constructs=constructs,
+        comments=_comments(text),
+    )
+
+
+def _split_header(source: str) -> tuple[list[str], str]:
+    """Return the leading ``lang use`` lines and the text above the body.
+
+    The header ends where ``preserve_plugin_constructs`` starts the body.
+    Directives are blanked in the returned text, because the grammar does
+    not know them.
+    """
+    directives: list[str] = []
+    header: list[str] = []
+    for line in source.splitlines(keepends=True):
+        stripped = line.strip()
+        if _LANG_USE_RE.match(line.rstrip("\n")):
+            directives.append(stripped)
+            header.append("\n")
+        elif not stripped or stripped.startswith(("#", "//")):
+            header.append(line)
+        else:
+            break
+    return directives, "".join(header)
+
+
+def _comments(text: str) -> list[str]:
+    """Return the comments of ``text``, a source that parses, in order.
+
+    The patterns come from the grammar's own terminals, so strings are
+    recognised exactly as the lexer does. Names are matched too: without
+    them the ``r`` that ends a name could be read as a raw string prefix.
+    """
+    patterns = {t.name: t.pattern.to_regexp() for t in get_parser().terminals}
+    scanner = re.compile(
+        f"{patterns['STRING']}|{patterns['NAME']}|(?P<comment>{patterns['COMMENT']})"
+    )
+    found = (m.group("comment") for m in scanner.finditer(text))
+    # A comment runs up to the line feed and so includes a carriage return.
+    return [c.rstrip("\r") for c in found if c is not None]
+
+
+def _same_tree(left: object, right: object) -> bool:
+    """Compare two syntax trees, ignoring source positions.
+
+    Uses an explicit stack, so a deeply nested program cannot exhaust the
+    interpreter's recursion limit here.
+    """
+    pending = [(left, right)]
+    while pending:
+        a, b = pending.pop()
+        if type(a) is not type(b):
+            return False
+        if isinstance(a, N.Node):
+            pending.extend(
+                (getattr(a, f.name), getattr(b, f.name))
+                for f in fields(a)
+                if f.name != "loc"
+            )
+        elif isinstance(a, (list, tuple)):
+            if len(a) != len(b):
+                return False
+            pending.extend(zip(a, b))
+        elif a != b:
+            return False
+    return True
 
 
 # ---------- Statements ----------

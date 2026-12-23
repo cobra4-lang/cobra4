@@ -26,7 +26,7 @@ from typing import Any, Optional
 from cobra4.parser import parse, ParseError, parse_collect_errors
 from cobra4.resolver import resolve
 from cobra4.typecheck import TypeChecker
-from cobra4.tools.fmt import format_module
+from cobra4.tools.fmt import FormatRefused, format_source_safely
 
 # ---------- IO ----------
 
@@ -148,8 +148,7 @@ class _Server:
             uri = params["textDocument"]["uri"]
             text = self.docs.get(uri, "")
             try:
-                module = parse(text, source_path=uri)
-                formatted = format_module(module)
+                formatted = format_source_safely(text, source_path=uri)
                 edits = [
                     {
                         "range": {
@@ -159,7 +158,8 @@ class _Server:
                         "newText": formatted,
                     }
                 ]
-            except ParseError:
+            except (ParseError, ValueError, FormatRefused):
+                # No safe result: leave the document as it is.
                 edits = []
             w.write({"jsonrpc": "2.0", "id": msg_id, "result": edits})
             return

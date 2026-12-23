@@ -26,7 +26,6 @@ from cobra4.dispatch_analysis import analyze as dispatch_analyze
 from cobra4.lowering import lower
 from cobra4.codegen import generate
 from cobra4.plugins import preprocess, list_plugins as plugin_list
-from cobra4.plugins.loader import preserve_plugin_constructs
 
 
 def _compile_file(path: Path) -> tuple[str, "object"]:
@@ -225,51 +224,25 @@ def cmd_fmt(args: argparse.Namespace) -> int:
     cobra4 code.
 
     Idempotent: running ``c4 fmt`` twice produces the same output.
+
+    Returns 1, without output, when the result would not be the same
+    program or would lose a comment, and 2 when the file does not parse.
     """
-    from cobra4.tools.fmt import format_module
+    from cobra4.tools.fmt import FormatRefused, format_source_safely
 
     path = Path(args.file)
     src = path.read_text(encoding="utf-8")
 
-    # Capture lang use directives so we can re-prepend them.
-    directives = []
-    body_lines = []
-    seen_body = False
-    for line in src.splitlines(keepends=True):
-        stripped = line.strip()
-        if not seen_body and (
-            stripped.startswith("lang use ")
-            or not stripped
-            or stripped.startswith("#")
-            or stripped.startswith("//")
-        ):
-            if stripped.startswith("lang use "):
-                directives.append(stripped)
-            elif not stripped:
-                # blank line before body — drop
-                continue
-        else:
-            seen_body = True
-        if seen_body:
-            body_lines.append(line)
-    body = "".join(body_lines) if body_lines else src
-
     try:
-        sentinel_body, restorers, _plugins = preserve_plugin_constructs(src)
-        module = parse(sentinel_body, source_path=str(path))
+        formatted = format_source_safely(src, source_path=str(path))
     except (ParseError, ValueError) as e:
         sys.stderr.write(str(e) + "\n")
         return 2
-
-    formatted = format_module(module)
-    # Restore plugin constructs verbatim.
-    for sentinel, original in restorers:
-        # placeholder may be emitted as `_C4_X_0` (Name) or `_C4_X_0()` (Call).
-        formatted = formatted.replace(sentinel + "()", original)
-        formatted = formatted.replace(sentinel, original)
-    # Re-prepend lang use directives at the top.
-    if directives:
-        formatted = "\n".join(directives) + "\n\n" + formatted
+    except FormatRefused as e:
+        sys.stderr.write(
+            f"c4 fmt: refusing to format {path}: {e}. The file was not changed.\n"
+        )
+        return 1
 
     if args.write:
         path.write_text(formatted, encoding="utf-8")

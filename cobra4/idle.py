@@ -34,10 +34,9 @@ from cobra4.dispatch_analysis import analyze as dispatch_analyze
 from cobra4.lowering import lower
 from cobra4.parser import ParseError, parse
 from cobra4.plugins import preprocess
-from cobra4.plugins.loader import preserve_plugin_constructs
 from cobra4.resolver import resolve
 from cobra4.tools.fmt import _expr as fmt_expr
-from cobra4.tools.fmt import format_module
+from cobra4.tools.fmt import FormatRefused, format_source_safely
 from cobra4.tools.lsp import _Server as LspServer
 from cobra4.typecheck import check as typecheck
 
@@ -285,19 +284,20 @@ def hover_source(source: str, line: int, column: int) -> dict[str, Any]:
 def format_source(source: str, *, source_path: str = "<idle>") -> dict[str, Any]:
     """Format Cobra4 source using the same plugin-aware path as `c4 fmt`."""
 
-    directives = _leading_lang_directives(source)
     try:
-        sentinel_body, restorers, _plugins = preserve_plugin_constructs(source)
-        module = parse(sentinel_body, source_path=source_path)
+        formatted = format_source_safely(source, source_path=source_path)
     except (ParseError, ValueError) as e:
         return {"ok": False, "source": source, "diagnostics": [_error_payload(e)]}
-
-    formatted = format_module(module)
-    for sentinel, original in restorers:
-        formatted = formatted.replace(sentinel + "()", original)
-        formatted = formatted.replace(sentinel, original)
-    if directives:
-        formatted = "\n".join(directives) + "\n\n" + formatted
+    except FormatRefused as e:
+        refusal = IdleDiagnostic(
+            severity="error",
+            message=f"refusing to format: {e}. The source was not changed.",
+        )
+        return {
+            "ok": False,
+            "source": source,
+            "diagnostics": [dataclasses.asdict(refusal)],
+        }
     return {"ok": True, "source": formatted, "diagnostics": []}
 
 
@@ -1046,19 +1046,6 @@ def _completion_kind_name(kind: Any) -> str:
         14: "keyword",
     }
     return names.get(kind, "symbol")
-
-
-def _leading_lang_directives(source: str) -> list[str]:
-    directives: list[str] = []
-    for line in source.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or stripped.startswith("//"):
-            continue
-        if stripped.startswith("lang use "):
-            directives.append(stripped)
-            continue
-        break
-    return directives
 
 
 def _builtin_snippets() -> list[dict[str, Any]]:
