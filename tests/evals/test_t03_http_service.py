@@ -73,6 +73,11 @@ VARIANTS = {
         "int(tail)",
         "not a number",
     ),
+    "id_with_an_underscore": (
+        "int(tail) if tail.isdecimal() else None",
+        'int(tail) if tail.replace("_", "").isdecimal() else None',
+        "/notes/1_0 (the id is not a number)",
+    ),
     "delete_keeps_the_note": (
         "self.notes.pop(note_id, None)",
         "self.notes.get(note_id)",

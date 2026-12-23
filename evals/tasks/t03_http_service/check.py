@@ -177,6 +177,8 @@ def check(sol):
         missing("GET", "/notes/0", "unknown id")
         missing("GET", "/notes/abc", "the id is not a number")
         missing("GET", "/notes/2x", "the id is not a number")
+        # Note 10 exists, and the number readers of some languages take this for 10.
+        missing("GET", "/notes/1_0", "the id is not a number")
         missing("GET", "/notes/-1", "the id is not a number of a note")
         missing("DELETE", "/notes/abc", "the id is not a number")
         missing("DELETE", "/notes/99", "unknown id")
