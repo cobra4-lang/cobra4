@@ -279,8 +279,8 @@ def _marker_reason(name: str, number: int, line: str) -> str | None:
     if not _MARKER_START.search(_CODE_SPAN.sub("", line)):
         return None
     marker = _MARKER.fullmatch(line.lstrip(" \t>").rstrip())
-    # The first test keeps "fragment: -->" from giving "-->" as the reason.
-    if marker is None or marker[1].startswith("--"):
+    # A comment ends at its first "-->"; what follows is text on the page.
+    if marker is None or "-->" in marker[1]:
         reason = f"a marker stands alone on its line, in this form: {_MARKER_FORM}"
         raise _mistake(name, number, reason)
     return marker[1]

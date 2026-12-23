@@ -161,6 +161,8 @@ def test_a_marker_makes_the_next_block_a_fragment(tmp_path):
         "<!-- c4-doc: fragmnt: reason -->",
         "<!-- c4-doc fragment: reason -->",
         "<!-- c4-doc: fragment: not closed",
+        "<!-- c4-doc: fragment: --> text -->",
+        "<!-- c4-doc: fragment: reason --> text -->",
         "text <!-- c4-doc: fragment: reason -->",
     ],
 )
