@@ -10,7 +10,8 @@ The hook:
    names, the corresponding directory chain ``<entry>/A/B.c4`` for
    ``A.B``).
 2. If found, transpiles and caches the bytecode under
-   ``<dir>/__pycache__/<NAME>.cobra4.pyc`` (mtime-keyed).
+   ``<dir>/__pycache__/<NAME>.cobra4.pyc``, keyed on the source file and on
+   the compiler (see :mod:`cobra4.cache_key`).
 3. Honors plugin directives (``lang use sql``, etc.) at the top of the
    file via the standard preprocess pipeline.
 
@@ -23,59 +24,20 @@ from __future__ import annotations
 import importlib.abc
 import importlib.machinery
 import importlib.util
-import marshal
 import os
-import struct
 import sys
 import types
 from pathlib import Path
-from typing import Optional
 
-_MAGIC = b"C4MOD\x00\x01\x02"
-_HEADER_FMT = f"<{len(_MAGIC)}sQQ"
+from cobra4 import cache_key
 
-
-def _cache_path_for(c4_path: Path) -> Path:
-    cache_dir = c4_path.parent / "__pycache__"
-    try:
-        cache_dir.mkdir(exist_ok=True)
-    except OSError:
-        pass
-    return cache_dir / f"{c4_path.stem}.cobra4.pyc"
-
-
-def _load_cached(c4_path: Path):
-    cache = _cache_path_for(c4_path)
-    if not cache.exists():
-        return None
-    try:
-        st = c4_path.stat()
-        with open(cache, "rb") as fh:
-            header = fh.read(struct.calcsize(_HEADER_FMT))
-            if len(header) != struct.calcsize(_HEADER_FMT):
-                return None
-            magic, mtime, size = struct.unpack(_HEADER_FMT, header)
-            if magic != _MAGIC or mtime != st.st_mtime_ns or size != st.st_size:
-                return None
-            return marshal.loads(fh.read())
-    except (OSError, ValueError, EOFError):
-        return None
-
-
-def _store_cached(c4_path: Path, code) -> None:
-    cache = _cache_path_for(c4_path)
-    try:
-        st = c4_path.stat()
-        with open(cache, "wb") as fh:
-            fh.write(struct.pack(_HEADER_FMT, _MAGIC, st.st_mtime_ns, st.st_size))
-            fh.write(marshal.dumps(code))
-    except OSError:
-        pass
+# Marks the cache files of this loader; the last byte is the layout version.
+_MAGIC = b"C4MOD\x00\x01\x03"
 
 
 def _compile_c4(path: Path) -> object:
     """Parse + lower + codegen, returning a Python code object."""
-    cached = _load_cached(path)
+    cached = cache_key.load_code(path, _MAGIC)
     if cached is not None:
         return cached
     # Lazy imports to avoid circular dependencies.
@@ -84,6 +46,7 @@ def _compile_c4(path: Path) -> object:
     from cobra4.codegen import generate
     from cobra4.plugins import preprocess
 
+    info = path.stat()
     src = path.read_text(encoding="utf-8")
     pre = preprocess(src)
     module = parse(pre.source, source_path=str(path))
@@ -97,7 +60,7 @@ def _compile_c4(path: Path) -> object:
         if plugin_imports:
             py_src = plugin_imports + "\n" + py_src
     code = compile(py_src, str(path), "exec")
-    _store_cached(path, code)
+    cache_key.store_code(path, _MAGIC, info, code)
     return code
 
 

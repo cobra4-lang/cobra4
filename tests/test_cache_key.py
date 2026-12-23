@@ -1,0 +1,298 @@
+"""Tests for the on-disk caches of compiled ``.c4`` modules.
+
+Two loaders keep compiled code next to the source: the one for the standard
+library and the import hook for user modules. A cached file is only valid for
+the compiler that wrote it, so both store a fingerprint of the compiler. The
+tests check the fingerprint itself, then that each loader rebuilds a cache it
+cannot use and never lets a bad cache stop a program.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import importlib.util
+import marshal
+import os
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import cobra4
+import cobra4.stdlib
+from cobra4 import cache_key, import_hook
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# Length of the header both caches share: magic, fingerprint, mtime, size.
+_HEADER_SIZE = 8 + 32 + 8 + 8
+
+
+class _Probe:
+    """One small ``.c4`` module that a chosen loader can load repeatedly."""
+
+    def __init__(self, fullname: str, source: Path) -> None:
+        self.fullname = fullname
+        self.source = source
+        self.cache = source.parent / "__pycache__" / f"{source.stem}.cobra4.pyc"
+
+    def forget(self) -> None:
+        """Drop the module from the process, as if it was never imported."""
+        sys.modules.pop(self.fullname, None)
+        parent, _, child = self.fullname.rpartition(".")
+        if parent:
+            vars(sys.modules[parent]).pop(child, None)
+
+    def load(self) -> int:
+        """Import the module from scratch and return its ``answer()``."""
+        self.forget()
+        importlib.invalidate_caches()
+        return importlib.import_module(self.fullname).answer()
+
+
+@pytest.fixture(params=["stdlib", "import_hook"])
+def probe(request, tmp_path, monkeypatch):
+    """A probe module for each of the two loaders, in a private directory."""
+    yield from _make_probe(request.param, tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def stdlib_probe(tmp_path, monkeypatch):
+    """A probe module loaded by the standard library loader."""
+    yield from _make_probe("stdlib", tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def hook_probe(tmp_path, monkeypatch):
+    """A probe module loaded by the import hook for user modules."""
+    yield from _make_probe("import_hook", tmp_path, monkeypatch)
+
+
+def _make_probe(kind: str, tmp_path: Path, monkeypatch):
+    """Write the probe source where the loader ``kind`` looks for modules."""
+    name = "cache_key_probe"
+    source = tmp_path / f"{name}.c4"
+    source.write_text("fn answer() {\n    return 42\n}\n", encoding="utf-8")
+    if kind == "stdlib":
+        # The real standard library directory is shared with other tests.
+        monkeypatch.setattr(cobra4.stdlib, "_STDLIB_DIR", tmp_path)
+        made = _Probe(f"cobra4.stdlib.{name}", source)
+    else:
+        import_hook.install()
+        monkeypatch.syspath_prepend(str(tmp_path))
+        made = _Probe(name, source)
+    yield made
+    made.forget()
+
+
+# ---------- the fingerprint ----------
+
+
+def test_fingerprint_is_stable_across_processes():
+    """Two processes on the same tree agree, whatever their hash seed is."""
+    values = []
+    for seed in ("1", "2"):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from cobra4 import cache_key;"
+                "print(cache_key.compiler_fingerprint().hex())",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=_REPO_ROOT,
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            timeout=50,
+        )
+        assert proc.returncode == 0, proc.stderr
+        values.append(proc.stdout.strip())
+    assert values[0] == values[1]
+    assert len(bytes.fromhex(values[0])) == 32
+
+
+def test_fingerprint_is_computed_once(monkeypatch):
+    """Later calls return the first value without reading the files again."""
+    first = cache_key.compiler_fingerprint()
+
+    def fail(files):
+        """Stand in for the builder and prove that nobody calls it."""
+        raise AssertionError("the fingerprint was computed twice")
+
+    monkeypatch.setattr(cache_key, "build_fingerprint", fail)
+    assert cache_key.compiler_fingerprint() == first
+
+
+def test_fingerprint_changes_with_compiler_files(tmp_path):
+    """Contents and names count; the order in which files are given does not."""
+    one, two = tmp_path / "one.py", tmp_path / "two.lark"
+    one.write_bytes(b"a = 1\n")
+    two.write_bytes(b"start: x\n")
+    files = [("one.py", one), ("two.lark", two)]
+    before = cache_key.build_fingerprint(files)
+    assert len(before) == 32
+    assert cache_key.build_fingerprint(files) == before
+    assert cache_key.build_fingerprint(files[::-1]) == before
+    assert cache_key.build_fingerprint([("uno.py", one), files[1]]) != before
+
+    one.write_bytes(b"a = 2\n")
+    assert cache_key.build_fingerprint(files) != before
+
+
+def test_fingerprint_changes_with_bytecode_magic(monkeypatch):
+    """Bytecode of another Python version cannot be loaded."""
+    files = cache_key.compiler_files()
+    before = cache_key.build_fingerprint(files)
+    monkeypatch.setattr(importlib.util, "MAGIC_NUMBER", b"\x00\x00\r\n")
+    assert cache_key.build_fingerprint(files) != before
+
+
+def test_fingerprint_changes_with_version(monkeypatch):
+    """A release counts as another compiler even with the same files."""
+    files = cache_key.compiler_files()
+    before = cache_key.build_fingerprint(files)
+    monkeypatch.setattr(cobra4, "__version__", "0.0.0-other")
+    assert cache_key.build_fingerprint(files) != before
+
+
+def test_fingerprint_covers_the_compiler_and_nothing_else():
+    """The list has the whole compiler and runtime, not library or templates."""
+    names = [name for name, _ in cache_key.compiler_files()]
+    assert names == sorted(names)
+    assert {
+        "__init__.py",
+        "codegen.py",
+        "grammar.lark",
+        "plugins/builtin/sql.py",
+        "runtime/__init__.py",
+    } <= set(names)
+    assert not [n for n in names if n.startswith(("stdlib/", "templates/"))]
+    assert all(n.endswith((".py", ".lark")) for n in names)
+
+
+# ---------- both caches follow the fingerprint ----------
+
+
+def _check_rebuilt_for_other_fingerprint(probe: _Probe, monkeypatch) -> None:
+    """Load, change the compiler, load again: the cache must be rewritten."""
+    old = cache_key.compiler_fingerprint()
+    assert probe.load() == 42
+    data = probe.cache.read_bytes()
+    assert data[8:40] == old
+
+    # Make the cached code behave like code of a compiler whose runtime names
+    # are gone: running it at all is an error.
+    stale = compile("from cobra4.runtime import _c4_removed_name", "stale", "exec")
+    probe.cache.write_bytes(data[:_HEADER_SIZE] + marshal.dumps(stale))
+    with pytest.raises(ImportError):
+        probe.load()
+
+    new = bytes(reversed(old))
+    monkeypatch.setattr(cache_key, "compiler_fingerprint", lambda: new)
+    assert probe.load() == 42
+    assert probe.cache.read_bytes()[8:40] == new
+
+
+def test_stdlib_cache_with_other_fingerprint_is_rebuilt(stdlib_probe, monkeypatch):
+    """The standard library loader ignores code of another compiler."""
+    _check_rebuilt_for_other_fingerprint(stdlib_probe, monkeypatch)
+
+
+def test_import_hook_cache_with_other_fingerprint_is_rebuilt(hook_probe, monkeypatch):
+    """The user module loader ignores code of another compiler."""
+    _check_rebuilt_for_other_fingerprint(hook_probe, monkeypatch)
+
+
+def test_valid_cache_is_used(probe, monkeypatch):
+    """With nothing changed, the second load does not parse the source."""
+    assert probe.load() == 42
+
+    def fail(*args, **kwargs):
+        """Stand in for the parser and prove that nobody calls it."""
+        raise AssertionError("parsed again despite a valid cache")
+
+    monkeypatch.setattr("cobra4.parser.parse", fail)
+    assert probe.load() == 42
+
+
+def test_changed_source_is_recompiled(probe):
+    """An edit of the source still invalidates the cache."""
+    assert probe.load() == 42
+    probe.source.write_text("fn answer() {\n    return 1234\n}\n", encoding="utf-8")
+    assert probe.load() == 1234
+
+
+# ---------- a bad cache never stops a program ----------
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(lambda good: b"", id="empty-file"),
+        pytest.param(lambda good: good[:_HEADER_SIZE], id="header-only"),
+        pytest.param(
+            lambda good: random.Random(4).randbytes(len(good)), id="random-bytes"
+        ),
+        pytest.param(
+            lambda good: good[: _HEADER_SIZE + (len(good) - _HEADER_SIZE) // 2],
+            id="truncated-body",
+        ),
+        pytest.param(
+            lambda good: good[:_HEADER_SIZE] + marshal.dumps("text"),
+            id="body-is-not-code",
+        ),
+    ],
+)
+def test_truncated_or_garbage_cache_is_ignored(probe, damage):
+    """The module loads from source and a good cache replaces the bad one."""
+    assert probe.load() == 42
+    good = probe.cache.read_bytes()
+    probe.cache.write_bytes(damage(good))
+    assert probe.load() == 42
+    assert probe.cache.read_bytes()[:_HEADER_SIZE] == good[:_HEADER_SIZE]
+    assert len(probe.cache.read_bytes()) == len(good)
+
+
+@pytest.mark.parametrize("step", ["mkdir", "open", "replace"])
+def test_unwritable_cache_directory_does_not_stop_the_program(probe, monkeypatch, step):
+    """No step of writing the cache may fail the import or leave files."""
+
+    def refuse(*args, **kwargs):
+        """Fail the way a read-only directory does."""
+        raise PermissionError(13, "Permission denied")
+
+    if step == "mkdir":
+        monkeypatch.setattr(Path, "mkdir", refuse)
+    elif step == "open":
+        # Only the cache module sees this name; imports keep the real one.
+        monkeypatch.setattr(cache_key, "open", refuse, raising=False)
+    else:
+        monkeypatch.setattr(os, "replace", refuse)
+
+    assert probe.load() == 42
+    assert not probe.cache.exists()
+    if probe.cache.parent.exists():
+        assert list(probe.cache.parent.iterdir()) == []
+
+
+# ---------- names the generated code imports ----------
+
+
+def test_runtime_import_lists_agree():
+    """Generated programs and the REPL only import names the runtime exports."""
+    from cobra4 import codegen, runtime
+    from cobra4.tools import repl
+
+    for text in (codegen._RUNTIME_IMPORT, repl._RUNTIME_BOOT):
+        imports = [n for n in ast.parse(text).body if isinstance(n, ast.ImportFrom)]
+        assert "cobra4.runtime" in [node.module for node in imports]
+        for node in imports:
+            module = importlib.import_module(node.module)
+            names = [alias.name for alias in node.names]
+            assert [n for n in names if not hasattr(module, n)] == []
+            if module is runtime:
+                assert [n for n in names if n not in runtime.__all__] == []

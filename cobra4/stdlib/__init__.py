@@ -6,9 +6,11 @@ the result.
 
 Caching:
     The compiled bytecode is cached on disk under
-    ``__pycache__/<name>.cobra4-<hash>.pyc`` next to the ``.c4`` source.
-    The cache key is the source file's mtime+size. Edit the ``.c4``,
-    next import re-compiles. No edit, the import skips parsing entirely.
+    ``__pycache__/<name>.cobra4.pyc`` next to the ``.c4`` source.
+    The cache key is the source file's mtime+size and a fingerprint of the
+    compiler (see :mod:`cobra4.cache_key`). Edit the ``.c4`` or change the
+    compiler, next import re-compiles. Otherwise the import skips parsing
+    entirely.
 
 This is the canonical "dogfood" path: anything in the stdlib is itself
 written in cobra4. If a feature isn't expressive enough to write a
@@ -21,62 +23,17 @@ from __future__ import annotations
 import importlib.abc
 import importlib.machinery
 import importlib.util
-import marshal
-import os
-import struct
 import sys
 import types
 from pathlib import Path
 
+from cobra4 import cache_key
+
 _STDLIB_DIR = Path(__file__).parent
 _PREFIX = "cobra4.stdlib."
 
-# Cache file format:
-#   8 bytes magic (b"C4PYC\x00\x01\x02")
-#   8 bytes source mtime (uint64, ns)
-#   8 bytes source size  (uint64)
-#   marshalled code object follows
-_MAGIC = b"C4PYC\x00\x01\x02"
-_HEADER_FMT = f"<{len(_MAGIC)}sQQ"
-
-
-def _cache_path(c4_path: Path) -> Path:
-    cache_dir = c4_path.parent / "__pycache__"
-    cache_dir.mkdir(exist_ok=True)
-    return cache_dir / f"{c4_path.stem}.cobra4.pyc"
-
-
-def _load_cached(c4_path: Path):
-    """Return a code object if the cache is valid for ``c4_path``."""
-    cache = _cache_path(c4_path)
-    if not cache.exists():
-        return None
-    try:
-        st = c4_path.stat()
-        with open(cache, "rb") as fh:
-            header = fh.read(struct.calcsize(_HEADER_FMT))
-            if len(header) != struct.calcsize(_HEADER_FMT):
-                return None
-            magic, mtime, size = struct.unpack(_HEADER_FMT, header)
-            if magic != _MAGIC:
-                return None
-            if mtime != st.st_mtime_ns or size != st.st_size:
-                return None
-            return marshal.loads(fh.read())
-    except (OSError, ValueError, EOFError):
-        return None
-
-
-def _store_cached(c4_path: Path, code) -> None:
-    cache = _cache_path(c4_path)
-    st = c4_path.stat()
-    try:
-        with open(cache, "wb") as fh:
-            fh.write(struct.pack(_HEADER_FMT, _MAGIC, st.st_mtime_ns, st.st_size))
-            fh.write(marshal.dumps(code))
-    except OSError:
-        # Cache write is best-effort; failure is not fatal.
-        pass
+# Marks the cache files of this loader; the last byte is the layout version.
+_MAGIC = b"C4PYC\x00\x01\x03"
 
 
 class _C4Loader(importlib.abc.Loader):
@@ -89,17 +46,18 @@ class _C4Loader(importlib.abc.Loader):
 
     def exec_module(self, module: types.ModuleType) -> None:
         # Lazy imports to avoid circular import with parser at package load.
-        compiled = _load_cached(self.path)
+        compiled = cache_key.load_code(self.path, _MAGIC)
         if compiled is None:
             from cobra4.parser import parse
             from cobra4.lowering import lower
             from cobra4.codegen import generate
 
+            info = self.path.stat()
             src = self.path.read_text(encoding="utf-8")
             tree = parse(src, source_path=str(self.path))
             code = generate(lower(tree), cobra4_path=str(self.path)).code
             compiled = compile(code, str(self.path), "exec")
-            _store_cached(self.path, compiled)
+            cache_key.store_code(self.path, _MAGIC, info, compiled)
         module.__file__ = str(self.path)
         module.__loader__ = self
         exec(compiled, module.__dict__)
