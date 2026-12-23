@@ -1125,8 +1125,8 @@ def _call_kind(name: str) -> str:
         return "log"
     if name in {"secret"}:
         return "secret"
-    if name in {"run", "fan_out", "inventory"}:
-        return "fleet"
+    if name in {"run"}:
+        return "process"
     return ""
 
 
@@ -3021,7 +3021,7 @@ svg.graph {{ display: block; width: 100%; height: 100%; min-height: 420px; }}
 .kind-flow rect {{ fill: #f2f5f6; stroke: #9fb0b8; }}
 .kind-schedule rect, .kind-event rect {{ fill: #fff8e1; stroke: #c5a549; }}
 .kind-secret rect, .kind-effect rect {{ fill: #fdecec; stroke: #ce7777; }}
-.kind-fleet rect, .kind-task rect, .kind-workflow rect {{ fill: #edf4ff; stroke: #7fa7d6; }}
+.kind-process rect, .kind-task rect, .kind-workflow rect {{ fill: #edf4ff; stroke: #7fa7d6; }}
 .kind-import rect, .kind-class rect, .kind-value rect {{ fill: #f7f8fb; stroke: #c2cdd3; }}
 .status {{
   color: var(--muted);

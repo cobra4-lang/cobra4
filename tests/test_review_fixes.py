@@ -160,54 +160,59 @@ def test_review_5_dispatch_analysis_quiet_when_priorities_differ():
     assert not any("specificity overlap" in d.message for d in diags)
 
 
-# ---------- #6: fleet shell=True is opt-in ----------
+# ---------- #6: run(shell=True) is opt-in ----------
 
 
-def test_review_6_fleet_run_local_default_no_shell():
+def _redirecting_command(folder: Path) -> str:
+    """Write a script that prints its arguments into `folder`, and return a
+    command line that runs it with `> redirected.txt` at the end.
+
+    A shell takes the last two words as a redirection and creates the file;
+    without one they are plain arguments of the script. The command has to run
+    with `folder` as working directory.
+    """
+    (folder / "show_args.py").write_text(
+        "import sys\nprint(sys.argv[1:])\n", encoding="utf-8"
+    )
+    # Only the POSIX splitting rules remove quotes around a path.
+    python = sys.executable if os.name == "nt" else shlex.quote(sys.executable)
+    return f"{python} show_args.py a > redirected.txt"
+
+
+def test_review_6_run_local_default_no_shell(tmp_path, monkeypatch):
     """Default exec MUST split argv; shell metacharacters stay literal."""
-    from cobra4.runtime.fleet import _run_local, Host
+    from cobra4.runtime.process import _run_local, run
 
-    # `>` would be a redirect under shell=True; under shell=False it's literal.
-    # Use an `echo` whose output proves it's a single string arg.
-    if os.name == "nt":
-        # On Windows shell=False with echo is finicky; we just verify it doesn't crash.
-        h = Host(name="local", addr="localhost")
-        result = _run_local(["cmd", "/c", "echo", "hello"], host=h)
-        assert "hello" in result.stdout
-    else:
-        result = _run_local("echo a > /tmp/should_not_redirect")
-        # Without shell, the literal `>` and redirect target appear in stdout.
-        assert ">" in result.stdout
+    monkeypatch.chdir(tmp_path)
+    command = _redirecting_command(tmp_path)
+    for runner in (_run_local, run):
+        result = runner(command)
+        assert result.ok, result.stderr
+        assert result.stdout.strip() == "['a', '>', 'redirected.txt']"
+    # A list is executed as it is, also without a shell.
+    result = _run_local([sys.executable, "show_args.py", "a b", ">", "redirected.txt"])
+    assert result.stdout.strip() == "['a b', '>', 'redirected.txt']"
+    assert not (tmp_path / "redirected.txt").exists()
 
 
-def test_review_6_fleet_run_local_shell_opt_in():
+def test_review_6_run_local_shell_opt_in(tmp_path, monkeypatch):
     """shell=True still works for users who want shell features."""
-    from cobra4.runtime.fleet import _run_local
+    from cobra4.runtime.process import _run_local, run
 
     if os.name == "nt":
         result = _run_local("echo hello & echo world", shell=True)
-        assert "hello" in result.stdout
     else:
         result = _run_local("echo hello && echo world", shell=True)
-        assert result.stdout.count("hello") == 1
-        assert result.stdout.count("world") == 1
+    assert result.stdout.count("hello") == 1
+    assert result.stdout.count("world") == 1
 
-
-# ---------- #7: paramiko strict default ----------
-
-
-def test_review_7_paramiko_strict_by_default():
-    """The paramiko code path uses RejectPolicy unless the host or env opts in."""
-    import inspect
-
-    from cobra4.runtime import fleet
-
-    src = inspect.getsource(fleet._run_paramiko)
-    # The branch order means RejectPolicy is the default.
-    assert "RejectPolicy" in src
-    assert "AutoAddPolicy" in src  # still available via opt-in
-    assert "host_key_policy" in src  # per-host override exists
-    assert "COBRA4_SSH_HOST_KEY_POLICY" in src  # env override exists
+    # The command that stays literal without a shell is a redirection with one.
+    monkeypatch.chdir(tmp_path)
+    result = run(_redirecting_command(tmp_path), shell=True)
+    assert result.ok, result.stderr
+    assert result.stdout == ""
+    redirected = (tmp_path / "redirected.txt").read_text(encoding="utf-8")
+    assert redirected.strip() == "['a']"
 
 
 # ---------- #8: atomic save ----------

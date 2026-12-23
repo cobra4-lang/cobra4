@@ -148,12 +148,5 @@
   "Save to file": {
     "prefix": "save",
     "body": "save(${1:value}, \"${2:./output.json}\")$0"
-  },
-  "Run on inventory in parallel": {
-    "prefix": "fleet",
-    "body": [
-      "hosts = inventory(\"${1:prod}\")",
-      "results = each h in hosts in parallel { run(\"${2:uptime}\", host=h) }$0"
-    ]
   }
 }

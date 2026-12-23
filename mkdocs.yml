@@ -53,7 +53,7 @@ nav:
       - Read / save IO: cloud/io.md
       - Concurrency: cloud/concurrency.md
       - Daemon mode: cloud/serve.md
-      - Fleet & secrets: cloud/fleet.md
+      - Secrets: cloud/fleet.md
   - Plugins:
       - SQL blocks: plugins/builtin.md
   - Tooling:
@@ -68,7 +68,6 @@ nav:
       - ETL: examples/etl.md
       - HTTP serve: examples/serve.md
       - Schedule: examples/schedule.md
-      - Fleet: examples/fleet.md
       - SQL plugin: examples/sql.md
       - Stdlib dogfood: examples/stdlib.md
       - Log analyzer: examples/log-analyzer.md

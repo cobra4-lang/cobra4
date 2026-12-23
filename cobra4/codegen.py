@@ -37,7 +37,7 @@ _RUNTIME_IMPORT = (
     "    parallel_for as _c4_parallel_for,\n"
     "    read, save, log,\n"
     "    smart,\n"
-    "    Host, inventory, run, fan_out,\n"
+    "    run,\n"
     "    secret,\n"
     "    queue, serve_forever,\n"
     "    Result, Ok, Err,\n"

@@ -209,7 +209,7 @@
       ]
     },
     "types": {
-      "match": "\\b(int|float|str|bool|bytes|list|dict|set|tuple|Any|None|Path|URL|Table|Host|Cluster|Secret|Duration|Datetime|Callable|Optional)\\b",
+      "match": "\\b(int|float|str|bool|bytes|list|dict|set|tuple|Any|None|Path|URL|Table|Secret|Duration|Datetime|Callable|Optional)\\b",
       "name": "support.type.cobra4"
     },
     "builtins": {
@@ -219,7 +219,7 @@
           "name": "support.function.builtin.python.cobra4"
         },
         {
-          "match": "\\b(read|save|log|smart|inventory|run|fan_out|secret|queue|every|on_event|parallel_for|serve_forever|Host)\\b",
+          "match": "\\b(read|save|log|smart|run|secret|queue|every|on_event|parallel_for|serve_forever)\\b",
           "name": "support.function.builtin.cobra4"
         }
       ]

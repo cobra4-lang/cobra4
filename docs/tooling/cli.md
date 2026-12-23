@@ -95,5 +95,5 @@ published release.
 ## Configuration
 
 A project's `cobra4.toml` (top of repo) configures dependencies,
-language plugins, secrets backend, and host inventory. See
-[Fleet & secrets](../cloud/fleet.md) for the inventory schema.
+language plugins, and the secrets backend. See
+[Secrets](../cloud/fleet.md) for the backends.

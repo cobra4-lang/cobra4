@@ -138,15 +138,10 @@ _C4_BUILTINS: frozenset[str] = frozenset(
         "queue",
         "fetch",
         "http",
-        "inventory",
         "run",
-        "host",
         "event",
         "self",
         "cls",
-        # M3 fleet
-        "Host",
-        "fan_out",
         # M4 daemon
         "serve_forever",
         # Result types

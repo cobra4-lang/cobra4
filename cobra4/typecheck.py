@@ -135,8 +135,8 @@ _BUILTIN_EFFECTS: dict[str, frozenset[str]] = {
     "log": frozenset({"log"}),
     # secrets
     "secret": frozenset({"secret"}),
-    # remote command
-    "run": frozenset({"ssh"}),
+    # local processes
+    "run": frozenset({"proc"}),
     # scheduling / events / time
     "queue": frozenset({"time"}),
 }

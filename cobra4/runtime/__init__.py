@@ -15,7 +15,6 @@ from cobra4.runtime.io import read, save
 from cobra4.runtime.concurrency import parallel_for
 from cobra4.runtime.observe import log
 from cobra4.runtime.process import run, CommandResult
-from cobra4.runtime.fleet import Host, inventory, fan_out
 from cobra4.runtime.secrets import secret, register_backend, use_backend, SecretNotFound
 from cobra4.runtime.schedule import queue, serve_forever, InMemoryQueue
 from cobra4.runtime.result import Result, Ok, Err, _c4_try_propagate, _C4Propagate
@@ -43,10 +42,7 @@ __all__ = [
     "save",
     "parallel_for",
     "log",
-    "Host",
-    "inventory",
     "run",
-    "fan_out",
     "CommandResult",
     "secret",
     "register_backend",

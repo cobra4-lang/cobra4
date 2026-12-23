@@ -1,4 +1,4 @@
-"""M3 tests: fleet and secrets."""
+"""M3 tests: local commands and secrets."""
 
 from __future__ import annotations
 
@@ -8,44 +8,14 @@ from pathlib import Path
 
 import pytest
 
-from cobra4.runtime import fleet, secrets
+from cobra4.runtime import process, secrets
 
-# ---------- Fleet ----------
-
-
-def test_fleet_inventory_loads_from_toml():
-    with tempfile.TemporaryDirectory() as d:
-        cfg = Path(d) / "cobra4.toml"
-        cfg.write_text(
-            '[hosts.web1]\naddr = "10.0.0.1"\nuser = "deploy"\n\n'
-            '[hosts.web2]\naddr = "10.0.0.2"\n\n'
-            '[groups]\nprod = ["web1", "web2"]\n',
-            encoding="utf-8",
-        )
-        old_cwd = os.getcwd()
-        os.chdir(d)
-        try:
-            fleet.reset_inventory_cache()
-            hosts = fleet.inventory("prod")
-            assert {h.name for h in hosts} == {"web1", "web2"}
-            assert hosts[0].user == "deploy" or hosts[1].user == "deploy"
-            # glob pattern
-            web = fleet.inventory("web*")
-            assert len(web) == 2
-            # all
-            all_hosts = fleet.inventory("all")
-            assert len(all_hosts) == 2
-        finally:
-            os.chdir(old_cwd)
-            fleet.reset_inventory_cache()
+# ---------- Commands ----------
 
 
-def test_fleet_run_local():
-    h = fleet.Host(name="local", addr="localhost")
-    if os.name == "nt":
-        result = fleet.run("echo cobra4-test", host=h)
-    else:
-        result = fleet.run("echo cobra4-test", host=h)
+def test_run_local():
+    """`run` starts a program of this machine and captures its output."""
+    result = process.run("echo cobra4-test")
     assert result.ok
     assert "cobra4-test" in result.stdout
 

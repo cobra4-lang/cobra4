@@ -28,7 +28,7 @@ _RUNTIME_BOOT = textwrap.dedent("""
         on_event as _c4_on_event,
         parallel_for as _c4_parallel_for,
         read, save, log, smart,
-        Host, inventory, run, fan_out,
+        run,
         secret,
         queue, serve_forever,
     )

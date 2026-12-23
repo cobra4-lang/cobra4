@@ -737,16 +737,13 @@ class _Server:
             ("json", 2),
             ("text", 2),
         ],
-        # CommandResult from fleet.run
+        # CommandResult, what `run` returns
         "result": [("stdout", 5), ("stderr", 5), ("returncode", 5), ("ok", 5)],
         # log() namespace
         "log": [("info", 2), ("warn", 2), ("error", 2), ("debug", 2)],
         # SmartFn methods
         "read": [("register", 2), ("handlers", 5)],
         "save": [("register", 2), ("handlers", 5)],
-        # Host (fleet)
-        "host": [("name", 5), ("addr", 5), ("user", 5), ("port", 5), ("extra", 5)],
-        "h": [("name", 5), ("addr", 5), ("user", 5), ("port", 5), ("extra", 5)],
     }
 
     # Per-string-method completion. Keep small and idiomatic.
@@ -951,19 +948,14 @@ class _Server:
             "Backend selected via `COBRA4_SECRETS_BACKEND`.",
         ),
         "run": (
-            "run(cmd: str | list, host: Host=None, shell: bool=False) -> CommandResult",
-            [{"label": "cmd"}, {"label": "host"}, {"label": "shell"}],
-            "Local subprocess by default; remote SSH when `host=` is given.",
+            "run(cmd: str | list, shell: bool=False, timeout: float=60) -> CommandResult",
+            [{"label": "cmd"}, {"label": "shell"}, {"label": "timeout"}],
+            "Runs a local program. No shell unless `shell=True`.",
         ),
         "queue": (
             "queue(name: str) -> EventSource",
             [{"label": "name"}],
             "Backend via `COBRA4_QUEUE_BACKEND` (memory/file/sqs/redis).",
-        ),
-        "inventory": (
-            "inventory(group_or_glob: str) -> list[Host]",
-            [{"label": "group_or_glob"}],
-            None,
         ),
     }
 
