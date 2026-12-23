@@ -35,6 +35,8 @@ exactly these keys:
   to the largest sum. If several customers share that sum, the one whose name
   comes first when names are compared character by character by Unicode code
   point: `A`-`Z` come before `a`-`z`, and `Z` before `É`.
+  Sums are compared as exact decimal numbers: 0.10 + 0.20 and 0.30 are the same
+  sum.
 
 The list is sorted by `total`, largest first; countries with the same total
 are sorted by `country`, A to Z.
