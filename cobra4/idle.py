@@ -449,9 +449,8 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
 
         if action == "duplicate":
             # The automatic name is checked too: a broken link may have it.
-            destination = _resolve_user_path(
-                payload.get("newPath") or str(_duplicate_path(target)), str(root)
-            )
+            new_path = _path_or(payload.get("newPath"), str(_duplicate_path(target)))
+            destination = _resolve_user_path(new_path, str(root))
             if destination.exists():
                 return {"ok": False, "error": "target already exists"}
             if target.is_dir():
@@ -1544,7 +1543,9 @@ class _IdleHandler(BaseHTTPRequestHandler):
         PermissionError for a path outside the project and for its root.
         """
         root = Path(self.idle_server.cwd).resolve()
-        target = _resolve_user_path(payload.get("path") or _SCRATCH_NAME, str(root))
+        target = _resolve_user_path(
+            _path_or(payload.get("path"), _SCRATCH_NAME), str(root)
+        )
         if target == root:
             raise PermissionError("path is the project directory")
         return _project_rel(target, root)
@@ -1564,8 +1565,11 @@ class _IdleHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": True, "source": source, "path": str(target)})
 
     def _handle_save(self, payload: dict[str, Any]) -> None:
-        """Write the source of a request to a project file."""
-        path = payload.get("path", _SCRATCH_NAME)
+        """Write the source of a request to a project file.
+
+        An empty path means the scratch file.
+        """
+        path = _path_or(payload.get("path"), _SCRATCH_NAME)
         source = payload.get("source", "")
         try:
             target = _resolve_user_path(path, self.idle_server.cwd)
@@ -1813,15 +1817,23 @@ def main(argv: list[str] | None = None) -> int:
 def _resolve_user_path(path: Any, cwd: str) -> Path:
     """Return the resolved form of a path that a request names.
 
-    Every path of a request goes through here. A relative path starts at the
-    project directory `cwd`; `~` is an ordinary name. Raises PermissionError,
+    Every path of a request goes through here. Whitespace around it is ignored.
+    A relative path starts at the project directory `cwd`; `~` is an ordinary
+    name. Raises PermissionError,
     with a fixed text, for anything but a clearly spelled path that leads to
     the project directory or into it. Use the returned path, not the given one.
     """
     root = Path(cwd).resolve()
-    if not isinstance(path, str) or not _is_plain_path(path, root):
+    path = path.strip() if isinstance(path, str) else ""
+    if not _is_plain_path(path, root):
         raise PermissionError(_OUTSIDE_PROJECT)
     return _confine(root / path, root)
+
+
+def _path_or(path: Any, default: str) -> Any:
+    """Return the path of a request, or `default` when it is left empty."""
+    empty = not path or (isinstance(path, str) and not path.strip())
+    return default if empty else path
 
 
 _OUTSIDE_PROJECT = "path is outside the project"

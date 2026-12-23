@@ -649,18 +649,18 @@ def _uses_of(path: Any) -> list[tuple[str, str, dict[str, Any] | None]]:
         {"action": "rename", "path": "a.txt", "newPath": path},
         {"action": "duplicate", "path": path, "newPath": "b.txt"},
     ]
-    if path != "":
+    empty = isinstance(path, str) and not path.strip()
+    if not empty:
         # Without a new path, a duplicate gets a name chosen by the server.
         actions.append({"action": "duplicate", "path": "a.txt", "newPath": path})
     uses: list[tuple[str, str, dict[str, Any] | None]] = [
-        ("POST", "/api/save", {"path": path, "source": NEW_FILE_TEXT}),
-        *(("POST", "/api/file-action", action) for action in actions),
+        ("POST", "/api/file-action", action) for action in actions
     ]
     if isinstance(path, str):
         uses.insert(0, ("GET", "/api/file?path=" + quote(path), None))
-    if path != "":
-        # Here the path only labels the source, and may be left empty.
-        for route in ["compile", "run", "format"]:
+    if not empty:
+        # Left empty, the path means the scratch file for these routes.
+        for route in ["save", "compile", "run", "format"]:
             uses.append(
                 ("POST", f"/api/{route}", {"path": path, "source": NEW_FILE_TEXT})
             )
@@ -790,8 +790,8 @@ def test_home_directory_is_not_expanded(
 
 @pytest.mark.parametrize(
     "path",
-    ["a.txt\0", "a\n.txt", "\x1f", "a\x7f", "a\x85b"]
-    + ["a.txt.", "a.txt ", "a.txt. .", "...", "new./b.txt", "new /b.txt", ".. /a", " "]
+    ["a.txt\0", "a\n.txt", "\x01", "a\x7f", "a\x85b"]
+    + ["a.txt.", "a.txt. .", "...", "new./b.txt", "new /b.txt", ".. /a", " "]
     + ["", None, 7, ["a.txt"]],
 )
 def test_ambiguous_and_empty_names_are_refused(
@@ -1187,3 +1187,37 @@ def test_tree_and_search_leave_out_names_that_are_refused(call, tmp_path: Path) 
             path.unlink(missing_ok=True)
     assert [child["path"] for child in tree["children"]] == ["ok"]
     assert [item["path"] for item in found] == ["ok"]
+
+
+def test_whitespace_around_a_path_is_ignored(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    root = tmp_path.resolve()
+    body = {"path": "  my file.c4 \t", "source": "mine"}
+    status, answer = call("POST", "/api/save", body=body)
+    assert status == 200 and Path(json.loads(answer)["path"]) == root / "my file.c4"
+    status, answer = call("GET", "/api/file?path=" + quote(f" {root / 'my file.c4'} "))
+    assert status == 200 and json.loads(answer)["source"] == "mine"
+    for route in ["compile", "format"]:
+        assert call("POST", f"/api/{route}", body={**body, "source": ""})[0] == 200
+    for action, answered in [
+        ({"action": "rename", "path": " my file.c4 ", "newPath": " b.c4 "}, "b.c4"),
+        ({"action": "duplicate", "path": " b.c4", "newPath": "  "}, "b copy.c4"),
+        ({"action": "delete", "path": "b.c4 "}, "b.c4"),
+    ]:
+        status, answer = call("POST", "/api/file-action", body=action)
+        assert (status, json.loads(answer)) == (200, {"ok": True, "path": answered})
+    # What is checked is the text without the whitespace.
+    for path in [f" {outside / 'keep.txt'} ", " ../x ", " a.txt. "]:
+        _assert_refused(call, tmp_path, path, outside)
+
+
+@pytest.mark.parametrize("path", ["", "  ", None])
+def test_save_without_a_path_writes_the_scratch_file(
+    call, tmp_path: Path, path: str | None
+) -> None:
+    body = {"path": path, "source": "mine"}
+    status, answer = call("POST", "/api/save", body=body)
+    scratch = tmp_path.resolve() / "idle_scratch.c4"
+    assert status == 200 and Path(json.loads(answer)["path"]) == scratch
+    assert _files(tmp_path) == {"idle_scratch.c4": b"mine"}
