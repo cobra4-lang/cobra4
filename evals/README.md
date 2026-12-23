@@ -4,7 +4,8 @@ The exam answers one question: does cobra4 make sense for an author that is a
 model? The same model solves the same twelve tasks in cobra4 and in Python, and
 a checker that does not care about the language judges what the programs do.
 The rules come from section 7 of `docs/rfc/0004-road-to-1.0.md`. They were
-fixed before any result existed.
+fixed before any result existed, except as listed under "Changes after the
+freeze".
 
 ## Contents
 
@@ -69,9 +70,16 @@ a list of wrong programs.
   checkers measure time.
 - Two workspaces of the same daemon task are never checked at once.
 - The transcript of every examinee is scanned for paths outside its workspace.
-  A run that took in anything it had not written itself is void. A run that
-  wrote, used and removed files of its own outside its workspace broke its
-  instructions: it stays valid and is counted in the notes of the exam.
+  A run is void when its own commands or tool calls took in, from outside the
+  workspace, anything about the task, the language, the exam or another run:
+  another workspace, the repository, a checker, a reference solution, a manual
+  other than its own, the network. A run that used files of its own outside the
+  workspace, or looked at the state of the machine (a list of processes or
+  ports), broke its instructions: it stays valid and is listed in the notes.
+- A void run is repeated with a fresh examinee in a fresh workspace, at most
+  twice. The first attempt that is not void is the one that counts. If all
+  three are void, that run of the task and language has no valid result: it is
+  not counted, and the notes say so.
 - What the report cannot say is written by hand in `notes.md`, beside
   `report.md`: how the exam was run, the runs that left their workspace, the
   attempts that do not count, and what the examinees reported.
@@ -102,16 +110,19 @@ title:
 python -m evals.harness list
 ```
 
-Prepare one workspace per run, outside the repository. `--port` is required for
-the tasks marked `port`; give every workspace a port of its own. Always pass
-`--manual` for a cobra4 workspace: the file is copied as `MANUAL.md`. Without the
-option the workspace is made all the same, but it has no manual, and the
-examinee is told to read one. For a Python workspace the option has no effect.
+Prepare one workspace per run, outside the repository. Give every workspace a
+parent directory of its own, so that an examinee that writes to `../` cannot
+meet another workspace. `--port` is required for the tasks marked `port`; give
+every workspace a port of its own. Always pass `--manual` for a cobra4
+workspace: the file is copied as `MANUAL.md`. Without the option the workspace
+is made all the same, but it has no manual, and the examinee is told to read
+one. For a Python workspace the option has no effect.
 
 ```bash
-python -m evals.harness prepare --lang python t01_sales_report ../exam/t01-python
+python -m evals.harness prepare --lang python t01_sales_report \
+    ../exam/t01-python/work
 python -m evals.harness prepare --lang cobra4 --port 18101 \
-    --manual AI_HELPER.md t03_http_service ../exam/t03-cobra4
+    --manual AI_HELPER.md t03_http_service ../exam/t03-cobra4/work
 ```
 
 The destination must be empty or not exist yet. It receives `TASK.md`,
@@ -166,7 +177,8 @@ sentence, the one about listening.
 To try a checker on a program without recording anything:
 
 ```bash
-python -m evals.harness check --lang python t01_sales_report ../exam/t01-python
+python -m evals.harness check --lang python t01_sales_report \
+    ../exam/t01-python/work
 ```
 
 The solution file is copied to a temporary directory with fresh inputs and run
@@ -180,7 +192,7 @@ of the exam, which is no verdict on the solution.
 
 ```bash
 python -m evals.harness record --lang python --model NAME --run 1 \
-    --corrections 0 evals/results/EXAM t01_sales_report ../exam/t01-python
+    --corrections 0 evals/results/EXAM t01_sales_report ../exam/t01-python/work
 ```
 
 `record` runs the check itself and adds one line to `runs.jsonl` in the
@@ -232,17 +244,29 @@ in a directory of their own.
   has about 0.1 s of margin; the statement recommends 3 s.
 - The environment of a worker may name a directory for temporary files that
   lies outside its workspace. In the baseline exam six of 27 examinees put a
-  probe, a log or a backup of their own there.
-- On 0.6.2 both arms solve all twelve tasks, so passing or failing does not
-  tell two versions of cobra4 apart. The corrections, the sizes and what the
-  examinees report about the manual and the tools do.
+  probe, a log or a backup of their own outside their workspace: three in that
+  directory, three in the parent directory of the workspace.
+- The environment of a worker may also put text of its own in front of the
+  examinee. In the baseline exam it did, in both arms, and some of it named
+  cobra4; the notes of that exam say what.
+- The gate belongs to the final exam, and the report prints its three
+  conditions for any exam. On the baseline, on 0.6.2, all three read as met:
+  the gate can show that a later version got worse, not that it got better. Its
+  first condition counts failed runs only, so what examinees report in runs
+  that pass does not count towards it. The corrections, the sizes and those
+  reports are what can tell two versions of cobra4 apart.
 
 ## Changes after the freeze
 
 The tasks are frozen from the first run of the baseline exam; changes before it
 are in the history and are not listed here.
 
-- During the baseline exam, before any run was checked: the rule on void runs
-  was narrowed from "read anything outside" to "took in anything it had not
-  written itself" (see "How an exam is run" and the notes of that exam). No
-  task changed.
+- The rule on void runs was reworded twice during the baseline exam. Before
+  any run was checked it was narrowed from "read anything outside" to "took in
+  anything it had not written itself"; after the results were recorded it was
+  restated by its purpose (see "How an exam is run" and the notes of that
+  exam). No task changed.
+- Added after the baseline exam: a void run is repeated at most twice and the
+  first attempt that is not void counts.
+- Added after the baseline exam: every workspace has a parent directory of its
+  own. The baseline was not run this way.
