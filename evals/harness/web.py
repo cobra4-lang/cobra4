@@ -46,6 +46,10 @@ class Response:
     delay: float = 0.0
 
 
+# Seconds that a handler may still need when its server is closed.
+_HANDLER_GRACE = 3.0
+
+
 class _LoopbackServer(ThreadingHTTPServer):
     """A threaded HTTP server that stays quiet and off the network."""
 
@@ -113,7 +117,8 @@ class FixtureServer:
     of the checker: the first one is raised again at the end of the ``with``.
     So a handler must tolerate whatever a wrong program may send, such as an
     unknown path, a missing parameter or a body that is not JSON. Requests
-    that are not valid HTTP get status 400 and never reach it.
+    that are not valid HTTP get status 400 and never reach it. A handler must
+    not wait by itself either: ``Response.delay`` is there for slow answers.
     """
 
     def __init__(self, handler: Callable[[Request], Response]) -> None:
@@ -140,16 +145,19 @@ class FixtureServer:
         """Stop answering, without waiting for delayed answers.
 
         Raise the first defect of the handler, unless an exception is already
-        on its way.
+        on its way. A handler that does not come to an end is a defect too.
         """
         self._closing.set()
         self._server.shutdown()
         self._server.server_close()
         self._thread.join()
-        with self._lock:  # a handler may still be at work
-            defect = self._defect
-        if defect is not None and kind is None:
-            raise defect
+        if self._lock.acquire(timeout=_HANDLER_GRACE):
+            self._lock.release()
+        else:
+            message = "a fixture handler was still running after its server closed"
+            self._keep_defect(RuntimeError(message))
+        if self._defect is not None and kind is None:
+            raise self._defect
 
     def _keep_defect(self, error: Exception) -> None:
         """Remember the first defect."""
@@ -160,6 +168,8 @@ class FixtureServer:
         with self._lock:
             self.hits[request.path] += 1
             self.requests.append(request)
+            if self._closing.is_set():  # nobody waits for this answer any more
+                return 500, b"", 0.0
             try:
                 response = self._handler(request)
                 if not isinstance(response, Response):

@@ -128,3 +128,22 @@ def test_client_that_hangs_up_is_not_a_defect():
             connection.sendall(b"GET / HTTP/1.0\r\n\r\n")
             connection.close()
         assert http_call("GET", server.url, timeout=30).status == 200
+
+
+def test_handler_that_does_not_return_is_a_defect(monkeypatch):
+    monkeypatch.setattr("evals.harness.web._HANDLER_GRACE", 0.3)
+    release = threading.Event()
+
+    def handler(request):
+        """Block until the test is over."""
+        release.wait(60)
+        return Response()
+
+    started = time.monotonic()
+    try:
+        with pytest.raises(RuntimeError, match="handler was still running"):
+            with FixtureServer(handler) as server:
+                assert http_call("GET", server.url, timeout=0.5).status == 0
+        assert time.monotonic() - started < 30
+    finally:
+        release.set()
