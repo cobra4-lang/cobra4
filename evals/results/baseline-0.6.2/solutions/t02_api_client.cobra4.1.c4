@@ -1,0 +1,72 @@
+# Inventory report: reads a paginated catalogue over HTTP, fetches the stock
+# of every item and writes inventory.json and summary.json.
+
+use json
+use os
+use pathlib
+use urllib.request as request
+use urllib.error as urlerror
+
+# Base address of the API, given without a trailing slash.
+base_url = os.environ["API_URL"]
+
+# GET a path of the API and decode the UTF-8 JSON body.
+# A 404 answer surfaces as an HTTPError raised to the caller.
+fn get_json(path) {
+    response = request.urlopen(base_url + path, timeout=5)
+    try {
+        return json.loads(response.read().decode("utf-8"))
+    } finally {
+        response.close()
+    }
+}
+
+# Follow next_page from page 1 until it is null, collecting all items.
+# Only page numbers announced by the server are ever requested.
+fn read_catalogue() {
+    items = []
+    page = 1
+    while page is not None {
+        answer = get_json("/items?page={int(page)}")
+        items.extend(answer["items"])
+        page = answer["next_page"]
+    }
+    return items
+}
+
+# Build the report row of one item. A 404 means there is no stock record,
+# which is expected; any other HTTP error is a real failure.
+fn with_stock(item) {
+    stock = None
+    try {
+        stock = get_json("/items/{int(item['id'])}/stock")["stock"]
+    } catch urlerror.HTTPError as e {
+        if e.code != 404 {
+            raise e
+        }
+    }
+    return {"id": item["id"], "name": item["name"], "price": item["price"], "stock": stock}
+}
+
+# Write a value as a UTF-8 JSON file in the working directory.
+fn write_json(path, value) {
+    pathlib.Path(path).write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+}
+
+# Stock requests are independent, so they run on a thread pool.
+catalogue = read_catalogue()
+rows = each item in catalogue in parallel(workers=16) { with_stock(item) }
+inventory_rows = sorted(rows, key=fn(row) = row["id"])
+
+# Aggregates: items in stock, and total value of the items with a record.
+in_stock = 0
+stock_value = 0.0
+for row in inventory_rows where row["stock"] is not None {
+    stock_value += row["price"] * row["stock"]
+    if row["stock"] > 0 {
+        in_stock += 1
+    }
+}
+
+write_json("inventory.json", inventory_rows)
+write_json("summary.json", {"items": len(inventory_rows), "in_stock": in_stock, "stock_value": round(stock_value, 4)})

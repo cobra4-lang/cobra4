@@ -1,0 +1,79 @@
+# Sales report per country: reads orders.csv and writes report.json.
+
+use csv
+use json
+use decimal
+
+# Countries accepted by the input format.
+KNOWN_COUNTRIES = ("IT", "FR", "DE", "ES")
+
+fn load_orders(path: str) {
+    "Read the CSV as a list of dicts, decoding it explicitly as UTF-8."
+    handle = open(path, encoding="utf-8-sig", newline="")
+    try {
+        return list(csv.DictReader(handle))
+    } finally {
+        handle.close()
+    }
+}
+
+fn summarise(orders: list) {
+    "Aggregate the paid orders per country and count paid orders lacking an amount."
+    # country -> customer -> exact decimal sum of the orders that count
+    sums = {}
+    # country -> number of orders that count
+    counts = {}
+    skipped = 0
+
+    for order in orders where order["status"] == "paid" {
+        if not order["amount"] {
+            skipped += 1
+            continue
+        }
+        country = order["country"]
+        if country not in KNOWN_COUNTRIES {
+            raise ValueError("unknown country: {country}")
+        }
+        # Decimal keeps sums exact, so equal totals compare as equal.
+        amount = decimal.Decimal(order["amount"])
+        if not amount.is_finite() or amount <= 0 {
+            raise ValueError("invalid amount: {amount}")
+        }
+        per_customer = sums.setdefault(country, {})
+        name = order["customer"]
+        per_customer[name] = per_customer.get(name, decimal.Decimal(0)) + amount
+        counts[country] = counts.get(country, 0) + 1
+    }
+
+    # Order countries by total (largest first), then by code.
+    totals = {}
+    for code in sums {
+        totals[code] = sum(sums[code].values(), decimal.Decimal(0))
+    }
+    ordered = sorted(totals.keys(), key=fn(c) = (-totals[c], c))
+
+    countries = []
+    for code in ordered {
+        countries.append(country_entry(code, counts[code], totals[code], sums[code]))
+    }
+    return {"countries": countries, "skipped": skipped}
+}
+
+fn country_entry(code: str, count: int, total, per_customer: dict) {
+    "Build the output object for one country."
+    # Largest sum wins; ties go to the name that is first by code point.
+    best = min(per_customer.keys(), key=fn(n) = (-per_customer[n], n))
+    return {"country": code, "orders": count, "total": float(total), "top_customer": best}
+}
+
+fn write_report(report: dict, path: str) {
+    "Write the report as UTF-8 JSON."
+    handle = open(path, "w", encoding="utf-8")
+    try {
+        json.dump(report, handle, ensure_ascii=False, indent=2)
+    } finally {
+        handle.close()
+    }
+}
+
+write_report(summarise(load_orders("orders.csv")), "report.json")

@@ -1,0 +1,134 @@
+# Job queue service: jobs are accepted over HTTP and processed one at a
+# time, in acceptance order, by a single background thread.
+
+use json
+use math
+use os
+use time
+use threading
+use queue as fifo
+
+# Seconds of simulated work per job (slightly above 0.3 so that timer
+# granularity can never make a job finish early).
+WORK_SECONDS = 0.302
+RESULTS_PATH = "results.jsonl"
+
+# Pending jobs in acceptance order (thread safe).
+pending = fifo.Queue()
+
+# Counters shared by the request handler and the worker, guarded by `lock`.
+counters = {"accepted": 0, "done": 0}
+lock = threading.Lock()
+
+
+fn outcome(job) {
+    "Build the result record of one job."
+    n = job.get("n")
+    # Exact type test: booleans are not accepted as numbers.
+    if type(n) is int or type(n) is float {
+        square = n * n
+        # Non-finite values cannot be written as valid JSON.
+        if type(square) is int or math.isfinite(square) {
+            return {"id": job["id"], "result": square}
+        }
+    }
+    return {"id": job["id"], "error": "invalid n"}
+}
+
+
+fn append_record(record) {
+    "Append one JSON line and force it to disk before returning."
+    out = open(RESULTS_PATH, "a", encoding="utf-8", newline="\n")
+    try {
+        out.write(json.dumps(record) + "\n")
+        out.flush()
+        os.fsync(out.fileno())
+    } finally {
+        out.close()
+    }
+}
+
+
+fn worker() {
+    "Process jobs forever, one after the other."
+    while True {
+        # Blocks while the queue is empty.
+        job = pending.get()
+        time.sleep(WORK_SECONDS)
+        # A failed write is retried, so a job never counts as done unsaved
+        # and the worker thread never dies.
+        saved = False
+        while not saved {
+            try {
+                append_record(outcome(job))
+                saved = True
+            } catch OSError as e {
+                log.error("cannot write result", err=str(e))
+                time.sleep(0.5)
+            }
+        }
+        lock.acquire()
+        try {
+            counters["done"] += 1
+        } finally {
+            lock.release()
+        }
+    }
+}
+
+
+fn accept(job) {
+    "Count and enqueue a job atomically, so both orders always agree."
+    lock.acquire()
+    try {
+        counters["accepted"] += 1
+        pending.put(job)
+    } finally {
+        lock.release()
+    }
+}
+
+
+fn stats() {
+    "Consistent snapshot of the queued and finished job counts."
+    lock.acquire()
+    try {
+        done = counters["done"]
+        return {"queued": counters["accepted"] - done, "done": done}
+    } finally {
+        lock.release()
+    }
+}
+
+
+fn reply(status, payload) {
+    "Full-control response: explicit status, JSON header and encoded body."
+    return (status, {"content-type": "application/json"}, json.dumps(payload))
+}
+
+
+fn handler(req) {
+    "Route POST /jobs and GET /stats; reject everything else."
+    if req.path == "/stats" and req.method == "GET" {
+        return reply(200, stats())
+    }
+    if req.path == "/jobs" and req.method == "POST" {
+        try {
+            job = req.json()
+        } catch ValueError as _ {
+            return reply(400, {"error": "invalid JSON"})
+        }
+        # Only the id is mandatory; a bad n is reported in the results file.
+        if not isinstance(job, dict) or type(job.get("id")) is not str {
+            return reply(400, {"error": "a job needs a string id"})
+        }
+        accept(job)
+        return reply(202, {"queued": job["id"]})
+    }
+    return reply(404, {"error": "not found"})
+}
+
+
+threading.Thread(target=worker, daemon=True).start()
+
+serve handler on :18103

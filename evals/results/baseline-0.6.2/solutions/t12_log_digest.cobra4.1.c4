@@ -1,0 +1,91 @@
+# Digest of an application log: reads app.log and writes digest.json.
+
+use re
+use json
+
+# Raw strings are not interpolated, so regex braces can be written as they are.
+# ASCII digit classes are used on purpose: \d would also match other scripts.
+ENTRY_PATTERN = r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) (DEBUG|INFO|WARN|ERROR) ([^ :]+): (.+)"
+DIGITS_PATTERN = r"[0-9]+"
+
+
+# Return the lines of a UTF-8 file, split on line feeds only, so that other
+# Unicode separators stay inside their line.
+fn read_lines(path) {
+    handle = open(path, "r", encoding="utf-8-sig", newline="")
+    text = ""
+    try {
+        text = handle.read()
+    } finally {
+        handle.close()
+    }
+    lines = text.split("\n")
+    # A final line feed leaves one empty piece that is not a line of the file.
+    if lines[-1] == "" {
+        lines.pop()
+    }
+    # Drop the carriage return of a CRLF line ending.
+    return each line in lines { line[:-1] if line.endswith("\r") else line }
+}
+
+
+# Build the digest object from the lines of the log.
+fn digest(lines) {
+    entries = 0
+    malformed = 0
+    levels = {"DEBUG": 0, "INFO": 0, "WARN": 0, "ERROR": 0}
+    stamps = []
+    errors_by_component = {}
+    messages = set()
+
+    for line in lines {
+        # Continuation lines are ignored whatever they hold.
+        if line.startswith(" ") or line.startswith("\t") {
+            continue
+        }
+        found = re.fullmatch(ENTRY_PATTERN, line)
+        if found is None {
+            malformed += 1
+            continue
+        }
+        stamp = found.group(1)
+        level = found.group(2)
+        component = found.group(3)
+        entries += 1
+        levels[level] += 1
+        stamps.append(stamp)
+        if level == "ERROR" {
+            errors_by_component[component] = errors_by_component.get(component, 0) + 1
+            messages.add(re.sub(DIGITS_PATTERN, "<n>", found.group(4)))
+        }
+    }
+
+    # Most errors first, then component name in code point order.
+    ranked = sorted(errors_by_component.items(), key=fn(pair) = (-pair[1], pair[0]))
+    top = each pair in ranked[:3] { {"component": pair[0], "errors": pair[1]} }
+
+    result = {}
+    result["entries"] = entries
+    result["malformed"] = malformed
+    result["levels"] = levels
+    # The fixed-width timestamp format sorts chronologically as text.
+    result["first"] = min(stamps) if stamps else None
+    result["last"] = max(stamps) if stamps else None
+    result["top_error_components"] = top
+    result["error_messages"] = sorted(messages)
+    return result
+}
+
+
+# Write the value as JSON; non-ASCII text is escaped by the encoder.
+fn write_json(value, path) {
+    handle = open(path, "w", encoding="utf-8")
+    try {
+        handle.write(json.dumps(value))
+    } finally {
+        handle.close()
+    }
+}
+
+
+write_json(digest(read_lines("app.log")), "digest.json")

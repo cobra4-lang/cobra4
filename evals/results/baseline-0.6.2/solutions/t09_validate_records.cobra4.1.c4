@@ -1,0 +1,119 @@
+# Split the records of signups.jsonl into valid.jsonl and rejected.jsonl.
+
+use json
+use pathlib
+
+# NaN and Infinity are accepted by the Python parser but are not JSON.
+fn reject_constant(token) {
+    raise ValueError("not a JSON constant: {token}")
+}
+
+# Return the JSON object held by one line, or None if it holds anything else.
+fn parse_object(text) {
+    try {
+        value = json.loads(text, parse_constant=reject_constant)
+    } catch ValueError as e {
+        return None
+    } catch RecursionError as e {
+        return None
+    }
+    if type(value) is dict {
+        return value
+    }
+    return None
+}
+
+# Exactly one "@", a non-empty local part, a dot in the domain and no space.
+fn email_ok(value) {
+    if type(value) is not str {
+        return False
+    }
+    if value.count("@") != 1 or " " in value {
+        return False
+    }
+    parts = value.split("@")
+    return len(parts[0]) > 0 and "." in parts[1]
+}
+
+# 1 to 50 characters once the surrounding spaces are removed.
+fn name_ok(value) {
+    if type(value) is not str {
+        return False
+    }
+    size = len(value.strip(" "))
+    return size >= 1 and size <= 50
+}
+
+# The exact type test excludes booleans, floats and numeric strings.
+fn age_ok(value) {
+    if type(value) is not int {
+        return False
+    }
+    return value >= 18 and value <= 120
+}
+
+# Names of the wrong fields, sorted A to Z. A missing field reads as None,
+# which every check below refuses. The type tests on country and plan keep
+# unhashable or unrelated values out of the comparison.
+fn field_errors(record) {
+    errors = []
+    if not age_ok(record.get("age")) {
+        errors.append("age")
+    }
+    country = record.get("country")
+    if type(country) is not str or country not in ["IT", "FR", "DE", "ES"] {
+        errors.append("country")
+    }
+    if not email_ok(record.get("email")) {
+        errors.append("email")
+    }
+    if not name_ok(record.get("name")) {
+        errors.append("name")
+    }
+    plan = record.get("plan")
+    if type(plan) is not str or plan not in ["free", "pro", "team"] {
+        errors.append("plan")
+    }
+    return errors
+}
+
+# Write the lines as UTF-8 JSON Lines, each one ended by a newline.
+fn write_lines(path, lines) {
+    content = "".join(each item in lines { item + "\n" })
+    pathlib.Path(path).write_bytes(content.encode("utf-8"))
+}
+
+# Split on "\n" only: other Unicode line breaks may appear inside JSON strings.
+# Each line is decoded on its own so that one line of invalid UTF-8 is rejected
+# without stopping the whole run.
+source = pathlib.Path("signups.jsonl").read_bytes()
+valid = []
+rejected = []
+number = 0
+for chunk in source.removeprefix("\ufeff".encode("utf-8")).split("\n".encode("utf-8")) {
+    number += 1
+    raw = chunk.rstrip("\r".encode("utf-8"))
+    if len(raw) == 0 {
+        continue
+    }
+    try {
+        text = raw.decode("utf-8")
+        record = parse_object(text)
+    } catch UnicodeDecodeError as e {
+        record = None
+    }
+    if record is None {
+        errors = ["json"]
+    } else {
+        errors = field_errors(record)
+    }
+    if len(errors) == 0 {
+        # The original text is kept, so no value can change on the way out.
+        valid.append(text)
+    } else {
+        rejected.append(json.dumps({"line": number, "errors": errors}))
+    }
+}
+
+write_lines("valid.jsonl", valid)
+write_lines("rejected.jsonl", rejected)

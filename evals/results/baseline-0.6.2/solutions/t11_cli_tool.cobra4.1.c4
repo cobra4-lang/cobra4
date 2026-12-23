@@ -1,0 +1,105 @@
+# Command-line tool: print the most frequent words of a text file.
+# Usage: FILE [--top N] [--min-length L] [--ignore-case]
+# Exit status: 0 success, 1 missing or unreadable file, 2 wrong command line.
+
+use sys
+use re
+use pathlib
+use collections
+
+# Report a message on standard error and terminate with the given status.
+fn fail(status, message) {
+    print(message, file=sys.stderr)
+    sys.exit(status)
+}
+
+# Convert an option value to an integer; only the digits 0-9 are accepted.
+fn parse_count(option, value) {
+    if re.fullmatch(r"[0-9]+", value) is None {
+        fail(2, "invalid value for {option}: {value}")
+    }
+    digits = value.lstrip("0")
+    # Very long numbers exceed any possible word count or length, so they are
+    # clamped to avoid the interpreter's limit on integer string conversion.
+    if len(digits) > 18 {
+        return 10 ** 18
+    }
+    return int(digits or "0")
+}
+
+# Parse and validate the whole command line before any file access.
+# Returns the tuple (path, top, min_length, ignore_case).
+fn parse_args(argv) {
+    path = None
+    top = 5
+    min_length = 0
+    ignore_case = False
+    i = 0
+    while i < len(argv) {
+        arg = argv[i]
+        if arg == "--ignore-case" {
+            ignore_case = True
+        } elif arg == "--top" or arg == "--min-length" {
+            # The value is always the argument that follows the option.
+            if i + 1 >= len(argv) {
+                fail(2, "missing value for {arg}")
+            }
+            number = parse_count(arg, argv[i + 1])
+            if arg == "--top" {
+                top = number
+            } else {
+                min_length = number
+            }
+            i += 1
+        } elif arg.startswith("-") and len(arg) > 1 {
+            fail(2, "unknown option: {arg}")
+        } elif path is None {
+            path = arg
+        } else {
+            fail(2, "unexpected argument: {arg}")
+        }
+        i += 1
+    }
+    if path is None {
+        fail(2, "missing FILE")
+    }
+    return (path, top, min_length, ignore_case)
+}
+
+# Read the file as UTF-8. Invalid bytes become a non-letter replacement
+# character, so they simply separate words.
+fn read_text(path) {
+    try {
+        return pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
+    } catch OSError as e {
+        fail(1, "cannot read file {path}: {e.strerror}")
+    } catch ValueError as e {
+        fail(1, "cannot read file {path}: {e}")
+    }
+}
+
+# Count the words (runs of ASCII letters) that are long enough.
+fn count_words(text, min_length, ignore_case) {
+    words = re.findall(r"[A-Za-z]+", text)
+    if ignore_case {
+        words = each w in words { w.lower() }
+    }
+    return collections.Counter(each w in words where len(w) >= min_length { w })
+}
+
+# Ordering key: larger counts first, then character-code order of the word.
+fn rank(entry) = (-entry[1], entry[0])
+
+# Entry point: parse, read, count and print the top words.
+fn main() {
+    options = parse_args(sys.argv[1:])
+    path = options[0]
+    top = options[1]
+    counts = count_words(read_text(path), options[2], options[3])
+    ordered = sorted(counts.items(), key=rank)
+    for entry in ordered[:top] {
+        print("{entry[1]} {entry[0]}")
+    }
+}
+
+main()

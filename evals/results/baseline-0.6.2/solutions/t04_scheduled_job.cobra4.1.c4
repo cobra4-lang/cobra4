@@ -1,0 +1,113 @@
+# Sensor logger, started with `c4 serve solution.c4`.
+# Every second one reading of sensor.txt is appended to readings.jsonl;
+# every three seconds summary.json is replaced with the running statistics.
+
+use json
+use os
+use re
+use sys
+use threading
+use time
+use pathlib
+
+# Readings are compared and written exactly, however long the number is, so
+# the interpreter limit on int/str conversion is lifted.
+sys.set_int_max_str_digits(0)
+
+# Running statistics of the lines written by this run. The lock keeps the
+# fields consistent with each other if the two jobs ever overlap.
+state = {"count": 0, "min": None, "max": None, "last": None}
+lock = threading.Lock()
+
+
+# Returns the whole number held by sensor.txt, or None when the file is
+# missing, unreadable or holds anything else. The file is closed again at once,
+# so the other program can replace or remove it between two readings.
+fn read_sensor() {
+    try {
+        # Non-ASCII bytes (including digits of other scripts) fail to decode.
+        text = pathlib.Path("sensor.txt").read_bytes().decode("ascii")
+    } catch OSError as _ {
+        return None
+    } catch UnicodeDecodeError as _ {
+        return None
+    }
+    # Only spaces and line ends may surround the number; int() alone would be
+    # too lenient (it accepts "+5", "1_000" and tabs).
+    number = text.strip(" \r\n")
+    if re.fullmatch(r"-?[0-9]+", number) is None {
+        return None
+    }
+    return int(number)
+}
+
+
+# Takes one reading, appends its line and only then updates the statistics, so
+# the summary never counts a line that is not in the file.
+fn take_reading() {
+    value = read_sensor()
+    lock.acquire()
+    try {
+        seq = state["count"] + 1
+        record = {"seq": seq, "error": "bad reading"}
+        if value is not None {
+            record = {"seq": seq, "value": value}
+        }
+        # newline="\n" prevents CRLF on Windows; closing flushes the line.
+        out = open("readings.jsonl", "a", encoding="utf-8", newline="\n")
+        try {
+            out.write(json.dumps(record) + "\n")
+        } finally {
+            out.close()
+        }
+        state["count"] = seq
+        if value is not None {
+            state["last"] = value
+            if state["min"] is None or value < state["min"] {
+                state["min"] = value
+            }
+            if state["max"] is None or value > state["max"] {
+                state["max"] = value
+            }
+        }
+    } finally {
+        lock.release()
+    }
+}
+
+
+# Replaces summary.json atomically. On Windows the replacement is refused while
+# a reader has the file open, so it is retried for a short while.
+fn write_summary() {
+    lock.acquire()
+    try {
+        snapshot = dict(state)
+    } finally {
+        lock.release()
+    }
+    for attempt in range(20) {
+        try {
+            save(snapshot, "summary.json")
+            return None
+        } catch OSError as e {
+            log.warn("summary not replaced", attempt=attempt, err=str(e))
+            time.sleep(0.05)
+        }
+    }
+}
+
+
+# Each start begins from nothing: drop whatever an earlier run left behind.
+for leftover in ["readings.jsonl", "summary.json"] {
+    if os.path.exists(leftover) {
+        os.remove(leftover)
+    }
+}
+
+every 1 seconds {
+    take_reading()
+}
+
+every 3 seconds {
+    write_summary()
+}

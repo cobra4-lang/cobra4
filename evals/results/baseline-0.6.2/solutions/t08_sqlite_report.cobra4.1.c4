@@ -1,0 +1,77 @@
+# Sales report: list the customers of one country who have qualifying orders,
+# write the result to report.json and record the run in the audit table.
+
+use json
+use math
+use pathlib
+use sqlite3
+
+fn load_params(path) {
+    "Read the parameters and validate their types before they are used."
+    params = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    country = params["country"]
+    min_total = params["min_total"]
+    if not isinstance(country, str) {
+        raise ValueError("country must be a text")
+    }
+    if not isinstance(min_total, (int, float)) {
+        raise ValueError("min_total must be a number")
+    }
+    return (country, min_total)
+}
+
+fn build_report(db, country, min_total) {
+    "Aggregate qualifying orders per customer id and sort the entries."
+    # The country is untrusted, so it is only ever passed as a bound parameter.
+    # COLLATE BINARY keeps the comparison exact and case sensitive.
+    query = "SELECT c.id, c.name, o.total FROM customers c JOIN orders o ON o.customer_id = c.id WHERE c.country = ? COLLATE BINARY AND o.total >= ?"
+
+    # Group by id, because two customers may share a name.
+    names = {}
+    totals = {}
+    for row in db.execute(query, (country, min_total)) {
+        customer_id = row[0]
+        name = row[1]
+        total = row[2]
+        if customer_id not in names {
+            names[customer_id] = name
+            totals[customer_id] = []
+        }
+        totals[customer_id].append(total)
+    }
+
+    report = []
+    for customer_id in names {
+        amounts = totals[customer_id]
+        report.append({"name": names[customer_id], "orders": len(amounts), "sum": math.fsum(amounts)})
+    }
+
+    # Largest sum first, then name by code points. Rounding the key stops
+    # binary floating point noise from separating sums that are really equal.
+    report.sort(key=fn(entry) = (-round(entry["sum"], 6), entry["name"]))
+    return report
+}
+
+fn record_audit(db, country) {
+    "Add exactly one audit row and make it durable."
+    db.execute("INSERT INTO audit (action, detail) VALUES (?, ?)", ("report", country))
+    db.commit()
+}
+
+fn main() {
+    "Produce the report first, then log it in the database."
+    params = load_params("params.json")
+    country = params[0]
+    min_total = params[1]
+    db = sqlite3.connect("shop.db")
+    try {
+        report = build_report(db, country, min_total)
+        text = json.dumps(report, ensure_ascii=False)
+        pathlib.Path("report.json").write_text(text, encoding="utf-8")
+        record_audit(db, country)
+    } finally {
+        db.close()
+    }
+}
+
+main()

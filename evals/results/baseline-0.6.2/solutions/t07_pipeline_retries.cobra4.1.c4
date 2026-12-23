@@ -1,0 +1,98 @@
+# Builds an invoice in euros from three endpoints of an unreliable HTTP API.
+# Writes invoice.json and exits with status 0, or exits with status 1 without
+# writing anything when the orders cannot be fetched.
+
+use os
+use sys
+use json
+use time
+use decimal
+use urllib.request as request
+
+# Seconds to wait between two attempts, and the limit for a single request.
+# Both are small so that the whole run stays well below its deadline.
+PAUSE = 0.1
+TIMEOUT = 4
+
+# Requests one URL exactly once. Returns the decoded JSON for a 200 answer and
+# raises for anything else. Fractions are read as Decimal to keep money exact.
+fn request_json(url) {
+    response = request.urlopen(url, timeout=TIMEOUT)
+    try {
+        if response.status != 200 {
+            raise RuntimeError("unexpected status {response.status}")
+        }
+        text = response.read().decode("utf-8")
+        return json.loads(text, parse_float=decimal.Decimal)
+    } finally {
+        response.close()
+    }
+}
+
+# Tries an endpoint up to `attempts` times and stops at the first success.
+# Returns None when every attempt failed.
+fn fetch(url, attempts) {
+    for attempt in range(attempts) {
+        if attempt > 0 {
+            time.sleep(PAUSE)
+        }
+        try {
+            return request_json(url)
+        } catch Exception as e {
+            log.warn("request failed", url=url, attempt=attempt + 1, err=str(e))
+        }
+    }
+    return None
+}
+
+# Converts one order to euros, applies its discount (in percent) and rounds to
+# cents only at the end.
+fn price_in_eur(order, rates, discounts) {
+    amount = decimal.Decimal(order["amount"])
+    rate = decimal.Decimal(rates[order["currency"]])
+    percent = decimal.Decimal(discounts.get(order["id"], 0))
+    eur = amount * (100 - percent) / (100 * rate)
+    return eur.quantize(decimal.Decimal("0.01"))
+}
+
+api = os.environ["API_URL"]
+
+# Without orders there is no invoice, so give up before doing anything else.
+orders = fetch("{api}/orders", 4)
+if orders is None {
+    log.error("orders unavailable, no invoice written")
+    sys.exit(1)
+}
+
+# The rates endpoint never fails, so it gets a single attempt.
+rates = fetch("{api}/rates", 1)
+if rates is None {
+    log.error("rates unavailable, no invoice written")
+    sys.exit(1)
+}
+
+# Discounts are optional: an empty object still counts as a success.
+discounts = fetch("{api}/discounts", 3)
+status = "applied"
+if discounts is None {
+    status = "unavailable"
+    discounts = {}
+}
+
+lines = []
+total = decimal.Decimal("0.00")
+for order in orders {
+    eur = price_in_eur(order, rates, discounts)
+    total += eur
+    lines.append({"id": order["id"], "eur": float(eur)})
+}
+
+invoice = {"orders": lines, "total_eur": float(total), "discounts": status}
+
+# Write with an explicit encoding, since order ids may not be ASCII.
+output = open("invoice.json", "w", encoding="utf-8")
+try {
+    json.dump(invoice, output, ensure_ascii=False)
+} finally {
+    output.close()
+}
