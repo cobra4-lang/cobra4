@@ -488,9 +488,11 @@ def _shown_in_project(path: Path, root: Path) -> bool:
 
 
 def _is_link(path: Path) -> bool:
-    """Tell whether `path` itself is a symbolic link or a Windows junction."""
+    """Tell whether `path` itself is a symbolic link or a reparse point.
+
+    Windows builds junctions and other redirections as reparse points.
+    """
     info = path.lstat()
-    # A junction is not a symbolic link, but both are reparse points.
     attributes = getattr(info, "st_file_attributes", 0)
     return stat.S_ISLNK(info.st_mode) or bool(
         attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -1823,23 +1825,53 @@ def _resolve_user_path(path: Any, cwd: str) -> Path:
 _OUTSIDE_PROJECT = "path is outside the project"
 
 
+# How often a path is resolved again while its result still contains a link.
+_RESOLVE_LIMIT = 40
+
+
 def _confine(path: Path, root: Path) -> Path:
-    """Follow every link in an absolute path and return where it leads.
+    """Return where an absolute path leads, with no link left below `root`.
 
     Raises PermissionError unless that is the resolved directory `root` or
-    inside it.
+    inside it. How far one resolution goes depends on the system and on the
+    Python version, above all for a missing target, so the result is examined
+    here and resolved again as long as it contains a link.
     """
     try:
-        resolved = path.resolve()
         # Windows sees a device in names such as NUL, in any directory.
-        device = os.name == "nt" and os.path.abspath(path).startswith("\\\\.\\")
+        if os.name == "nt" and os.path.abspath(path).startswith("\\\\.\\"):
+            raise PermissionError
+        for _ in range(_RESOLVE_LIMIT):
+            path = path.resolve()
+            # Compared exactly, unlike Path.is_relative_to: a Windows directory
+            # can hold names that differ in case only, and resolving restores
+            # the case.
+            if path.parts[: len(root.parts)] != root.parts:
+                break
+            if not _has_link_below(path, root):
+                return path
     except (OSError, RuntimeError, ValueError):
-        raise PermissionError(_OUTSIDE_PROJECT) from None
-    # Compared exactly, unlike Path.is_relative_to: a Windows directory can
-    # hold names that differ in case only, and resolving restores the case.
-    if device or resolved.parts[: len(root.parts)] != root.parts:
-        raise PermissionError(_OUTSIDE_PROJECT)
-    return resolved
+        pass
+    raise PermissionError(_OUTSIDE_PROJECT)
+
+
+def _has_link_below(path: Path, root: Path) -> bool:
+    """Tell whether a component of `path` below `root` is a link.
+
+    Raises OSError for a component that cannot be examined.
+    """
+    current = root
+    for part in path.parts[len(root.parts) :]:
+        current = current / part
+        try:
+            # What comes before `current` is known not to be a link, so this
+            # examines the entry with this name in this very directory.
+            if _is_link(current):
+                return True
+        except (FileNotFoundError, NotADirectoryError):
+            # Nothing can exist below a missing entry or below a file.
+            return False
+    return False
 
 
 def _is_plain_path(path: str, root: Path) -> bool:

@@ -1010,3 +1010,138 @@ def test_snippets_file_must_be_in_the_project(
     status, answer = call("POST", "/api/snippets", body={"snippets": snippets})
     assert (status, json.loads(answer)) == (400, OUTSIDE)
     assert _files(outside) == before
+
+
+def _symlink(link: Path, target: str, *, directory: bool = False) -> None:
+    """Create a symbolic link, or skip the test where that is not allowed."""
+    try:
+        link.symlink_to(target, target_is_directory=directory)
+    except OSError as error:
+        pytest.skip(f"symbolic links are not available to this user: {error}")
+
+
+def _chained_link(project: Path, outside: Path, shape: str) -> str:
+    """Build a link to a missing target behind a second link that leads outside.
+
+    Returns the path to request. The project must not contain `way` or `link`.
+    """
+    way, link = project / "way", project / "link"
+    if shape == "only symbolic links":
+        up = os.path.relpath(outside, project.resolve())
+        _symlink(way, up, directory=True)
+        _symlink(link, os.path.join("way", "new.txt"))
+        return "link"
+    _link_directory(way, outside)
+    if shape.startswith("junction"):
+        _link_directory(link, way / "gone")
+    elif shape.startswith("directory link"):
+        _symlink(link, os.path.join("way", "gone"), directory=True)
+    elif shape == "absolute link":
+        _symlink(link, str(way / "new.txt"))
+    elif shape == "link to a link":
+        _symlink(project / "first", os.path.join("way", "new.txt"))
+        _symlink(link, "first")
+    else:
+        _symlink(link, os.path.join("way", "new.txt"))
+    return "link/x.txt" if shape.endswith("file below") else "link"
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "junction",
+        "junction, file below",
+        "relative link",
+        "absolute link",
+        "link to a link",
+        "directory link",
+        "directory link, file below",
+        "only symbolic links",
+    ],
+)
+def test_chain_of_links_out_of_the_project_is_refused(
+    call, tmp_path: Path, outside: Path, shape: str
+) -> None:
+    path = _chained_link(tmp_path, outside, shape)
+    _assert_refused(call, tmp_path, path, outside)
+
+
+@pytest.mark.parametrize(
+    ("name", "route", "body"),
+    [
+        ("link", "save", {"path": "link", "source": "x"}),
+        ("link", "file-action", {"action": "new_file", "path": "link"}),
+        ("link", "file-action", {"action": "new_dir", "path": "link"}),
+        (
+            "link",
+            "file-action",
+            {"action": "duplicate", "path": "a.txt", "newPath": "link"},
+        ),
+        (
+            "link",
+            "file-action",
+            {"action": "rename", "path": "a.txt", "newPath": "link"},
+        ),
+        ("cobra4.snippets.json", "snippets", {"snippets": [{"code": "x"}]}),
+        ("a copy.txt", "file-action", {"action": "duplicate", "path": "a.txt"}),
+        ("idle_scratch.c4", "save", {"source": "x"}),
+    ],
+)
+def test_nothing_is_created_through_a_chain_of_links(
+    call, tmp_path: Path, outside: Path, name: str, route: str, body: dict[str, Any]
+) -> None:
+    _link_directory(tmp_path / "way", outside)
+    _link_directory(tmp_path / name, tmp_path / "way" / "gone")
+    before = _files(outside)
+    status, answer = call("POST", f"/api/{route}", body=body)
+    assert _files(outside) == before
+    assert (status, json.loads(answer)) == (400, OUTSIDE)
+    assert (tmp_path / "a.txt").exists()
+
+
+def test_tree_and_search_leave_out_a_chain_of_links(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    _link_directory(tmp_path / "way", outside)
+    _link_directory(tmp_path / "link", tmp_path / "way" / "gone")
+    tree = json.loads(call("GET", "/api/tree")[1])["tree"]
+    assert [child["path"] for child in tree["children"]] == ["a.txt"]
+    assert json.loads(call("GET", "/api/search?q=needle")[1])["results"] == []
+
+
+def test_chain_of_links_inside_the_project_is_followed(call, tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    _link_directory(tmp_path / "way", tmp_path / "src")
+    _link_directory(tmp_path / "link", tmp_path / "way" / "new")
+    body = {"path": "link/x.txt", "source": "mine"}
+    status, answer = call("POST", "/api/save", body=body)
+    expected = tmp_path.resolve() / "src" / "new" / "x.txt"
+    assert status == 200 and Path(json.loads(answer)["path"]) == expected
+    assert expected.read_text(encoding="utf-8") == "mine"
+
+
+def test_result_that_still_holds_a_link_is_never_accepted(
+    monkeypatch, tmp_path: Path, outside: Path
+) -> None:
+    root = tmp_path.resolve()
+    _link_directory(root / "way", outside)
+    # Stand in for a system whose path resolution leaves every link in place.
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: self.absolute())
+    for name in ["way", "way/keep.txt", "way/new.txt", "way/no/new.txt"]:
+        with pytest.raises(PermissionError, match="^path is outside the project$"):
+            idle._resolve_user_path(name, str(root))
+    for name in ["a.txt", "new/new.txt", "."]:
+        assert idle._resolve_user_path(name, str(root)) == root / name
+
+
+def test_component_that_cannot_be_examined_is_refused(
+    monkeypatch, tmp_path: Path
+) -> None:
+    def deny(self: Path) -> None:
+        """Behave like a component whose kind the system does not tell."""
+        raise PermissionError("denied")
+
+    root = tmp_path.resolve()
+    monkeypatch.setattr(Path, "lstat", deny)
+    with pytest.raises(PermissionError, match="^path is outside the project$"):
+        idle._confine(root / "a.txt", root)
