@@ -62,6 +62,9 @@ file's own. Directives may stand anywhere in the file.
   `#: check`. A check contract lists every line that has an error or a warning: a
   finding on any other line fails it.
 - A contract that expects an error states its `#: exit`.
+- A contract that runs its program and expects a status other than 0 also states a
+  `#: stdout` or a `#: stderr-has`, because a status alone does not say what
+  failed.
 - A check contract runs no program, so it has no `args`, `stdin` or `stdout`.
 - Every line of a block ends with a line end, the last one included. Windows line
   ends in the output count as ordinary ones.

@@ -116,6 +116,13 @@ def test_an_expected_finding_makes_a_check_contract(tmp_path, line):
     assert contract.check is True
 
 
+@pytest.mark.parametrize("line", ["#: stdout\n#| a", "#: stderr-has a", "#: check"])
+def test_a_failing_status_with_its_evidence_is_accepted(tmp_path, line):
+    """Either stream is enough for a program; a check is judged by its findings."""
+    path = write_contract(tmp_path, f"#: row C6\n#: exit 1\n{line}\n")
+    assert parse_contract(path).exit_status == 1
+
+
 def test_windows_line_ends_and_byte_order_mark(tmp_path):
     """A checkout with CRLF line ends, or a marked file, parses the same."""
     path = write_contract(tmp_path, "")
@@ -158,6 +165,7 @@ def test_only_column_one_starts_a_directive(tmp_path):
         ("#: row C1\n#: exit 2\n#: error 0 boom\n", "error"),
         ("#: row C1\n#: exit 2\n#: error 3 [E002]\n", "error"),
         ("#: row C1\n#: error 3 boom\n", "'#: exit'"),
+        ("#: row C6\n#: exit 1\nraise ValueError()\n", "'#: stderr-has'"),
         ("#: row C1\n#: check\n#: args A\n", "args"),
         ("#: row C1\n#: check\n#: stdin\n", "stdin"),
         ("#: row C1\n#: warning 3 hmm\n#: stdout\n", "stdout"),
