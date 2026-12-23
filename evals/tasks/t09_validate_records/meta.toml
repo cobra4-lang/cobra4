@@ -1,0 +1,5 @@
+id = "t09_validate_records"
+title = "Validate signup records"
+kind = "home"
+mode = "batch"
+needs_port = false

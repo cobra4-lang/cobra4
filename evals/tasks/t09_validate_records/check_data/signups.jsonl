@@ -1,0 +1,46 @@
+{"email": "nicolò.verdi@posta.it", "name": "Nicolò Verdi", "age": 34, "country": "IT", "plan": "pro"}
+{"email": "giulia@example.com", "name": "Giulia Rossi", "age": true, "country": "IT", "plan": "free"}
+{"email": "marc@exemple.fr", "name": "Marc Petit", "age": "30", "country": "FR", "plan": "free"}
+
+{"email": "lea.keller@post.de", "name": "Léa Keller", "age": 18, "country": "DE", "plan": "team"}
+{"email": "old@post.de", "name": "Otto Weiß", "age": 120, "country": "DE", "plan": "free"}
+{"email": "young@post.de", "name": "Jan Roth", "age": 17, "country": "DE", "plan": "free"}
+{"email": "ancient@post.de", "name": "Eva Lang", "age": 121, "country": "DE", "plan": "free"}
+{"email": "half@correo.es", "name": "Iker Sanz", "age": 30.5, "country": "ES", "plan": "free"}
+["a@b.it", "Ada", 30, "IT", "free"]
+{"email": "trim@correo.es", "name": "   Begoña Núñez   ", "age": 45, "country": "ES", "plan": "free"}
+{"email": "fifty@posta.it", "name": "  èèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèèè  ", "age": 50, "country": "IT", "plan": "free"}
+{"email": "fiftyone@posta.it", "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "age": 50, "country": "IT", "plan": "free"}
+{"email": "blank@posta.it", "name": "     ", "age": 30, "country": "IT", "plan": "free"}
+{"email": "one@posta.it", "name": "Ø", "age": 22, "country": "FR", "plan": "pro"}
+{"email": "num@posta.it", "name": 12345, "age": 30, "country": "IT", "plan": "free"}
+
+
+{"email": "cut@post.de", "name": "Cut
+{"email": "two@@post.de", "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": "a@b@post.de", "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": "@post.de", "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": "nodot@localhost", "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": "first.last@domain", "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": "has space@post.de", "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": "trailing@post.de ", "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": "plain.address.it", "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": null, "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": "josé.núñez+news@correo.co.es", "name": "José Núñez", "age": 61, "country": "ES", "plan": "team", "referrer": "Zoë"}
+{"email": "a@b.it", "name": "Ada", "country": "IT", "plan": "free"}
+{"name": "Ada", "age": 30, "country": "IT"}
+{}
+42
+"signup"
+null
+this line is not JSON
+{"email": "a@b.it", "name": "Ada", "age": 30, "country": "it", "plan": "free"}
+{"email": "a@b.it", "name": "Ada", "age": 30, "country": "UK", "plan": "enterprise"}
+{"email": "a@b.it", "name": "Ada", "age": 30, "country": ["IT"], "plan": "Pro"}
+{"email": "a@b.it", "name": "", "age": null, "country": null, "plan": "free"}
+{"email": "bad", "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "age": false, "country": "XX", "plan": ""}
+{"email": "a@b.it", "age": 30, "country": "IT", "plan": "free"}
+{"email": "a@b.it", "name": "Ada", "age": 30, "plan": "free"}
+
+{"email": "last@exemple.fr", "name": "Chloé Dubois", "age": 29, "country": "FR", "plan": "pro"}
+{"email": "minus@exemple.fr", "name": "Rémi Blanc", "age": -25, "country": "FR", "plan": "free"}

@@ -1,0 +1,14 @@
+{"email": "anna@example.it", "name": "Anna Bianchi", "age": 28, "country": "IT", "plan": "free"}
+{"email": "jurgen.example.de", "name": "Jürgen Groß", "age": 41, "country": "DE", "plan": "pro"}
+{"email": "zoe@exemple.fr", "name": "Zoé Martin", "age": "29", "country": "FR", "plan": "team"}
+
+{"email": "pablo@correo.es", "name": "  Pablo Ibáñez ", "age": 18, "country": "ES", "plan": "pro"}
+{"email": "kid@example.it", "name": "Teo Riva", "age": 12, "country": "IT", "plan": "free"}
+{"email": "broken@example.it",
+{"email": "max@post.de", "name": "Max Vogt", "age": 55, "country": "AT", "plan": "premium"}
+{"email": "a@b.it", "age": 30, "country": "IT", "plan": "free"}
+{"email": "ines@exemple.fr", "name": "Inès Moreau", "age": 67, "country": "FR", "plan": "free", "source": "newsletter"}
+[1, 2, 3]
+{"email": "lucia @correo.es", "name": "", "age": 33, "country": "ES", "plan": "team"}
+
+{"email": "sofia@example.it", "name": "Sofia Conti", "age": 120, "country": "IT", "plan": "team"}
