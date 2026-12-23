@@ -15,7 +15,7 @@ import statistics
 import time
 from dataclasses import dataclass
 
-from evals.harness.api import Expect
+from evals.harness.api import CheckResult, Expect
 
 START_LIMIT = 30.0  # seconds from the start of the program to its first line
 LINE_LIMIT = 4.0  # seconds to wait for a line that is due within one
@@ -347,19 +347,17 @@ def one_run(sol, steps):
 
 
 def check(sol):
-    """Run the program through all steps, then once more with one number."""
-    expect = Expect()
-    result, complete = one_run(sol, STEPS)
-    for failure in result.failures:
-        expect.that(False, failure)
+    """Run the program through all steps, then once more with one number.
+
+    Each run gives its own verdict on what it expected; both must pass.
+    """
+    first, complete = one_run(sol, STEPS)
     if not complete:
-        expect.that(False, "the second run was not started")
-        return expect.result()
+        return CheckResult(False, (*first.failures, "the second run was not started"))
     # The statement promises a start without the files of an earlier run.
     for name in ("readings.jsonl", "summary.json", "sensor.txt"):
         if not insist(remove, sol.workdir / name):
             raise RuntimeError(f"{name} is still in use after the first run")
-    result, _complete = one_run(sol, SECOND_RUN)
-    for failure in result.failures:
-        expect.that(False, f"second run: {failure}")
-    return expect.result()
+    second, _complete = one_run(sol, SECOND_RUN)
+    later = [f"second run: {failure}" for failure in second.failures]
+    return CheckResult(first.passed and second.passed, (*first.failures, *later))
