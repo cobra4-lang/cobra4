@@ -166,6 +166,15 @@ def test_putting_every_capital_first_fails():
     assert "second file, countries, DE: top_customer" in found
 
 
+def test_adding_amounts_up_in_binary_fails():
+    """In binary floats 105.15 + 84.95 is more than the 190.10 it ties with."""
+    found = failures_with(
+        ("defaultdict(Decimal)", "defaultdict(float)"),
+        ('Decimal(row["amount"])', 'float(row["amount"])'),
+    )
+    assert "second file, countries, DE: top_customer" in found
+
+
 def test_a_run_that_hangs_skips_the_second_file():
     found = failures_with(
         ("def main():", "def main():\n    __import__('time').sleep(60)")

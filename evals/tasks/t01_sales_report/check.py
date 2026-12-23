@@ -19,6 +19,7 @@ COUNTRIES = (
 
 # The report of check_data/orders_ties.csv. Its ties are arranged the other way
 # round: the name that wins comes first in the file and has fewer orders.
+# The tie in DE is exact in cents, but not when amounts are added in binary.
 TIES_SKIPPED = 2
 TIES_COUNTRIES = (
     ("FR", 2, 900.50, "Anne Roy"),
