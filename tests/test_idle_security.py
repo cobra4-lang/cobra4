@@ -637,11 +637,10 @@ def test_command_line_forwards_allow_remote(monkeypatch) -> None:
         return 0
 
     monkeypatch.setattr(idle, "serve", fake_serve)
-    for command in ["idle", "studio"]:
-        assert cli.main([command, "--allow-remote"]) == 0
-        assert cli.main([command]) == 0
+    assert cli.main(["studio", "--allow-remote"]) == 0
+    assert cli.main(["studio"]) == 0
     assert idle.main(["--allow-remote"]) == 0
-    assert seen == [True, False, True, False, True]
+    assert seen == [True, False, True]
 
 
 OUTSIDE = {"ok": False, "error": "path is outside the project"}

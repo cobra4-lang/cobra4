@@ -9,6 +9,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
+from cobra4 import cli
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -135,3 +139,35 @@ def test_cli_doctor_json_output():
     assert payload["ok"] is True
     names = {check["name"] for check in payload["checks"]}
     assert {"python", "cobra4", "compiler", "stdlib"}.issubset(names)
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["infra"],
+        ["plugin", "list"],
+        ["deps", "list"],
+        ["bench"],
+        ["idle"],
+        ["build", "x.c4", "--source-map"],
+        ["check", "x.c4", "--no-types"],
+        ["doctor", "--online"],
+    ],
+    ids=" ".join,
+)
+def test_removed_commands_and_switches_exit_with_status_2(
+    argv, tmp_path, monkeypatch, capsys
+):
+    """A removed command or switch is refused by name and nothing runs."""
+    # In this process, so that Studio cannot start if `idle` ever comes back.
+    monkeypatch.setattr("cobra4.idle.serve", lambda **_options: 0)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "x.c4").write_text("x = 1\n", encoding="utf-8")
+    try:
+        status = cli.main(argv)
+    except SystemExit as stopped:
+        status = stopped.code
+    assert status == 2
+    # The removed word is the switch when there is one, else the command.
+    removed = argv[-1] if argv[-1].startswith("--") else argv[0]
+    assert removed in capsys.readouterr().err

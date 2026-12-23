@@ -242,7 +242,7 @@ def test_idle_run_source_preserves_runtime_failure_status(tmp_path: Path) -> Non
     assert "boom" in result["stderr"]
 
 
-def test_cli_idle_subcommand_wires_options(monkeypatch) -> None:
+def test_cli_studio_subcommand_wires_options(monkeypatch) -> None:
     seen = {}
 
     def fake_cmd_idle(args):
@@ -257,7 +257,7 @@ def test_cli_idle_subcommand_wires_options(monkeypatch) -> None:
 
     monkeypatch.setattr(cli, "cmd_idle", fake_cmd_idle)
 
-    assert cli.main(["idle", "--no-browser"]) == 0
+    assert cli.main(["studio", "--no-browser"]) == 0
     assert seen == {
         "host": "127.0.0.1",
         "port": 0,
@@ -268,23 +268,13 @@ def test_cli_idle_subcommand_wires_options(monkeypatch) -> None:
 
     seen.clear()
     remote = ["--host", "0.0.0.0", "--allow-remote"]
-    assert cli.main(["idle", *remote, "--port", "0", "--no-browser"]) == 0
+    assert cli.main(["studio", *remote, "--port", "0", "--no-browser"]) == 0
     assert seen == {
         "host": "0.0.0.0",
         "port": 0,
         "no_browser": True,
         "verbose": False,
         "allow_remote": True,
-    }
-
-    seen.clear()
-    assert cli.main(["studio", "--no-browser"]) == 0
-    assert seen == {
-        "host": "127.0.0.1",
-        "port": 0,
-        "no_browser": True,
-        "verbose": False,
-        "allow_remote": False,
     }
 
 

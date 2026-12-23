@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import os
 import platform
 import runpy
 import shutil
@@ -260,14 +259,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         sys.stderr.write(str(e) + "\n")
         return 2
 
-    rr = resolve(
-        module,
-        warn_undefined=not args.no_undefined,
-        warn_shadowing=not args.no_shadowing,
-        extra_builtins=pre.extra_builtins,
-    )
-    type_diags = typecheck(module) if not args.no_types else []
-    disp_diags = dispatch_analyze(module) if not args.no_dispatch else []
+    rr = resolve(module, extra_builtins=pre.extra_builtins)
+    type_diags = typecheck(module)
+    disp_diags = dispatch_analyze(module)
 
     all_diags = list(rr.diagnostics) + type_diags + disp_diags
     errors = [d for d in all_diags if d.severity == "error"]
@@ -346,93 +340,6 @@ def cmd_serve(args: argparse.Namespace) -> int:
         except OSError:
             pass
     return 0
-
-
-def cmd_deps(args: argparse.Namespace) -> int:
-    """Manage runtime dependencies (libraries) declared in cobra4.toml."""
-    import tomllib
-
-    cfg_path = Path("cobra4.toml")
-
-    def _load() -> dict:
-        if not cfg_path.exists():
-            return {}
-        with open(cfg_path, "rb") as f:
-            return tomllib.load(f)
-
-    def _write_deps(deps: dict[str, str]) -> None:
-        # Best-effort merge: preserve other sections by parsing then
-        # rewriting only the `[deps]` table by string editing.
-        existing = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
-        # Strip an existing [deps] section.
-        out_lines, skip = [], False
-        for line in existing.splitlines():
-            if line.strip().startswith("[deps]"):
-                skip = True
-                continue
-            if skip and line.startswith("["):
-                skip = False
-            if not skip:
-                out_lines.append(line)
-        body = "\n".join(out_lines).rstrip() + "\n\n[deps]\n"
-        for name, ver in sorted(deps.items()):
-            body += f'{name} = "{ver}"\n'
-        cfg_path.write_text(body, encoding="utf-8")
-
-    cfg = _load()
-    deps: dict[str, str] = dict(cfg.get("deps", {}))
-
-    if args.action == "list":
-        if not deps:
-            sys.stdout.write("(no dependencies declared)\n")
-            return 0
-        for name, ver in sorted(deps.items()):
-            sys.stdout.write(f"{name} = {ver}\n")
-        return 0
-    if args.action == "add":
-        if not args.name:
-            sys.stderr.write("usage: c4 deps add NAME [--version VER]\n")
-            return 2
-        deps[args.name] = args.version or "*"
-        _write_deps(deps)
-        sys.stdout.write(f"added {args.name} = {deps[args.name]}\n")
-        return 0
-    if args.action == "remove":
-        if not args.name or args.name not in deps:
-            sys.stderr.write(f"no such dep '{args.name}'\n")
-            return 2
-        del deps[args.name]
-        _write_deps(deps)
-        sys.stdout.write(f"removed {args.name}\n")
-        return 0
-    if args.action == "install":
-        if not deps:
-            sys.stdout.write("(nothing to install)\n")
-            return 0
-        pkgs = []
-        for name, ver in deps.items():
-            pkgs.append(
-                name
-                if ver in ("*", "")
-                else f"{name}{ver if ver[0] in '<>=!~' else '=='+ver}"
-            )
-        import subprocess as _sp
-
-        py_exe = sys.executable
-        if args.venv:
-            venv_path = Path(args.venv if args.venv != "auto" else "./.cobra4/venv")
-            if not venv_path.exists():
-                sys.stdout.write(f"creating venv at {venv_path}\n")
-                _sp.run([sys.executable, "-m", "venv", str(venv_path)], check=True)
-            scripts = "Scripts" if os.name == "nt" else "bin"
-            py_exe = str(
-                venv_path / scripts / ("python.exe" if os.name == "nt" else "python")
-            )
-        cmd = [py_exe, "-m", "pip", "install", *pkgs]
-        sys.stdout.write("$ " + " ".join(cmd) + "\n")
-        return _sp.call(cmd)
-    sys.stderr.write(f"unknown deps action '{args.action}'\n")
-    return 64
 
 
 def cmd_doc(args: argparse.Namespace) -> int:
@@ -719,25 +626,17 @@ def _find_upward(start: Path, filename: str) -> Path | None:
 
 
 def _doctor_project_config(project_file: Path, add) -> None:
+    """Report whether the project's ``cobra4.toml`` can be read."""
     import tomllib
 
     try:
         with project_file.open("rb") as f:
-            cfg = tomllib.load(f)
+            tomllib.load(f)
     except Exception as exc:
         add("fail", "cobra4.toml", f"{type(exc).__name__}: {exc}")
         return
 
-    deps = cfg.get("deps", {})
-    add("ok", "cobra4.toml", f"{len(deps)} dep(s)")
-
-    missing_deps = []
-    for name in deps:
-        module_name = name.replace("-", "_")
-        if not _module_available(module_name):
-            missing_deps.append(name)
-    if missing_deps:
-        add("warn", "deps", "declared but not importable: " + ", ".join(missing_deps))
+    add("ok", "cobra4.toml", "valid TOML")
 
 
 def _doctor_optional_extras(add) -> None:
@@ -874,18 +773,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_check.add_argument(
         "--strict", action="store_true", help="Treat warnings as errors"
     )
-    p_check.add_argument(
-        "--no-undefined", action="store_true", help="Disable undefined-name warnings"
-    )
-    p_check.add_argument(
-        "--no-shadowing", action="store_true", help="Disable shadowing warnings"
-    )
-    p_check.add_argument(
-        "--no-types", action="store_true", help="Disable gradual type checking"
-    )
-    p_check.add_argument(
-        "--no-dispatch", action="store_true", help="Disable dispatcher overlap analysis"
-    )
     p_check.set_defaults(handler=cmd_check)
 
     p_repl = sub.add_parser("repl", help="Interactive REPL")
@@ -898,18 +785,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--json", action="store_true", help="Emit machine-readable JSON"
     )
     p_doctor.set_defaults(handler=cmd_doctor)
-
-    p_idle = sub.add_parser("idle", help="Open Cobra4 Studio (compatibility alias)")
-    p_idle.add_argument("--host", default="127.0.0.1")
-    p_idle.add_argument("--port", type=int, default=0)
-    p_idle.add_argument("--no-browser", action="store_true")
-    p_idle.add_argument("--verbose", action="store_true")
-    p_idle.add_argument(
-        "--allow-remote",
-        action="store_true",
-        help="Allow a --host that other machines can reach",
-    )
-    p_idle.set_defaults(handler=cmd_idle)
 
     p_studio = sub.add_parser("studio", help="Open Cobra4 Studio")
     p_studio.add_argument("--host", default="127.0.0.1")
@@ -962,21 +837,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--force", action="store_true", help="Allow writing into an existing directory"
     )
     p_init.set_defaults(handler=cmd_init)
-
-    p_deps = sub.add_parser(
-        "deps", help="Manage runtime dependencies (cobra4.toml [deps])"
-    )
-    p_deps.add_argument("action", choices=["list", "add", "remove", "install"])
-    p_deps.add_argument("name", nargs="?", help="Dependency name (for add/remove)")
-    p_deps.add_argument("--version", help="Pinned version (for add)")
-    p_deps.add_argument(
-        "--venv",
-        nargs="?",
-        const="auto",
-        help="Install into a project-local venv (default: ./.cobra4/venv). "
-        "Pass an explicit path to override.",
-    )
-    p_deps.set_defaults(handler=cmd_deps)
 
     p_doc = sub.add_parser("doc", help="Extract docstrings + signatures to markdown")
     p_doc.add_argument("file")

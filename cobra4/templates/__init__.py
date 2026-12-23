@@ -15,7 +15,7 @@ from __future__ import annotations
 def _common(project_name: str) -> dict[str, str]:
     """Files shared across every template — `cobra4.toml`, `.gitignore`,
     a basic README. The only difference between templates is the
-    `[project]` name and the deps."""
+    `[project]` name."""
     return {
         ".gitignore": (
             "# Python\n"
@@ -216,13 +216,7 @@ def etl_pipeline(project_name: str) -> dict[str, str]:
     return {
         **_common(project_name),
         "cobra4.toml": (
-            "[project]\n"
-            f'name = "{project_name}"\n'
-            'version = "0.1.0"\n'
-            "\n"
-            "[deps]\n"
-            "# Add data deps here, e.g.:\n"
-            '# pyarrow = ">=15.0"  # for parquet\n'
+            "[project]\n" f'name = "{project_name}"\n' 'version = "0.1.0"\n'
         ),
         "src/main.c4": _ETL_MAIN.format(name=project_name),
         "tests/test_etl.c4": _ETL_TEST,
