@@ -15,7 +15,7 @@ import sys
 from collections.abc import Collection
 from pathlib import Path
 
-from .runner import parse_contract
+from .runner import contract_files, parse_contract
 
 HERE = Path(__file__).resolve().parent
 DESIGN = HERE.parents[1] / "docs" / "rfc" / "0004-road-to-1.0.md"
@@ -83,7 +83,7 @@ def design_rows(text: str) -> list[str]:
 def contract_rows(root: Path = HERE) -> dict[str, list[str]]:
     """Map each row to the contracts below ``root`` that name it."""
     covered: dict[str, list[str]] = {}
-    for path in sorted(root.rglob("*.c4")):
+    for path in contract_files(root):
         for row in parse_contract(path).rows:
             covered.setdefault(row, []).append(path.relative_to(root).as_posix())
     return covered

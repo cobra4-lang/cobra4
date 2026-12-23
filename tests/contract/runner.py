@@ -38,6 +38,11 @@ _DIRECTIVES = {"row", "check", "args", "exit", "timeout"} | _WITH_BLOCK | _REPEA
 # A check contract runs no program, so these would silently mean nothing.
 _ONLY_WHEN_RUN = ("args", "stdin", "stdout")
 
+# Where a contract is, relative to the suite: "<area>/<name>.c4".
+_PLACE = re.compile(r"([a-z][a-z0-9_-]*)/[a-z][a-z0-9_-]*\.c4")
+# Directories that pytest never enters by itself, among the names _PLACE allows.
+_SKIPPED_AREAS = {"build", "dist", "node_modules", "venv"}
+
 # Names Windows gives to devices, with or without an extension.
 _DEVICES = {"con", "prn", "aux", "nul"}
 _DEVICES |= {f"{port}{n}" for port in ("com", "lpt") for n in range(1, 10)}
@@ -118,6 +123,38 @@ class Outcome:
     stdout: str
     stderr: str
     diagnostics: tuple[Diagnostic, ...] = ()
+
+
+# ---------- Finding the contracts ----------
+
+
+def is_contract(relative: Path) -> bool:
+    """Tell whether ``relative``, a path below the suite, is where contracts are."""
+    match = _PLACE.fullmatch(relative.as_posix())
+    return match is not None and match[1] not in _SKIPPED_AREAS
+
+
+def contract_files(root: Path) -> list[Path]:
+    """Return every contract file below ``root``, sorted.
+
+    Collection and the list of covered rows both use this definition. A file
+    that looks like a contract but is out of place would never run, so it is a
+    ``ContractError`` and not a file to leave out.
+    """
+    found = [
+        path.relative_to(root)
+        for path in root.rglob("*")
+        if path.name.casefold().endswith(".c4") and path.is_file()
+    ]
+    misplaced = sorted(path.as_posix() for path in found if not is_contract(path))
+    if misplaced:
+        raise ContractError(
+            f"not a place for a contract: {', '.join(misplaced)}; a contract is "
+            "<area>/<name>.c4, both in lower-case letters, digits, '-' and '_' and "
+            "starting with a letter, and the area is not one of "
+            f"{', '.join(sorted(_SKIPPED_AREAS))}"
+        )
+    return sorted(root / path for path in found)
 
 
 # ---------- Reading a contract ----------

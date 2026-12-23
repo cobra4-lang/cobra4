@@ -33,6 +33,10 @@ named on the command line.
 ## Format
 
 A contract is a UTF-8 file `<area>/<name>.c4` and a complete cobra4 program.
+Both names start with a letter and use lower-case letters, digits, `-` and `_`.
+The area is not `build`, `dist`, `node_modules` or `venv`, which pytest skips. A
+`.c4` file anywhere else in the suite stops the session: it would never run.
+
 A line that starts with `#:` in column one is a directive. A line that starts
 with `#|` continues the directive right above it: `#|`, one space, the text; `#|`
 alone is an empty line. For cobra4 both are comments, so line numbers are the

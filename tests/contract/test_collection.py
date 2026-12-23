@@ -9,6 +9,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+from tests.contract.rows import contract_rows
+from tests.contract.runner import ContractError
+
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -48,41 +53,96 @@ def test_an_installed_package_is_accepted(tmp_path):
     assert str(package.resolve()) in text
 
 
-def test_a_malformed_contract_stops_the_collection(tmp_path):
-    """pytest reports a bad contract as a collection error with its reason."""
-    suite = tmp_path / "contract"
-    suite.mkdir()
-    # A copy of the plugin next to a bad and a failing contract: the suite of
-    # the repository itself is never touched.
-    for name in ("conftest.py", "runner.py"):
+def copy_suite(root: Path, contracts: dict[str, str]) -> Path:
+    """Write a project at ``root`` with this suite's code and other contracts.
+
+    The suite of the repository itself is never touched. The names in
+    ``contracts`` are relative to the copied suite, which is returned.
+    """
+    suite = root / "tests" / "contract"
+    suite.mkdir(parents=True)
+    (root / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\ntestpaths = ["tests"]\naddopts = "-q"\n',
+        encoding="utf-8",
+    )
+    (suite.parent / "__init__.py").write_text("", encoding="utf-8")
+    for name in ("__init__.py", "conftest.py", "runner.py"):
         source = Path(__file__).with_name(name).read_text(encoding="utf-8")
         (suite / name).write_text(source, encoding="utf-8")
-    (suite / "__init__.py").write_text("", encoding="utf-8")
-    (suite / "bad.c4").write_text("#: row S3\n#: colour red\n", encoding="utf-8")
-    (suite / "wrong.c4").write_text(
-        "#: row S3\n#: stdout\n#| 2\nprint(1)\n", encoding="utf-8"
+    for name, text in contracts.items():
+        (suite / name).parent.mkdir(parents=True, exist_ok=True)
+        (suite / name).write_text(text, encoding="utf-8")
+    return suite
+
+
+def run_pytest(root: Path, *arguments: str, **env: str) -> tuple[int, str]:
+    """Run pytest in the project at ``root``; return its status and its text."""
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", *arguments, "-p", "no:cacheprovider"],
+        cwd=root,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8", **env},
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
     )
+    return done.returncode, done.stdout + done.stderr
 
-    def run_pytest(*arguments: str) -> tuple[int, str]:
-        """Run pytest on the copied suite; return its status and its text."""
-        done = subprocess.run(
-            [sys.executable, "-m", "pytest", *arguments, "-p", "no:cacheprovider"],
-            cwd=tmp_path,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=60,
-        )
-        return done.returncode, done.stdout + done.stderr
 
-    status, text = run_pytest("contract")
+HOLDS = "#: row S3\n#: stdout\n#| 1\nprint(1)\n"
+WRONG = "#: row S3\n#: stdout\n#| 2\nprint(1)\n"
+
+
+def test_a_malformed_contract_stops_the_collection(tmp_path):
+    """pytest reports a bad contract as a collection error with its reason."""
+    bad = "#: row S3\n#: colour red\n"
+    copy_suite(tmp_path, {"core/bad.c4": bad, "core/wrong.c4": WRONG})
+
+    status, text = run_pytest(tmp_path, "tests/contract")
     assert status == 2, text
     assert "unknown directive 'colour'" in text
     assert "Traceback" not in text
 
-    status, text = run_pytest("contract/wrong.c4")
+    status, text = run_pytest(tmp_path, "tests/contract/core/wrong.c4")
     assert status == 1, text
-    assert "wrong.c4::wrong.c4" in text
+    assert "core/wrong.c4::core/wrong.c4" in text
     assert "expected this standard output" in text
     assert "Traceback" not in text
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "build/wrong.c4",
+        "dist/wrong.c4",
+        "venv/wrong.c4",
+        "node_modules/wrong.c4",
+        ".hidden/wrong.c4",
+        "core/build/wrong.c4",
+        "core/wrong.C4",
+        "core/Wrong.c4",
+        "wrong.c4",
+    ],
+)
+def test_a_contract_out_of_place_is_an_error(tmp_path, name):
+    """A contract pytest would skip fails the session and covers no row."""
+    suite = copy_suite(tmp_path, {"core/holds.c4": HOLDS, name: WRONG})
+    status, text = run_pytest(tmp_path, "tests/contract")
+    assert status == 4, text
+    assert f"not a place for a contract: {name};" in text
+    with pytest.raises(ContractError, match="not a place for a contract"):
+        contract_rows(suite)
+
+
+def test_the_contracts_counted_are_the_contracts_collected():
+    """The files that cover rows are exactly those pytest runs."""
+    status, text = run_pytest(REPO, "tests/contract", "--collect-only")
+    assert status == 0, text
+    prefix = "tests/contract/"
+    collected = [
+        line.split("::")[0].removeprefix(prefix)
+        for line in text.splitlines()
+        if line.startswith(prefix) and ".c4::" in line
+    ]
+    counted = {file for files in contract_rows().values() for file in files}
+    assert sorted(collected) == sorted(counted)

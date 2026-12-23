@@ -12,7 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from .runner import Contract, ContractError, find_cobra4, parse_contract, run_contract
+from .runner import (
+    Contract,
+    ContractError,
+    contract_files,
+    find_cobra4,
+    is_contract,
+    parse_contract,
+    run_contract,
+)
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -68,9 +76,17 @@ class ContractItem(pytest.Item):
 
 def pytest_collect_file(file_path: Path, parent):
     """Collect contract files; pytest itself knows only Python files."""
-    if file_path.suffix == ".c4":
+    if is_contract(file_path.resolve().relative_to(HERE)):
         return ContractFile.from_parent(parent, path=file_path)
     return None
+
+
+def pytest_collection_finish() -> None:
+    """Stop before any test runs when a contract is where pytest does not look."""
+    try:
+        contract_files(HERE)
+    except ContractError as error:
+        raise pytest.UsageError(f"{HERE.name}: {error}") from None
 
 
 def pytest_addoption(parser) -> None:
