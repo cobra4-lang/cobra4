@@ -22,15 +22,16 @@ _LAYOUT = {
 }
 
 # Counts the tokens of the file named by its argument with the lexer of the
-# checkout. Exit status 3 means that the file does not lex; any other failure
-# is a problem of the checkout.
+# checkout. Exit status 3 means that the file does not lex; any other failure,
+# such as a grammar that cannot be loaded, is a problem of the checkout.
 _COUNT_COBRA4 = """\
 import sys
 from cobra4.lexer import tokenize
+from lark.exceptions import UnexpectedCharacters
 source = open(sys.argv[1], encoding="utf-8").read()
 try:
     tokens = tokenize(source)
-except Exception:
+except UnexpectedCharacters:
     sys.exit(3)
 print(sum(token.type not in ("_NL", "NEWLINE") for token in tokens))
 """

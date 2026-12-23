@@ -1,5 +1,7 @@
 """Tests of the size of a solution."""
 
+import shutil
+
 import pytest
 
 from evals.harness.measure import Size, measure
@@ -30,5 +32,16 @@ def test_measure_cobra4_uses_the_lexer_of_the_checkout(
     assert measure(f, "cobra4") == Size(tokens=None, lines=1)
     # A checkout without a lexer is a set-up mistake, not a bad solution.
     monkeypatch.setenv("EXAM_C4_HOME", str(tmp_path))
+    with pytest.raises(RuntimeError, match="EXAM_C4_HOME"):
+        measure(f, "cobra4")
+
+
+def test_broken_lexer_is_not_a_bad_solution(tmp_path, monkeypatch, cobra4_export):
+    home = tmp_path / "home"
+    shutil.copytree(cobra4_export, home)
+    (home / "cobra4" / "grammar.lark").write_text("start: missing", encoding="utf-8")
+    monkeypatch.setenv("EXAM_C4_HOME", str(home))
+    f = tmp_path / "solution.c4"
+    f.write_text("x = 1\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="EXAM_C4_HOME"):
         measure(f, "cobra4")
