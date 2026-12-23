@@ -1,58 +1,71 @@
 """Checker of t04_scheduled_job: changes the sensor and follows both files.
 
-The program runs once, through a list of steps. A step sets the content of the
+The first run goes through a list of steps. A step sets the content of the
 sensor and ends when the program has recorded it, so every content is read at
 least once, however late the program runs. The next change comes right after a
 new line, when the next reading is about a second away. All waits are counted
-from something the program did, except the one for its first line.
+from something the program did, except the one for its first line. A short second
+run shows a single positive number, which the first run cannot.
 """
 
+import itertools
 import json
 import os
-import re
 import statistics
 import time
 from dataclasses import dataclass
 
 from evals.harness.api import Expect
 
-START_LIMIT = 20.0  # seconds from the start of the program to its first line
+START_LIMIT = 30.0  # seconds from the start of the program to its first line
 LINE_LIMIT = 4.0  # seconds to wait for a line that is due within one
-SUMMARY_LIMIT = 7.0  # seconds to wait for a summary that is due within four
+SUMMARY_LIMIT = 5.0  # seconds from a line to a summary, and between two summaries
 POLL = 0.05  # seconds between two looks at the files
 PATIENCE = 2  # steps that may fail before the others are left out
 LAG = 1.5  # a summary counts at least the lines that are older than this
 
 ERROR = "error"
+DIRECTORY = "a directory"
 
 
 @dataclass(frozen=True)
 class Step:
     """A content of sensor.txt and what the program must make of it."""
 
-    text: str | None  # None: the file is missing
+    text: str | None  # None: the file is missing; DIRECTORY: it is a directory
     wanted: int | str  # the value of the line, or ERROR
-    summary: bool = False  # whether to wait also for a summary of that line
+    counted: tuple = ()  # wait for a summary that counts such lines, in this order
 
 
-# An empty file at first, so a summary of nulls. Then a negative number alone,
-# so a maximum that starts at 0 is wrong. Then bad contents around good ones:
-# neither the smallest nor the largest value is the last one, and the last is 0,
-# a value like any other. Errors follow it: "last" is not simply the last line.
+# An empty file at first, so a summary of nulls. Then a negative number alone
+# among errors until a summary shows it, so a maximum that starts at 0 is wrong.
+# The last value, 0, is neither the smallest nor the largest, and errors follow
+# it: "last" is not simply the last line. No value directly follows another one.
 STEPS = [
-    Step("", ERROR, True),
-    Step("-4", -4, True),
-    Step("  25 \n", 25),
+    Step("", ERROR, (ERROR,)),
+    Step("-4", -4),
     Step("oops\n", ERROR),
-    Step("0\n", 0),
     Step("12.5\n", ERROR),
-    Step("1_000\n", ERROR),
-    Step(None, ERROR),
+    Step("1_000\n", ERROR, (-4,)),
+    Step("  25 \r\n", 25),
+    Step("+5\n", ERROR),
+    Step("0\n", 0),
+    Step("1 2\n", ERROR),
+    Step("\u0664\u0662\n", ERROR),
+    Step(DIRECTORY, ERROR),
+    Step(None, ERROR, (0, ERROR)),
 ]
-LETTERS = {-4: "a", 25: "b", 0: "c", ERROR: "e"}
-# One error is tolerated while a value replaces another: at that moment the file
-# may be impossible to read, which the statement calls a bad reading.
-ORDER = re.compile(r"e+a+e?b+e+c+e+")
+# A minimum that starts at 0 shows only when every value is positive.
+SECOND_RUN = [Step("21\n", 21, (21,))]
+
+
+def expected_order(steps):
+    """Return the kinds of line that the steps produce, repetitions left out."""
+    order = []
+    for step in steps:
+        if order[-1:] != [step.wanted]:
+            order.append(step.wanted)
+    return order
 
 
 def kind(line):
@@ -77,26 +90,51 @@ def summarize(lines):
     }
 
 
-def change_sensor(workdir, text):
-    """Replace sensor.txt in one step, or remove it when ``text`` is None.
+def remove(path):
+    """Remove a file or an empty directory, if there is one."""
+    if path.is_dir():
+        path.rmdir()
+    else:
+        path.unlink(missing_ok=True)
 
-    Return ``False`` when the program does not let go of the file.
+
+def insist(action, *args):
+    """Call something that Windows refuses while a file is open elsewhere.
+
+    Return ``False`` when it is still refused after a second.
     """
-    path = workdir / "sensor.txt"
-    fresh = workdir / "sensor.new"
-    if text is not None:
-        fresh.write_bytes(text.encode("utf-8"))
-    # Windows refuses both while the program has the file open.
     for _attempt in range(100):
         try:
-            if text is None:
-                path.unlink(missing_ok=True)
-            else:
-                os.replace(fresh, path)
+            action(*args)
             return True
         except PermissionError:
             time.sleep(0.01)
     return False
+
+
+def change_sensor(workdir, text):
+    """Give sensor.txt a content, in one step when it is a file before and after.
+
+    Return ``False`` when the program does not let go of the file.
+    """
+    path = workdir / "sensor.txt"
+    if text is None:
+        return insist(remove, path)
+    if text == DIRECTORY:
+        return insist(remove, path) and insist(path.mkdir)
+    fresh = workdir / "sensor.new"
+    fresh.write_bytes(text.encode("utf-8"))
+    return insist(os.replace, fresh, path)
+
+
+def whole(value):
+    """Return a whole number as an integer, None for anything else.
+
+    ``4.0`` is a whole number: some languages write every number like that.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value) if value == value // 1 else None
 
 
 class Watcher:
@@ -109,6 +147,7 @@ class Watcher:
         self.lines = []  # parsed lines, None for one that is not JSON
         self.seen = []  # when each line was first seen
         self.summaries = []  # (summary, fewest and most lines it may count)
+        self.noticed = []  # when each summary was first seen
         self._stamp = self._read_stamp = None
 
     def wait(self, condition, limit):
@@ -142,20 +181,21 @@ class Watcher:
         if summary is not None:
             old = sum(seen < time.monotonic() - LAG for seen in self.seen)
             self.summaries.append((summary[0], old, len(self.lines)))
+            self.noticed.append(time.monotonic())
 
-    def covers(self, *wanted):
+    def covers(self, wanted):
         """Tell whether the newest summary counts lines of these kinds in turn."""
         kinds = [kind(line) for line in self.lines]
-        last = -1
+        index = -1
         for item in wanted:
-            if item not in kinds[last + 1 :]:
+            if item not in kinds[index + 1 :]:
                 return False
-            last = kinds.index(item, last + 1)
+            index = kinds.index(item, index + 1)
         if not self.summaries:
             return False
         newest = self.summaries[-1][0]
-        count = newest.get("count") if isinstance(newest, dict) else None
-        return isinstance(count, int) and count > last
+        count = whole(newest.get("count")) if isinstance(newest, dict) else None
+        return count is not None and count > index
 
     def recorded(self, wanted, before):
         """Tell whether a line after the first ``before`` ones has this kind."""
@@ -186,7 +226,7 @@ class Watcher:
             return (text,)
 
 
-def judge_lines(expect, watch):
+def judge_lines(expect, watch, steps):
     """Judge content, order and pace of readings.jsonl."""
     lines = watch.lines
     seqs = [line.get("seq") if isinstance(line, dict) else None for line in lines]
@@ -199,10 +239,8 @@ def judge_lines(expect, watch):
             wanted["value"] = kind(line)
         expect.equal(line, wanted, f"readings.jsonl: line {number}")
     kinds = [kind(line) for line in lines]
-    expect.that(
-        ORDER.fullmatch("".join(LETTERS.get(item, "?") for item in kinds)) is not None,
-        f"readings.jsonl: the lines do not follow the changes of sensor.txt: {kinds}",
-    )
+    found = [item for item, _group in itertools.groupby(kinds)]
+    expect.equal(found, expected_order(steps), "readings.jsonl: order of the lines")
     gaps = [later - sooner for sooner, later in zip(watch.seen, watch.seen[1:])]
     median = statistics.median(gaps) if gaps else 1.0
     expect.that(
@@ -212,11 +250,11 @@ def judge_lines(expect, watch):
 
 
 def judge_summaries(expect, watch):
-    """Compare every summary with the lines it says it covers."""
+    """Compare every summary with the lines it covers, and judge the schedule."""
     for number, (summary, least, most) in enumerate(watch.summaries, start=1):
         what = f"summary.json, version {number}"
-        count = summary.get("count") if isinstance(summary, dict) else None
-        if not isinstance(count, int) or not least <= count <= most:
+        count = whole(summary.get("count")) if isinstance(summary, dict) else None
+        if count is None or not least <= count <= most:
             expect.that(
                 False,
                 f"{what}: count is not a number of lines from {least} to {most}: "
@@ -224,12 +262,21 @@ def judge_summaries(expect, watch):
             )
             continue
         expect.equal(summary, summarize(watch.lines[:count]), what)
-    # One version may come at the start and one late; more is another schedule.
-    elapsed = time.monotonic() - watch.seen[0]
-    expect.that(
-        len(watch.summaries) <= elapsed / 3 + 2,
-        f"summary.json: written {len(watch.summaries)} times in {elapsed:.1f} seconds",
-    )
+    for sooner, later in itertools.pairwise(watch.noticed):
+        expect.that(
+            later - sooner <= SUMMARY_LIMIT,
+            f"summary.json: {later - sooner:.1f} seconds between two versions, the "
+            f"limit is {SUMMARY_LIMIT:.0f}",
+        )
+    # Between any two versions, not only over the whole run.
+    for first, last in itertools.combinations(range(len(watch.noticed)), 2):
+        stretch = watch.noticed[last] - watch.noticed[first]
+        written = last - first + 1
+        if not expect.that(
+            written <= stretch / 3 + 2,
+            f"summary.json: written {written} times in {stretch:.1f} seconds",
+        ):
+            break
 
 
 def last_words(daemon):
@@ -238,46 +285,49 @@ def last_words(daemon):
     return f"; it said: {text[-300:]}" if text else ""
 
 
-def follow_steps(expect, watch):
-    """Take the program through the steps; the first content is already set."""
+def follow_steps(expect, watch, steps):
+    """Take the program through the steps; the first content is already set.
+
+    Return ``False`` when steps were left out.
+    """
     failed = 0
     before = 0  # lines there were when the step began
-    for step in STEPS:
+    for step in steps:
         shown = "removed" if step.text is None else f"set to {step.text!r}"
-        if step is not STEPS[0]:
+        if step is not steps[0]:
             before = len(watch.lines)
             if not expect.that(
                 change_sensor(watch.workdir, step.text),
                 f"sensor.txt cannot be {shown}: the program keeps it open",
             ):
-                return
+                return False
         found = watch.wait(lambda: watch.recorded(step.wanted, before), LINE_LIMIT)
         expect.that(
             found,
             f"readings.jsonl: no line with {step.wanted} within {LINE_LIMIT:.0f} "
             f"seconds after sensor.txt was {shown}",
         )
-        if found and step.summary:
-            found = watch.wait(lambda: watch.covers(step.wanted), SUMMARY_LIMIT)
+        if found and step.counted:
+            found = watch.wait(lambda: watch.covers(step.counted), SUMMARY_LIMIT)
             expect.that(
                 found,
-                f"summary.json: none within {SUMMARY_LIMIT:.0f} seconds covers the "
-                f"line written after sensor.txt was {shown}",
+                f"summary.json: none within {SUMMARY_LIMIT:.0f} seconds covers a line "
+                f"with {' and then '.join(map(str, step.counted))}",
             )
         failed += not found
-        if failed == PATIENCE:
+        if failed == PATIENCE and step is not steps[-1]:
             expect.that(False, "the changes of sensor.txt that remained were left out")
-            return
-    expect.that(
-        watch.wait(lambda: watch.covers(0, ERROR), SUMMARY_LIMIT),
-        "summary.json: none covers the value 0 and an error after it",
-    )
+            return False
+    return True
 
 
-def check(sol):
-    """Let the program run through all steps, then judge what it wrote."""
+def one_run(sol, steps):
+    """Start the program, take it through steps, judge what it wrote.
+
+    Return the result, and whether the program went through all the steps.
+    """
     expect = Expect()
-    change_sensor(sol.workdir, STEPS[0].text)
+    change_sensor(sol.workdir, steps[0].text)
     with sol.start() as daemon:
         watch = Watcher(sol.workdir, daemon)
         if not watch.wait(lambda: watch.lines, START_LIMIT):
@@ -286,10 +336,30 @@ def check(sol):
                 "of the start, so sensor.txt was never changed"
             )
             expect.that(False, reason + last_words(daemon))
-            return expect.result()
-        follow_steps(expect, watch)
+            return expect.result(), False
+        complete = follow_steps(expect, watch, steps)
         if not daemon.alive():
             expect.that(False, "the program ended by itself" + last_words(daemon))
-    judge_lines(expect, watch)
+            complete = False
+    judge_lines(expect, watch, steps)
     judge_summaries(expect, watch)
+    return expect.result(), complete
+
+
+def check(sol):
+    """Run the program through all steps, then once more with one number."""
+    expect = Expect()
+    result, complete = one_run(sol, STEPS)
+    for failure in result.failures:
+        expect.that(False, failure)
+    if not complete:
+        expect.that(False, "the second run was not started")
+        return expect.result()
+    # The statement promises a start without the files of an earlier run.
+    for name in ("readings.jsonl", "summary.json", "sensor.txt"):
+        if not insist(remove, sol.workdir / name):
+            raise RuntimeError(f"{name} is still in use after the first run")
+    result, _complete = one_run(sol, SECOND_RUN)
+    for failure in result.failures:
+        expect.that(False, f"second run: {failure}")
     return expect.result()

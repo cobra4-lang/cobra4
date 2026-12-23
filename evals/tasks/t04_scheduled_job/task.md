@@ -12,10 +12,12 @@ Read `sensor.txt` and append one line to `readings.jsonl`:
 
 - `{"seq": 1, "value": 21}` when the file holds a whole number: one or more of
   the digits 0 to 9, with a minus sign in front when it is negative (`-4`).
-  Spaces and line ends around the number are ignored.
+  Spaces and line ends (`\n` or `\r\n`) around the number are ignored.
 - `{"seq": 1, "error": "bad reading"}` in every other case: the file holds
-  something else (`oops`, `12.5`, `1_000`, nothing at all), is missing at that
-  moment or cannot be read. The program then goes on with the next reading.
+  something else (`oops`, `12.5`, `1_000`, `+5`, `1 2`, digits of another
+  script, nothing at all), is missing at that moment or cannot be read (there
+  is a directory with that name, for example). The program then goes on with
+  the next reading.
 
 `seq` is 1 in the first line and grows by one with every line, whether it has
 a value or an error.
@@ -43,8 +45,9 @@ Replace the content of `summary.json` with one JSON object:
   stopped without warning: each line and each summary must be on disk as soon
   as it is produced.
 - The schedule need not be exact. What is measured: the first line is written
-  within 20 seconds of the start. A new content of `sensor.txt` shows in a line
-  within 4 seconds, and that line in a summary within 7 more.
+  within 30 seconds of the start. A new content of `sensor.txt` shows in a line
+  within 4 seconds. Every line is counted in a summary at most 5 seconds later,
+  and two summaries are at most 5 seconds apart.
   A summary counts at least the lines that are older than 1.5 seconds. The
   median interval between lines is between 0.6 and 1.6 seconds. In any stretch
   of `t` seconds `summary.json` is written at most `t / 3 + 2` times.

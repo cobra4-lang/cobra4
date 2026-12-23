@@ -68,6 +68,35 @@ VARIANTS = {
         "return int(text)",
         "1_000",
     ),
+    "accepts_a_plus_sign": ("-?[0-9]+", "[+-]?[0-9]+", "readings"),
+    "accepts_digits_of_other_scripts": ("-?[0-9]+", r"-?\d+", "readings"),
+    "joins_two_numbers": (".strip()", '.replace(" ", "").strip()', "readings"),
+    "takes_the_first_of_two_numbers": (
+        ".strip()",
+        '.strip().split(" ")[0]',
+        "readings",
+    ),
+    "carriage_return_is_not_a_line_end": (
+        'Path("sensor.txt").read_text(encoding="utf-8").strip()',
+        'Path("sensor.txt").read_bytes().decode("utf-8").strip(" \\n")',
+        "readings",
+    ),
+    "stops_when_the_file_cannot_be_read": (
+        "except (OSError, ValueError):",
+        "except (FileNotFoundError, ValueError):",
+        "a directory",
+    ),
+    "minimum_starts_at_zero": (
+        '"min": min(values, default=None)',
+        '"min": min(values + [0]) if values else None',
+        "second run",
+    ),
+    "summary_every_six_seconds": (
+        "SUMMARY_PERIOD = 3.0",
+        "SUMMARY_PERIOD = 6.0",
+        "summary",
+    ),
+    "summary_too_often": ("SUMMARY_PERIOD = 3.0", "SUMMARY_PERIOD = 2.0", "summary"),
     "maximum_starts_at_zero": (
         '"max": max(values, default=None)',
         '"max": max(values + [0]) if values else None',
@@ -114,6 +143,15 @@ def test_first_run_after_one_period_passes():
     )
     assert late != source
     result = check_python_source(ID, late)
+    assert result.passed, result.failures
+
+
+def test_whole_numbers_written_as_floats_pass():
+    """The statement makes 4 and 4.0 the same number."""
+    source = reference_source(ID)
+    floats = source.replace('"count": len(records)', '"count": float(len(records))')
+    assert floats != source
+    result = check_python_source(ID, floats)
     assert result.passed, result.failures
 
 

@@ -14,8 +14,8 @@ records = []  # every record written so far
 def read_sensor():
     """Return the whole number in sensor.txt; raise when there is none."""
     text = Path("sensor.txt").read_text(encoding="utf-8").strip()
-    # int() alone would also accept forms such as 1_000.
-    if not re.fullmatch(r"[+-]?[0-9]+", text):
+    # int() alone would also accept +5, 1_000 and digits of other scripts.
+    if not re.fullmatch(r"-?[0-9]+", text):
         raise ValueError("not a whole number")
     return int(text)
 
