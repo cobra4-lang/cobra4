@@ -30,9 +30,6 @@ _RUNTIME_BOOT = textwrap.dedent("""
         read, save, log, smart,
         Host, inventory, run, fan_out,
         secret,
-        deploy as _c4_deploy,
-        env_from,
-        aws, gcp, azure, k8s, fly,
         queue, serve_forever,
     )
     from cobra4.runtime.core import serve_handler as _c4_serve
@@ -136,11 +133,9 @@ def run_repl(stream_in=None, stream_out=None) -> int:
                 "every ",
                 "on ",
                 "from ",
-                "to ",
                 "with ",
                 "parallel",
                 "serve ",
-                "deploy ",
                 "lang ",
             ]
             candidates = (

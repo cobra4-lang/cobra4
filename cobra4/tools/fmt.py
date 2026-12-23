@@ -384,14 +384,6 @@ def _stmt(f: _F, s: N.Stmt) -> None:
             f.line("}")
     elif isinstance(s, N.Serve):
         f.line(f"serve {_expr(s.handler)} on :{s.port}")
-    elif isinstance(s, N.Deploy):
-        head = f"deploy {_expr(s.handler)} to {_expr(s.target)}"
-        if s.body:
-            f.line(head + " {")
-            _block(f, s.body)
-            f.line("}")
-        else:
-            f.line(head)
     elif isinstance(s, N.Use):
         target = f'"{s.target}"' if s.is_string else s.target
         f.line(f"use {target}" + (f" as {s.alias}" if s.alias else ""))

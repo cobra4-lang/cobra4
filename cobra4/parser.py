@@ -257,13 +257,6 @@ class _Transformer(Transformer):
         handler, port = children
         return N.Serve(handler=handler, port=port, loc=_loc(meta))
 
-    def deploy_stmt(self, meta, children):
-        handler, target = children[0], children[1]
-        body: list[N.Stmt] = []
-        if len(children) > 2:
-            body = children[2].statements
-        return N.Deploy(handler=handler, target=target, body=body, loc=_loc(meta))
-
     def port_lit(self, meta, children):
         return int(children[0])
 

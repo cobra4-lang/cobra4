@@ -29,7 +29,7 @@ class _BracketAwarePostLex(PostLex):
     or declaration keyword that REQUIRES a block to follow
     (``if``/``while``/``for``/``each``/``every``/``fn``/``class``/
     ``match``/``case``/``try``/``catch``/``finally``/``elif``/``else``/
-    ``deploy``/``on``/``do``).
+    ``on``/``do``).
 
     The flag stays set until we see a ``{`` (treated as a block) or
     until we see a token that makes "block expected here" implausible
@@ -59,7 +59,6 @@ class _BracketAwarePostLex(PostLex):
             "TRY",
             "CATCH",
             "FINALLY",
-            "DEPLOY",
             "DO",
         }
     )
@@ -80,7 +79,6 @@ class _BracketAwarePostLex(PostLex):
             "try",
             "catch",
             "finally",
-            "deploy",
             "do",
         }
     )
@@ -102,7 +100,6 @@ class _BracketAwarePostLex(PostLex):
             "TRY",
             "CATCH",
             "FINALLY",
-            "DEPLOY",
             "DO",
         }
     )
@@ -121,7 +118,6 @@ class _BracketAwarePostLex(PostLex):
             "try",
             "catch",
             "finally",
-            "deploy",
             "do",
         }
     )

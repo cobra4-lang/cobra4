@@ -118,38 +118,6 @@
       "serve ${1} on :${2:8080}"
     ]
   },
-  "Deploy to AWS Lambda": {
-    "prefix": "deploylambda",
-    "body": [
-      "deploy ${1:handler} to aws.lambda(",
-      "\tregion=\"${2:us-east-1}\",",
-      "\tname=\"${3:my-fn}\",",
-      "\trole=\"${4:arn:aws:iam::123:role/lambda}\",",
-      ") {",
-      "\tenv from \".env\"",
-      "}"
-    ]
-  },
-  "Deploy to GCP Run": {
-    "prefix": "deploygcp",
-    "body": [
-      "deploy ${1:handler} to gcp.run(",
-      "\tproject=\"${2:my-project}\",",
-      "\tregion=\"${3:europe-west1}\",",
-      "\tname=\"${4:my-svc}\",",
-      ")"
-    ]
-  },
-  "Deploy to Kubernetes": {
-    "prefix": "deployk8s",
-    "body": [
-      "deploy ${1:handler} to k8s(",
-      "\timage=\"${2:repo/image:tag}\",",
-      "\tname=\"${3:my-app}\",",
-      "\treplicas=${4:2},",
-      ")"
-    ]
-  },
   "Smart fn": {
     "prefix": "smart",
     "body": [

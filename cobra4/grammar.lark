@@ -3,7 +3,7 @@
 // Block `{ ... }` and dict literal `{...}` are disambiguated by
 // grammatical context: blocks appear only after control-flow signatures
 // (`if`/`while`/`for`/`each`/`every`/`on event from`/`fn`/`class`/`match`/
-// `case`/`try`/`catch`/`finally`/`deploy`), while `{...}` in expression
+// `case`/`try`/`catch`/`finally`), while `{...}` in expression
 // position is always a dict (or set) literal.
 
 start: (_NL | stmt)*
@@ -48,7 +48,6 @@ pass_stmt: "pass"
               | match_stmt
               | try_stmt
               | serve_stmt
-              | deploy_stmt
               | sandbox_stmt
 
 // `sandbox [effs] { body }` — runtime capability mask. Inside the
@@ -88,7 +87,6 @@ catch_clause: "catch" expr ("as" NAME)? block
 finally_clause: "finally" block
 
 serve_stmt: "serve" expr "on" port_lit
-deploy_stmt: "deploy" expr "to" expr block?
 
 duration_lit: NUMBER duration_unit
 duration_unit: "second"  -> dur_sec

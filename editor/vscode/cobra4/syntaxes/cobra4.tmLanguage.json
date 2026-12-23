@@ -148,7 +148,7 @@
       "patterns": [
         {
           "name": "keyword.cloud.cobra4",
-          "match": "\\b(every|on|from|to|parallel|serve|deploy)\\b"
+          "match": "\\b(every|on|from|parallel|serve)\\b"
         }
       ]
     },
@@ -219,7 +219,7 @@
           "name": "support.function.builtin.python.cobra4"
         },
         {
-          "match": "\\b(read|save|log|smart|inventory|run|fan_out|secret|queue|every|on_event|parallel_for|deploy|serve_forever|env_from|aws|gcp|azure|k8s|fly|Host)\\b",
+          "match": "\\b(read|save|log|smart|inventory|run|fan_out|secret|queue|every|on_event|parallel_for|serve_forever|Host)\\b",
           "name": "support.function.builtin.cobra4"
         }
       ]

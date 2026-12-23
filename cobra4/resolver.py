@@ -144,15 +144,9 @@ _C4_BUILTINS: frozenset[str] = frozenset(
         "event",
         "self",
         "cls",
-        # M3 cloud / fleet / deploy
+        # M3 fleet
         "Host",
         "fan_out",
-        "env_from",
-        "aws",
-        "gcp",
-        "azure",
-        "k8s",
-        "fly",
         # M4 daemon
         "serve_forever",
         # Result types
@@ -359,10 +353,6 @@ class Resolver:
             self._visit_stmts(s.finally_body)
         elif isinstance(s, N.Serve):
             self._visit_expr(s.handler)
-        elif isinstance(s, N.Deploy):
-            self._visit_expr(s.handler)
-            self._visit_expr(s.target)
-            self._visit_stmts(s.body)
         elif isinstance(s, N.FnDecl):
             self._define(s.name, s.loc)
             self._enter("function")

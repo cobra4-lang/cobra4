@@ -1019,14 +1019,6 @@ class _GraphBuilder:
             node = self.add_node(None, label, "http", detail, line)
             self.add_edge(parent, node, "serves")
             return
-        if isinstance(stmt, N.Deploy):
-            node = self.add_node(
-                None, fmt_expr(stmt.target), "deploy", fmt_expr(stmt.handler), line
-            )
-            self.add_edge(parent, node, "deploys")
-            for inner in stmt.body:
-                self.visit_stmt(inner, parent=node)
-            return
         if isinstance(stmt, N.WorkflowDecl):
             node = self.add_node(
                 f"workflow:{stmt.name}", stmt.name, "workflow", "workflow", line
@@ -1135,10 +1127,6 @@ def _call_kind(name: str) -> str:
         return "secret"
     if name in {"run", "fan_out", "inventory"}:
         return "fleet"
-    if name in {"aws", "gcp", "azure", "k8s", "fly"} or name.startswith(
-        ("aws.", "gcp.", "azure.", "k8s.", "fly.")
-    ):
-        return "cloud"
     return ""
 
 
@@ -3032,7 +3020,6 @@ svg.graph {{ display: block; width: 100%; height: 100%; min-height: 420px; }}
 .kind-log rect {{ fill: #f6ecf4; stroke: #bf83b5; }}
 .kind-flow rect {{ fill: #f2f5f6; stroke: #9fb0b8; }}
 .kind-schedule rect, .kind-event rect {{ fill: #fff8e1; stroke: #c5a549; }}
-.kind-deploy rect, .kind-cloud rect {{ fill: #e9f6f1; stroke: #5aa382; }}
 .kind-secret rect, .kind-effect rect {{ fill: #fdecec; stroke: #ce7777; }}
 .kind-fleet rect, .kind-task rect, .kind-workflow rect {{ fill: #edf4ff; stroke: #7fa7d6; }}
 .kind-import rect, .kind-class rect, .kind-value rect {{ fill: #f7f8fb; stroke: #c2cdd3; }}
@@ -4283,7 +4270,7 @@ function highlightCobra4(line) {{
 }}
 
 function highlightCobra4Code(code) {{
-  const keywordPattern = /^(data|class|fn|return|if|elif|else|for|in|while|match|case|try|catch|finally|raise|every|seconds?|on|event|from|serve|deploy|to|use|as|async|await|parallel|where|break|continue|pass)$/;
+  const keywordPattern = /^(data|class|fn|return|if|elif|else|for|in|while|match|case|try|catch|finally|raise|every|seconds?|on|event|from|serve|use|as|async|await|parallel|where|break|continue|pass)$/;
   const builtinPattern = /^(read|save|log|Ok|Err|Result|len|int|str|float|bool|list|dict)$/;
   const tokenPattern = /"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|\\b\\d+(?:\\.\\d+)?\\b|\\b[A-Za-z_][A-Za-z0-9_]*\\b/g;
   let out = "";

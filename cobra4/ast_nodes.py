@@ -421,13 +421,6 @@ class Serve(Stmt):
 
 
 @dataclass
-class Deploy(Stmt):
-    handler: Optional[Expr] = None
-    target: Optional[Expr] = None
-    body: list[Stmt] = field(default_factory=list)
-
-
-@dataclass
 class Sandbox(Stmt):
     """``sandbox [http, log] { body }`` — runtime capability mask.
 

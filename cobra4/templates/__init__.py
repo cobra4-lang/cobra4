@@ -298,22 +298,6 @@ fn test_state_starts_clean() {{
 }}
 """
 
-_DAEMON_DEPLOY = """\
-# deploy.c4 — production deploy
-# Run:  COBRA4_DEPLOY_DRY_RUN=0 c4 run deploy.c4
-
-use main
-
-deploy main.handler to aws.lambda(
-    region: "us-east-1",
-    name: "{name}-handler",
-    memory: 512,
-    timeout: 30,
-) {{
-    env from ".env"
-}}
-"""
-
 
 def daemon(project_name: str) -> dict[str, str]:
     return {
@@ -323,7 +307,6 @@ def daemon(project_name: str) -> dict[str, str]:
         ),
         "src/main.c4": _DAEMON_MAIN.format(name=project_name),
         "tests/test_daemon.c4": _DAEMON_TEST,
-        "deploy.c4": _DAEMON_DEPLOY.format(name=project_name),
         "README.md": (
             f"# {project_name}\n\n"
             "Daemon starter built with cobra4: scheduled jobs, queue "
@@ -335,10 +318,6 @@ def daemon(project_name: str) -> dict[str, str]:
             "Then in another shell:\n\n"
             "```bash\n"
             "curl localhost:8080/metrics\n"
-            "```\n\n"
-            "## Deploy (dry-run)\n\n"
-            "```bash\n"
-            "c4 run deploy.c4\n"
             "```\n"
         ),
     }

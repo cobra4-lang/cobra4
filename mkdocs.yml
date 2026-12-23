@@ -54,7 +54,6 @@ nav:
       - Concurrency: cloud/concurrency.md
       - Daemon mode: cloud/serve.md
       - Fleet & secrets: cloud/fleet.md
-      - Deploy adapters: cloud/deploy.md
   - Plugins:
       - SQL blocks: plugins/builtin.md
   - Tooling:

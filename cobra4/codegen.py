@@ -17,7 +17,6 @@ Sugar lowered inline:
 - ``every Ns { body }`` → ``every(N, lambda: <body>)``
 - ``on event from src { body }`` → ``on_event(src, lambda event: <body>)``
 - ``serve fn on :port`` → ``_c4_serve(fn, port)``
-- ``deploy fn to target { body }`` → ``_c4_deploy(fn, target, lambda: <body>)``
 """
 
 from __future__ import annotations
@@ -40,9 +39,6 @@ _RUNTIME_IMPORT = (
     "    smart,\n"
     "    Host, inventory, run, fan_out,\n"
     "    secret,\n"
-    "    deploy as _c4_deploy,\n"
-    "    env_from,\n"
-    "    aws, gcp, azure, k8s, fly,\n"
     "    queue, serve_forever,\n"
     "    Result, Ok, Err,\n"
     "    _c4_try_propagate, _C4Propagate,\n"
@@ -214,12 +210,6 @@ def _emit_stmt(em: _Emitter, s: N.Stmt) -> None:
             _emit_block(em, s.finally_body)
     elif isinstance(s, N.Serve):
         em.write(f"_c4_serve({_expr(s.handler)}, {s.port})", line)
-    elif isinstance(s, N.Deploy):
-        body_lambda = _block_to_lambda(s.body)
-        em.write(
-            f"_c4_deploy({_expr(s.handler)}, {_expr(s.target)}, {body_lambda})",
-            line,
-        )
     elif isinstance(s, N.FnDecl):
         _emit_fn_decl(em, s, line)
     elif isinstance(s, N.ClassDecl):

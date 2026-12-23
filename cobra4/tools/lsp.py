@@ -508,10 +508,8 @@ class _Server:
             "on",
             "event",
             "from",
-            "to",
             "parallel",
             "serve",
-            "deploy",
             "lang",
         ]
         items: list[dict] = [

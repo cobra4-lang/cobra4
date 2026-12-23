@@ -1,4 +1,4 @@
-"""M3 tests: fleet, secrets, deploy."""
+"""M3 tests: fleet and secrets."""
 
 from __future__ import annotations
 
@@ -8,12 +8,7 @@ from pathlib import Path
 
 import pytest
 
-import importlib
-
 from cobra4.runtime import fleet, secrets
-
-deploy = importlib.import_module("cobra4.runtime.deploy")  # the module
-from cobra4.runtime.deploy import DeployTarget, aws, gcp
 
 # ---------- Fleet ----------
 
@@ -100,50 +95,3 @@ def test_secrets_custom_backend():
         assert secrets.secret("anything") == "test:anything"
     finally:
         secrets.reset_for_tests()
-
-
-# ---------- Deploy ----------
-
-
-def test_deploy_dry_run_default():
-    """Default mode logs the plan and does not call the adapter."""
-    os.environ.pop("COBRA4_DEPLOY_DRY_RUN", None)
-    handler = lambda req: {"ok": True}
-    target = (
-        aws.lambda_(region="us-east-1")
-        if hasattr(aws, "lambda_")
-        else aws.__getattr__("lambda")(region="us-east-1")
-    )
-    entry = deploy.deploy(handler, target)
-    assert entry is not None
-
-
-def test_deploy_target_builder():
-    t = aws.__getattr__("lambda")(region="eu-west-1", name="api")
-    assert isinstance(t, DeployTarget)
-    assert t.name == "aws.lambda"
-    assert t.args["region"] == "eu-west-1"
-
-
-def test_env_from_reads_dotenv():
-    with tempfile.TemporaryDirectory() as d:
-        env = Path(d, ".env")
-        env.write_text("FOO=bar\nBAZ=qux\n# comment\n\n", encoding="utf-8")
-        result = deploy.env_from(str(env))
-        assert result == {"FOO": "bar", "BAZ": "qux"}
-
-
-def test_register_custom_adapter():
-    called = []
-
-    def my_adapter(handler, target, args):
-        called.append(("called", handler, target.name, args))
-
-    deploy.register_adapter("test.local", my_adapter)
-    target = DeployTarget(name="test.local", args={"x": 1})
-    os.environ["COBRA4_DEPLOY_DRY_RUN"] = "0"
-    try:
-        deploy.deploy(lambda r: None, target)
-        assert called and called[0][0] == "called"
-    finally:
-        os.environ.pop("COBRA4_DEPLOY_DRY_RUN", None)
