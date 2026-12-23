@@ -42,6 +42,17 @@ def test_report_counts_a_task_solved_with_two_of_three(tmp_path):
     assert "manual gap" in report and "not triaged" in report
 
 
+@pytest.mark.parametrize(
+    ("passed", "total", "solved"),
+    [(1, 1, "yes"), (2, 3, "yes"), (1, 2, "no"), (2, 4, "no"), (1, 3, "no")],
+)
+def test_a_task_is_solved_above_half_of_its_runs(tmp_path, passed, total, solved):
+    for run in range(1, total + 1):
+        append_record(tmp_path, make_record("t01", "cobra4", run, run <= passed))
+    row = f"| t01 | home | {solved} | {passed}/{total} | 100 | - | - | - |"
+    assert row in render_report(tmp_path)
+
+
 def test_records_round_trip_and_reject_mistakes(tmp_path):
     record = make_record("t01", "python", 1, False, tokens=None, failures=["\u00e9"])
     append_record(tmp_path, record)

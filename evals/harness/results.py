@@ -100,8 +100,8 @@ class _Arm:
 
     @property
     def solved(self) -> bool:
-        """At least half of the runs pass, rounded up."""
-        return self.total > 0 and self.passed >= (self.total + 1) // 2
+        """More than half of the runs pass; a tie is not enough."""
+        return 2 * self.passed > self.total
 
     def cells(self) -> list[str]:
         """Return the three table cells of this arm."""

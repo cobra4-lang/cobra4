@@ -228,11 +228,11 @@ python -m evals.harness report evals/results/EXAM
 
 This writes `report.md` in the directory of the exam: a table of tasks and arms,
 the totals, the three conditions of the gate, and the failed runs with their
-triage. A task counts as solved when at least half of its runs pass, rounded up:
-one of one, two of three. Tokens are the median over the runs that passed, and
-the two arms are compared over the home tasks that both solved. The report
-counts every run in `runs.jsonl`, so the extra runs with a smaller model belong
-in a directory of their own.
+triage. A task counts as solved when more than half of its runs pass: one of
+one, two of three, but not one of two. Tokens are the median over the runs that
+passed, and the two arms are compared over the home tasks that both solved. The
+report counts every run in `runs.jsonl`, so the extra runs with a smaller model
+belong in a directory of their own.
 
 ## Known limits
 
@@ -271,3 +271,6 @@ are in the history and are not listed here.
   first attempt that is not void counts.
 - Added after the baseline exam: every workspace has a parent directory of its
   own. The baseline was not run this way.
+- After the baseline exam: a task is solved when more than half of its runs
+  pass; before, half was enough. No cell of the baseline changes, because each
+  has one run.
