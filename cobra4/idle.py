@@ -692,7 +692,11 @@ def load_snippets(cwd: str) -> dict[str, Any]:
 
 
 def save_custom_snippets(cwd: str, snippets: list[dict[str, Any]]) -> dict[str, Any]:
-    """Persist project-custom snippets under .cobra4/idle_snippets.json."""
+    """Write the custom snippets to `cobra4.snippets.json` in the project.
+
+    Raises PermissionError when a link leads that file out of the project, and
+    ValueError for a snippet without code. Both leave the file as it was.
+    """
 
     custom = [_normalize_snippet(item, custom=True) for item in snippets]
     target = _snippets_path(cwd)
@@ -1445,8 +1449,11 @@ class _IdleHandler(BaseHTTPRequestHandler):
     def _gate(self) -> bool:
         """Return True when the request may reach a route, else refuse it.
 
-        A refusal never tells which check failed. The request body is read
-        only after every other check.
+        A refusal reveals nothing about the token: a missing and a wrong one
+        get the same answer. That is `forbidden`, except that the bare address
+        of the page gets a fixed help page. Host and Origin are checked first.
+        The body of a POST is looked at only after a valid token, so only then
+        can the status be 415 or 400, for a body that is not a JSON object.
         """
         if not self._source_allowed():
             self._refuse(HTTPStatus.FORBIDDEN, "forbidden")
@@ -1744,6 +1751,7 @@ class _IdleHandler(BaseHTTPRequestHandler):
         )
 
     def _send_json(self, payload: dict[str, Any], *, status: int = 200) -> None:
+        """Send the answer of an API route, or a refusal, as JSON."""
         self.send_response(status)
         self.send_header("content-type", "application/json; charset=utf-8")
         if status == HTTPStatus.METHOD_NOT_ALLOWED:
