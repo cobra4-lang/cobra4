@@ -11,8 +11,13 @@ servers.
 from __future__ import annotations
 
 import math
+import os
 import re
 import shlex
+import signal
+import subprocess
+import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -99,6 +104,20 @@ class Contract:
     stderr_has: tuple[str, ...] = ()
     expected: tuple[ExpectedDiagnostic, ...] = ()
     timeout: float = DEFAULT_TIMEOUT
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What happened when a contract was executed.
+
+    ``exit_status`` is ``None`` when the program was stopped because its time
+    was over. ``diagnostics`` is filled for check contracts only.
+    """
+
+    exit_status: int | None
+    stdout: str
+    stderr: str
+    diagnostics: tuple[Diagnostic, ...] = ()
 
 
 # ---------- Reading a contract ----------
@@ -319,6 +338,112 @@ def _parse_finding(path: Path, directive: _Directive) -> ExpectedDiagnostic:
 # ---------- Running a contract ----------
 
 
+def execute_contract(contract: Contract, workdir: Path) -> Outcome:
+    """Run ``contract`` in ``workdir``, a fresh directory, and record the outcome."""
+    workdir = Path(workdir)
+    # Bytes, so that every platform gives the program the same files.
+    (workdir / contract.path.name).write_bytes(contract.source.encode("utf-8"))
+    for name, text in contract.files.items():
+        target = workdir / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode("utf-8"))
+
+    status, stdout, stderr = _run_program(
+        _command(contract),
+        workdir,
+        _environment(contract.env),
+        contract.stdin or "",
+        contract.timeout,
+    )
+    diagnostics = parse_diagnostics(stdout, stderr) if contract.check else []
+    return Outcome(status, stdout, stderr, tuple(diagnostics))
+
+
+def _command(contract: Contract) -> list[str]:
+    """Build the command line; the only place that knows how `c4` takes arguments."""
+    name = contract.path.name
+    command = [sys.executable, "-m", "cobra4.cli"]
+    if contract.check:
+        return [*command, "check", name]
+    command += ["run", name]
+    # `c4 run` hands to the program what follows a "--".
+    return [*command, "--", *contract.args] if contract.args else command
+
+
+def _environment(extra: dict[str, str]) -> dict[str, str]:
+    """Return the caller's environment with fixed output settings and ``extra``."""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1"}
+    for name, value in extra.items():
+        # Windows ignores the case of these names and os.environ holds them in
+        # capitals; a second spelling would leave it open which one wins.
+        env[name.upper() if os.name == "nt" else name] = value
+    return env
+
+
+def _run_program(
+    command: list[str], cwd: Path, env: dict[str, str], stdin: str, timeout: float
+) -> tuple[int | None, str, str]:
+    """Run ``command``; return its status (``None`` if stopped) and its output.
+
+    The streams are files and not pipes: a process the program left behind can
+    keep a pipe open, and waiting for its end would outlast any time limit.
+    """
+    with (
+        tempfile.TemporaryFile() as given,
+        tempfile.TemporaryFile() as out,
+        tempfile.TemporaryFile() as err,
+    ):
+        given.write(stdin.encode("utf-8"))
+        given.seek(0)
+        process = subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=env,
+            stdin=given,
+            stdout=out,
+            stderr=err,
+            # On POSIX a group of its own lets the whole tree be stopped.
+            start_new_session=os.name != "nt",
+        )
+        status: int | None = None
+        try:
+            status = process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop_tree(process)
+        except BaseException:
+            # An interrupted test session must not leave the program running.
+            _stop_tree(process)
+            raise
+        return status, _read_stream(out), _read_stream(err)
+
+
+def _stop_tree(process: subprocess.Popen) -> None:
+    """Stop ``process`` and the processes it started."""
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # It ended by itself in the meantime.
+    # Also covers a tree that could not be stopped as a whole.
+    process.kill()
+    process.wait()
+
+
+def _read_stream(stream) -> str:
+    """Return what was written to ``stream``, with every line end as ``\\n``."""
+    stream.seek(0)
+    # Bytes that are not UTF-8 stay visible instead of hiding the real failure.
+    text = stream.read().decode("utf-8", errors="backslashreplace")
+    return text.replace("\r\n", "\n")
+
+
 def parse_diagnostics(stdout: str, stderr: str) -> list[Diagnostic]:
     """Read the findings ``c4 check`` printed, in the order it printed them.
 
@@ -342,3 +467,124 @@ def parse_diagnostics(stdout: str, stderr: str) -> list[Diagnostic]:
             )
             message = None
     return found
+
+
+# ---------- Comparing ----------
+
+
+def run_contract(contract: Contract, workdir: Path) -> list[str]:
+    """Execute ``contract`` in ``workdir`` and return what did not hold."""
+    return failed_expectations(contract, execute_contract(contract, workdir))
+
+
+def failed_expectations(contract: Contract, outcome: Outcome) -> list[str]:
+    """Return one sentence per expectation that failed; empty means it holds."""
+    if outcome.exit_status is None:
+        # Everything else would only repeat that the program was cut short.
+        return [
+            f"expected the program to end within {contract.timeout:g} seconds, "
+            f"but it was still running and was stopped{_shown_stderr(outcome)}"
+        ]
+    failed: list[str] = []
+    if outcome.exit_status != contract.exit_status:
+        failed.append(
+            f"expected exit status {contract.exit_status}, "
+            f"got {outcome.exit_status}{_shown_stderr(outcome)}"
+        )
+    if contract.stdout is not None and outcome.stdout != contract.stdout:
+        failed.append(_describe_stdout(contract.stdout, outcome.stdout))
+    for text in contract.stderr_has:
+        if text not in outcome.stderr:
+            failed.append(
+                f"expected standard error to contain {text!r}{_shown_stderr(outcome)}"
+            )
+    if contract.check:
+        failed += _compare_findings(contract.expected, outcome.diagnostics)
+    return failed
+
+
+def _shown_stderr(outcome: Outcome) -> str:
+    """Return standard error as the end of a sentence."""
+    if not outcome.stderr:
+        return "; standard error was empty"
+    return f"; standard error was:\n{_indented(outcome.stderr)}"
+
+
+def _indented(text: str) -> str:
+    """Set ``text`` off from the sentence around it."""
+    return "\n".join(f"    {line}" for line in text.removesuffix("\n").split("\n"))
+
+
+def _describe_stdout(expected: str, actual: str) -> str:
+    """Show both outputs and the first place where they differ."""
+    # Lines keep their line end, so that a missing last one is a difference.
+    # str.splitlines would also cut at characters that are not line ends here.
+    wanted = re.findall(r"[^\n]*\n|[^\n]+", expected)
+    printed = re.findall(r"[^\n]*\n|[^\n]+", actual)
+    number = 0
+    while wanted[number : number + 1] == printed[number : number + 1]:
+        number += 1
+
+    def shown(lines: list[str]) -> str:
+        """Return the differing line in quotes, or say that there is none."""
+        if number >= len(lines):
+            return "nothing"
+        line = lines[number]
+        end = "" if line.endswith("\n") else " without a line end"
+        return repr(line.removesuffix("\n")) + end
+
+    return (
+        f"expected this standard output:\n{_indented(expected)}\n"
+        f"but the program printed:\n{_indented(actual)}\n"
+        f"(line {number + 1}: expected {shown(wanted)}, got {shown(printed)})"
+    )
+
+
+def _compare_findings(
+    expected: tuple[ExpectedDiagnostic, ...], reported: tuple[Diagnostic, ...]
+) -> list[str]:
+    """Compare the findings: each one listed is there, and no other line has one."""
+    failed: list[str] = []
+    for want in expected:
+        if any(_matches(want, got) for got in reported):
+            continue
+        same = [str(got) for got in reported if got.severity == want.severity]
+        seen = "reported " + "; ".join(same) if same else f"reported no {want.severity}"
+        failed.append(f"expected {want}, but the checker {seen}")
+    listed = {(want.severity, want.line) for want in expected}
+    for got in reported:
+        if (got.severity, got.line) not in listed:
+            failed.append(f"the checker reported an unexpected {got}")
+    return failed
+
+
+def _matches(want: ExpectedDiagnostic, got: Diagnostic) -> bool:
+    """Tell whether the finding ``got`` is the one ``want`` describes."""
+    return (
+        got.severity == want.severity
+        and got.line == want.line
+        and (want.code is None or got.code == want.code)
+        and want.text in got.message
+    )
+
+
+# ---------- Which cobra4 is tested ----------
+
+
+def find_cobra4() -> Path | None:
+    """Return the directory of the cobra4 a contract would run, or ``None``.
+
+    A subprocess is asked, started like a contract: with the same interpreter
+    and environment, in an empty directory.
+    """
+    code = "import cobra4; print(cobra4.__file__ or '')"
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
+        status, stdout, _ = _run_program(
+            [sys.executable, "-c", code],
+            Path(empty),
+            _environment({}),
+            "",
+            DEFAULT_TIMEOUT,
+        )
+    found = stdout.strip()
+    return Path(found).resolve().parent if status == 0 and found else None
