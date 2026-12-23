@@ -13,7 +13,8 @@ Sources for queues / event streams are expected to follow a tiny protocol:
         def poll(self, timeout: float) -> Iterable[Any]: ...
         def close(self) -> None: ...
 
-A ``InMemoryQueue`` implementation lives in this module for testing.
+Two implementations live in this module: ``InMemoryQueue`` and the durable
+``FileQueue``. ``queue(name)`` picks one of them.
 """
 
 from __future__ import annotations
@@ -129,122 +130,35 @@ class FileQueue:
         pass
 
 
-# ---------- SQS queue ----------
-
-
-class SQSQueue:
-    """AWS SQS-backed queue. Requires ``cobra4[aws]`` and AWS credentials.
-
-    Pass either a queue URL or a queue name (the URL is resolved via
-    ``get_queue_url``). Ack semantics: messages are *deleted on poll
-    success*, so a handler crash after yield but before processing
-    completion would lose the event. For at-least-once, consume the
-    raw ``ReceiptHandle`` and call ``client.delete_message`` yourself.
-    """
-
-    def __init__(self, name_or_url: str, *, region: str | None = None) -> None:
-        try:
-            import boto3  # type: ignore
-        except ImportError as e:  # pragma: no cover
-            raise RuntimeError("SQSQueue requires `cobra4[aws]`") from e
-        self.name = name_or_url
-        self._client = boto3.client("sqs", region_name=region)
-        if name_or_url.startswith("https://"):
-            self.url = name_or_url
-        else:
-            self.url = self._client.get_queue_url(QueueName=name_or_url)["QueueUrl"]
-
-    def put(self, event) -> None:
-        body = event if isinstance(event, str) else json.dumps(event, default=str)
-        self._client.send_message(QueueUrl=self.url, MessageBody=body)
-
-    def poll(self, timeout: float = 0.5):
-        wait = max(0, min(20, int(timeout)))  # SQS hard limit
-        resp = self._client.receive_message(
-            QueueUrl=self.url, MaxNumberOfMessages=10, WaitTimeSeconds=wait
-        )
-        for m in resp.get("Messages", []):
-            try:
-                yield json.loads(m["Body"])
-            except (json.JSONDecodeError, ValueError):
-                yield m["Body"]
-            self._client.delete_message(
-                QueueUrl=self.url, ReceiptHandle=m["ReceiptHandle"]
-            )
-
-    def close(self) -> None:
-        pass
-
-
-# ---------- Redis queue (LIST-based) ----------
-
-
-class RedisQueue:
-    """Redis LIST-based queue.
-
-    ``put`` → ``LPUSH``, ``poll`` → ``BRPOP`` with timeout. Requires
-    ``pip install redis``. Connection via ``redis://[user:pass@]host:port/db``.
-    """
-
-    def __init__(self, key: str, *, url: str | None = None) -> None:
-        try:
-            import redis  # type: ignore
-        except ImportError as e:  # pragma: no cover
-            raise RuntimeError("RedisQueue requires `pip install redis`") from e
-        self.name = key
-        url = url or os.environ.get("COBRA4_REDIS_URL", "redis://localhost:6379/0")
-        self._r = redis.Redis.from_url(url, decode_responses=True)
-        self._key = key
-
-    def put(self, event) -> None:
-        body = event if isinstance(event, str) else json.dumps(event, default=str)
-        self._r.lpush(self._key, body)
-
-    def poll(self, timeout: float = 0.5):
-        # BRPOP wait must be int seconds; cap at 1s for responsiveness.
-        wait = max(1, int(timeout))
-        result = self._r.brpop([self._key], timeout=wait)
-        if result is None:
-            return
-        _, body = result
-        try:
-            yield json.loads(body)
-        except (json.JSONDecodeError, ValueError):
-            yield body
-
-    def close(self) -> None:
-        try:
-            self._r.close()
-        except Exception:
-            pass
+# ---------- Queue selection ----------
 
 
 def queue(name: str, *, kind: str | None = None, **kwargs) -> QueueLike:
     """Get-or-create a queue. Backend selection in priority order:
 
-    1. Explicit ``kind=`` arg (``"memory"``, ``"file"``, ``"sqs"``, ``"redis"``).
+    1. Explicit ``kind=`` arg (``"memory"`` or ``"file"``).
     2. ``COBRA4_QUEUE_BACKEND`` env var (same values).
     3. Default: ``"memory"``.
 
-    Caches by name so repeated calls return the same instance.
+    Any other backend raises ``ValueError``, also when a queue of that name
+    already exists. Caches by name so repeated calls return the same instance.
     """
     from cobra4.runtime.effects import check as _check_effect
 
     _check_effect("time")
+    backend = kind or os.environ.get("COBRA4_QUEUE_BACKEND", "memory")
+    # Checked before the cache, so that a wrong kind never goes unnoticed.
+    if backend not in ("memory", "file"):
+        raise ValueError(
+            f"unknown queue backend '{backend}' (known backends: memory, file)"
+        )
     if name in _queues:
         return _queues[name]
 
-    backend = kind or os.environ.get("COBRA4_QUEUE_BACKEND", "memory")
     if backend == "file":
         q: QueueLike = FileQueue(name, **kwargs)
-    elif backend == "sqs":
-        q = SQSQueue(name, **kwargs)
-    elif backend == "redis":
-        q = RedisQueue(name, **kwargs)
-    elif backend == "memory":
-        q = InMemoryQueue(name)
     else:
-        raise ValueError(f"unknown queue backend '{backend}'")
+        q = InMemoryQueue(name)
     _queues[name] = q
     return q
 

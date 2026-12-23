@@ -118,3 +118,84 @@ def test_local_formats_round_trip(tmp_path: Path, ext: str, value: object) -> No
     target = str(tmp_path / f"data.{ext}")
     assert save(value, target) == target
     assert read(target) == value
+
+
+# ---------- queue ----------
+
+
+@pytest.fixture
+def fresh_queues(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the test its own queue cache and no backend from the environment."""
+    monkeypatch.setattr(schedule, "_queues", {})
+    monkeypatch.delenv("COBRA4_QUEUE_BACKEND", raising=False)
+
+
+def _assert_unknown_queue_backend(error: ValueError, kind: str) -> None:
+    """Check that the error names the refused kind and the known ones."""
+    text = str(error)
+    assert f"unknown queue backend '{kind}'" in text
+    assert "memory" in text and "file" in text
+
+
+@pytest.mark.parametrize("kind", ["sqs", "redis"])
+def test_removed_queue_kinds_are_unknown(
+    blocked: _ImportBlocker, fresh_queues: None, kind: str
+) -> None:
+    """``kind=`` refuses a removed backend and names the known ones."""
+    with pytest.raises(ValueError) as caught:
+        schedule.queue("q", kind=kind)
+    _assert_unknown_queue_backend(caught.value, kind)
+    assert blocked.attempts == []
+
+
+@pytest.mark.parametrize("kind", ["sqs", "redis"])
+def test_removed_queue_kinds_are_unknown_in_the_environment(
+    blocked: _ImportBlocker,
+    fresh_queues: None,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    """``COBRA4_QUEUE_BACKEND`` follows the same rule as ``kind=``."""
+    monkeypatch.setenv("COBRA4_QUEUE_BACKEND", kind)
+    with pytest.raises(ValueError) as caught:
+        schedule.queue("q")
+    _assert_unknown_queue_backend(caught.value, kind)
+    assert blocked.attempts == []
+
+
+def test_removed_queue_kind_is_refused_for_a_name_in_use(fresh_queues: None) -> None:
+    """An existing queue of that name does not hide the wrong kind."""
+    schedule.queue("q")
+    with pytest.raises(ValueError) as caught:
+        schedule.queue("q", kind="sqs")
+    _assert_unknown_queue_backend(caught.value, "sqs")
+
+
+def test_memory_queue_round_trip(fresh_queues: None) -> None:
+    """The default queue lives in memory and is shared by name."""
+    schedule.queue("q").put({"n": 1})
+    q = schedule.queue("q")
+    assert isinstance(q, schedule.InMemoryQueue)
+    assert list(q.poll(timeout=1)) == [{"n": 1}]
+
+
+@pytest.mark.parametrize("from_environment", [False, True])
+def test_file_queue_round_trip(
+    fresh_queues: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    from_environment: bool,
+) -> None:
+    """A file queue keeps its events on disk, in order, until they are read."""
+    monkeypatch.setenv("COBRA4_FILE_QUEUE_DIR", str(tmp_path))
+    if from_environment:
+        monkeypatch.setenv("COBRA4_QUEUE_BACKEND", "file")
+        q = schedule.queue("jobs")
+    else:
+        q = schedule.queue("jobs", kind="file")
+    q.put({"n": 1})
+    q.put({"n": 2})
+    assert len(list((tmp_path / "jobs").glob("*.json"))) == 2
+    assert list(q.poll(timeout=1)) == [{"n": 1}]
+    assert list(q.poll(timeout=1)) == [{"n": 2}]
+    assert list((tmp_path / "jobs").iterdir()) == []
