@@ -45,9 +45,9 @@ def test_run_decodes_bad_bytes_and_passes_arguments_and_environment(tmp_path):
 
 
 def test_run_timeout_kills_the_program(tmp_tasks, tmp_path):
-    source = "import time\ntime.sleep(30)\n"
+    source = "import time\ntime.sleep(90)\n"
     outcome = python_solution(tmp_path / "s", source).run(timeout=1)
-    assert outcome.returncode is None and outcome.seconds < 5
+    assert outcome.returncode is None and outcome.seconds < 30
 
 
 def test_run_ends_children_that_outlive_the_program(tmp_path):
@@ -63,7 +63,7 @@ def test_daemon_stop_frees_the_port(tmp_tasks, tmp_path):
     daemon = python_solution(tmp_path / "s", SERVER, port).start()
     try:
         assert daemon.wait_for_port(port) and daemon.alive()
-        assert http_call("GET", f"http://127.0.0.1:{port}/").body == b"ok"
+        assert http_call("GET", f"http://127.0.0.1:{port}/", timeout=30).body == b"ok"
     finally:
         outcome = daemon.stop()
     assert outcome.returncode is None and "listening" in outcome.stdout

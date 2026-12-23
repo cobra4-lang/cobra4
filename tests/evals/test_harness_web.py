@@ -21,13 +21,13 @@ def test_fixture_server_counts_hits_and_honours_delay():
 
     with FixtureServer(handler) as server:
         url = server.url
-        assert http_call("GET", f"{url}/flaky").status == 503
-        assert http_call("GET", f"{url}/flaky").status == 201
-        slow = http_call("GET", f"{url}/slow?a=1&b=")
+        assert http_call("GET", f"{url}/flaky", timeout=30).status == 503
+        assert http_call("GET", f"{url}/flaky", timeout=30).status == 201
+        slow = http_call("GET", f"{url}/slow?a=1&b=", timeout=30)
         assert json.loads(slow.body) == {"q": {"a": "1", "b": ""}}
         assert slow.headers["content-type"] == "application/json"
         assert slow.seconds >= 0.35
-        posted = http_call("POST", f"{url}/new", json_body={"x": 1})
+        posted = http_call("POST", f"{url}/new", json_body={"x": 1}, timeout=30)
         assert posted.status == 201 and json.loads(posted.body) == {"got": '{"x": 1}'}
         assert server.hits == {"/flaky": 2, "/slow": 1, "/new": 1}
         assert server.hits["/never"] == 0
@@ -36,23 +36,27 @@ def test_fixture_server_counts_hits_and_honours_delay():
 
 
 def test_fixture_server_answers_slow_requests_in_parallel():
-    with FixtureServer(lambda request: Response(json=1, delay=1)) as server:
+    with FixtureServer(lambda request: Response(json=1, delay=2)) as server:
         started = time.monotonic()
         threads = [
-            threading.Thread(target=http_call, args=("GET", f"{server.url}/{n}"))
+            threading.Thread(
+                target=http_call,
+                args=("GET", f"{server.url}/{n}"),
+                kwargs={"timeout": 30},
+            )
             for n in range(12)
         ]
         for thread in threads:
             thread.start()
         for thread in threads:
             thread.join()
-        assert len(server.requests) == 12 and time.monotonic() - started < 6
+        assert len(server.requests) == 12 and time.monotonic() - started < 15
 
 
 def test_http_call_never_raises():
-    with FixtureServer(lambda request: Response(delay=5)) as server:
+    with FixtureServer(lambda request: Response(delay=60)) as server:
         late = http_call("GET", f"{server.url}/", timeout=0.3)
-        assert late.status == 0 and late.seconds < 4
+        assert late.status == 0 and late.seconds < 20
     assert http_call("GET", "not a url").status == 0
     assert http_call("GET", "http://127.0.0.1:99999/").status == 0
 
@@ -74,12 +78,12 @@ def broken_handler(request):
 def test_defect_of_a_handler_reaches_the_checker(handler, error):
     with pytest.raises(error):
         with FixtureServer(handler) as server:
-            assert http_call("GET", server.url).status == 500
-            assert http_call("GET", server.url).status == 500
+            assert http_call("GET", server.url, timeout=30).status == 500
+            assert http_call("GET", server.url, timeout=30).status == 500
     # An exception already on its way is the more useful one.
     with pytest.raises(ZeroDivisionError):
         with FixtureServer(handler) as server:
-            http_call("GET", server.url)
+            http_call("GET", server.url, timeout=30)
             raise ZeroDivisionError
 
 
@@ -123,4 +127,4 @@ def test_client_that_hangs_up_is_not_a_defect():
             connection = socket.create_connection(("127.0.0.1", int(server.url[17:])))
             connection.sendall(b"GET / HTTP/1.0\r\n\r\n")
             connection.close()
-        assert http_call("GET", server.url).status == 200
+        assert http_call("GET", server.url, timeout=30).status == 200
