@@ -273,12 +273,6 @@ class _LocalFileAdapter:
 register_adapter("local.file", _LocalFileAdapter())
 
 
-# Side-effect imports: register `aws.*` and `k8s.*` adapters.
-# Each lives in its own module so heavy deps (boto3, kubectl) stay
-# lazy — adapters delegate to mocks when their backend isn't available.
-from cobra4.runtime import infra_aws as _aws_adapters  # noqa: E402, F401
-from cobra4.runtime import infra_k8s as _k8s_adapters  # noqa: E402, F401
-
 __all__ = [
     "Resource",
     "Action",
