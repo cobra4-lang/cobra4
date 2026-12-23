@@ -36,6 +36,12 @@ a list of wrong programs.
   of the solution in tokens (counted by each language's own lexer, without
   comments) and in lines, and for each failed run why it failed: language
   defect, manual gap, misleading message, model error or exam fault.
+- **What the two measures count.** A line counts unless it is blank or starts
+  with `#`. Comments, line ends and indentation are no tokens. A documentation
+  string is not a comment: it is one token, and its lines count like any other
+  line. cobra4 marks a block with braces and pays a token for each,
+  while the indentation of Python is free; a brace alone on its line also counts
+  as a line.
 - **Three exams.**
   - *Baseline*, on the untouched 0.6.2 with its own manual, `AI_HELPER.md`: one
     run per task and arm.
@@ -56,6 +62,9 @@ a list of wrong programs.
 - **Frozen tasks.** The tasks are written before the baseline exam and are not
   edited afterwards, except to fix a bug of a checker. Every such change is
   listed at the end of this file.
+- **Fair cases.** Every case a checker tries can be passed in both languages on
+  the version under test. A case that cannot is left out and listed at the end
+  of this file.
 - The sample is small. Results are evidence to look into, not statistics.
   Examinees are run during development, not in CI; the tests of the checkers are
   ordinary tests.
@@ -63,6 +72,9 @@ a list of wrong programs.
 ## How an exam is run
 
 - Every examinee is a fresh worker that sees only its workspace.
+- The environment of an examinee names a working directory and a directory for
+  temporary files. Neither of them, nor the parent directory of its workspace,
+  holds the repository, a manual other than its own or another workspace.
 - The final check of a workspace is its `record`, which runs the checker itself.
   The person who runs the exam does it, not the examinee, exactly once per
   workspace and without a `check` before it. Its verdict is the one that counts.
@@ -70,7 +82,8 @@ a list of wrong programs.
 - Checks run one at a time, on a machine that is otherwise quiet: several
   checkers measure time.
 - Two workspaces of the same daemon task are never checked at once.
-- The transcript of every examinee is scanned for paths outside its workspace.
+- The transcript of every examinee is scanned for paths outside its workspace
+  and for commands that look at the machine (processes, ports, environment).
   A run is void when its own commands or tool calls took in, from outside the
   workspace, anything about the task, the language, the exam or another run:
   another workspace, the repository, a checker, a reference solution, a manual
@@ -78,6 +91,9 @@ a list of wrong programs.
   the workspace or the saved output of its own commands, or looked at the
   state of the machine (a list of processes or ports), broke its instructions:
   it stays valid and is listed in the notes.
+- Whether a run is void is decided from its transcript before its `record`, by
+  the wording of this file at that moment; what is found later is listed in the
+  notes and changes no record.
 - A void run is repeated with a fresh examinee in a fresh workspace, at most
   twice. The first attempt that is not void is the one that counts. If all
   three are void, that run of the task and language has no valid result: it is
@@ -188,9 +204,9 @@ there, so nothing else in the workspace counts. The command prints a JSON object
 with `passed`, `failures`, `tokens` and `lines`; `tokens` is `null` when the
 program is missing or cannot be split into tokens. Before the program runs, the
 harness confirms that the interpreter can import `requests`, `SQLAlchemy` and
-`PyYAML` and, in the cobra4 arm, the cobra4 under test. The exit status is 0 for a
-pass, 1 for a failure, and 2 for a mistake in the use of the harness or a defect
-of the exam, which is no verdict on the solution.
+`PyYAML` and, in the cobra4 arm, the cobra4 under test. The exit status is 0
+for a pass, 1 for a failure, and 2 for a mistake in the use of the harness or a
+defect of the exam, which is no verdict on the solution.
 
 ## Recording
 
@@ -268,7 +284,13 @@ a smaller model belong in a directory of their own.
 - `t04_scheduled_job` has two time limits, 4 s and 5 s, with little room when
   the machine stalls for seconds.
 - In `t06_parallel_fetch` a correct program that gives up at 1.6 s or at 5.9 s
-  has about 0.1 s of margin; the statement recommends 3 s.
+  has about 0.1 s of margin; the statement recommends 3 s. The checker runs the
+  program once, so a program that is wrong at random can pass a check.
+- The exam has run only on Windows with Python 3.13. The half of the process
+  control that is for POSIX systems (`harness/process_tree.py`) has not been
+  executed.
+- The output of a solution goes to files whose size is bounded only by the time
+  limit of the run.
 - The environment of a worker may name a directory for temporary files that
   lies outside its workspace. In the baseline exam six of 27 examinees put a
   probe, a log or a backup of their own outside their workspace: three in that
@@ -277,9 +299,9 @@ a smaller model belong in a directory of their own.
   examinee. In the baseline exam it did, in both arms, and some of it named
   cobra4; the notes of that exam say what.
 - Solutions are not sandboxed. The harness removes the proxy variables,
-  `PYTHONPATH`, `PORT` and every `COBRA4_` setting of the shell; apart from that,
-  solutions run with the rights and the environment of the person who runs the
-  exam. The harness guards against accidents, not against a hostile program.
+  `PYTHONPATH`, `PORT` and every `COBRA4_` setting of the shell. Apart from
+  that, solutions run with the rights and the environment of the person who runs
+  the exam. The harness guards against accidents, not against a hostile program.
 - The gate belongs to the final exam, and the report prints its three
   conditions for any exam. On the baseline, on 0.6.2, all three read as met:
   the gate can show that a later version got worse, not that it got better. Its
@@ -304,10 +326,18 @@ are in the history and are not listed here.
 - After the baseline exam: a task is solved when more than half of its runs
   pass; before, half was enough. No cell of the baseline changes, because each
   has one run.
-- After the baseline exam: a failure can be triaged as `exam fault`, and the runs
-  of a task can be retired after a fix to cobra4. Such runs are listed in the
-  report and no longer counted. The baseline has none.
+- After the baseline exam: a failure can be triaged as `exam fault`, and the
+  runs of a task can be retired after a fix to cobra4. Such runs are listed in
+  the report and no longer counted. The baseline has none.
 - After the baseline exam: a solution no longer receives the `COBRA4_` settings
   of the person who runs the exam, and `COBRA4_HTTP_BIND` is always `127.0.0.1`.
-- After the baseline exam: when the interpreter lacks one of the allowed packages,
-  a check is a defect of the exam (status 2) and no longer a failed run.
+- After the baseline exam: when the interpreter lacks one of the allowed
+  packages, a check ends as a defect of the exam (status 2) and gives no
+  verdict.
+- Rules added after the baseline exam: whether a run is void is decided before
+  its `record`; the scan of a transcript also looks for commands that look at
+  the machine; no directory named to an examinee, nor the parent of its
+  workspace, holds the repository, a manual other than its own or another
+  workspace; every case of a checker can be passed in both languages. What the
+  two measures count is now written down; the measures themselves did not
+  change.

@@ -56,6 +56,14 @@ above the workspace, and it held every other workspace. Two runs (t03 cobra4
 third attempt and t03 Python) used the same file name, `t03_probe.py`, in the
 temporary directory, one after the other.
 
+Two directories that every examinee's environment names were close to the
+material of the exam. The temporary directory also held working copies of this
+repository, with the checkers, their data and the reference solutions. The
+working directory was the directory that holds the repository itself, with a
+newer manual, the specification and the plan of the work. No run listed either
+directory or read any of that material. The isolation of the examinees
+therefore rested on their instructions alone.
+
 What else runs read or listed that is not a file of their workspace:
 
 - t04 Python listed processes (`ps`, filtered on "python"). It saw six Python
@@ -154,6 +162,15 @@ some Python solutions do more. That of t02, for example, retries dropped
 connections, refuses a page number seen before and refuses an id or a stock
 value that is not an integer; the cobra4 one does not retry or remember pages,
 and only converts ids and page numbers with `int()`.
+
+The task where this weighs most is t03, which makes 48% of the difference
+between the arms. Its Python solution has a method of 141 tokens that reads
+chunked request bodies, which neither the statement nor the checker asks for.
+Some lines of the Python solutions of t03 and t05 are the same, word for word,
+as lines of the harness's own web code. This was checked against the transcripts:
+it is a likeness, not a copy. Those parts first appear in the solution as the
+examinee wrote it, and before that it had read only its statement and the
+description of its tools.
 
 ## What the examinees reported
 
