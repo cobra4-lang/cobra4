@@ -84,7 +84,13 @@ became the run that counts. That was before any checker had run on any
 workspace. After the results were recorded the rule was worded once more, as
 it now stands in `evals/README.md`. By the letter of the previous wording, t04
 Python (the process listing) and t01 cobra4 (the saved output) would have been
-void; neither had been noticed or treated as such.
+void. The read of t01 cobra4 had been seen when the transcripts were scanned,
+before any result was recorded, and was taken for the run's own output, not
+for outside material; that the rule as then worded voids such a read was not
+considered at that time. The process listing of t04 Python did not show in
+those scans, which look for paths, and came to light after the results were
+recorded. The present wording was chosen when both were known, and it keeps
+both runs valid.
 
 The extra attempts were checked after the 24 records and are not in
 `runs.jsonl`: t03 cobra4 second attempt passed (617 tokens, 2 corrections),
@@ -111,15 +117,15 @@ In that case cobra4 solves 11 of the 12 tasks as the gate counts them. t03
 alone is 708 of the 1489 tokens between the arms in the recorded totals (48%).
 
 Read strictly, the letter and the intermediate reading void t01 cobra4 as
-well, for reading the saved output of its own command. This was noticed only
-after the results were recorded, and the run was never repeated. Without t01
-as well as t03, 10 cobra4 and 11 Python tasks have a valid run (all solved),
-which misses the gate's "eleven of twelve" for cobra4, and the 7 home tasks
-scored in both arms take 2772 tokens in cobra4 and 3795 in Python. By the
-letter of the previous wording, with t01 cobra4 and t04 Python void and
-everything else as recorded, 11 tasks have a valid run in each arm (all
-solved), and the 7 home tasks scored in both arms take 3046 tokens in cobra4
-and 4494 in Python.
+well, for reading the saved output of its own command. The read had been seen
+before the results were recorded; that a strict reading voids it was observed
+only afterwards, and the run was never repeated. Without t01 as well as t03,
+10 cobra4 and 11 Python tasks have a valid run (all solved), which misses the
+gate's "eleven of twelve" for cobra4, and the 7 home tasks scored in both arms
+take 2772 tokens in cobra4 and 3795 in Python. By the letter of the previous
+wording, with t01 cobra4 and t04 Python void and everything else as recorded,
+11 tasks have a valid run in each arm (all solved), and the 7 home tasks
+scored in both arms take 3046 tokens in cobra4 and 4494 in Python.
 
 ## Use of the dedicated constructs in the home tasks
 
