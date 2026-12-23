@@ -1,3 +1,5 @@
 # Inputs of the exam are compared byte for byte: git never converts line endings.
 tasks/*/fixtures/** -text
 tasks/*/check_data/** -text
+# What an exam recorded is evidence: it stays as it was written.
+results/** -text
