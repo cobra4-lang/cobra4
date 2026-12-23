@@ -43,6 +43,16 @@ class _JobAccounting(ctypes.Structure):
     ]
 
 
+class _JobMembers(ctypes.Structure):
+    """JOBOBJECT_BASIC_PROCESS_ID_LIST, with room for many processes."""
+
+    _fields_ = [
+        ("assigned", ctypes.c_uint32),
+        ("listed", ctypes.c_uint32),
+        ("ids", ctypes.c_size_t * 1024),
+    ]
+
+
 class _WindowsJob:
     """A Windows job object: a process and every descendant it ever has.
 
@@ -51,12 +61,15 @@ class _WindowsJob:
     harness itself dies and its handle is closed.
     """
 
-    _ACCOUNTING, _EXTENDED_LIMITS, _KILL_ON_CLOSE = 1, 9, 0x2000
+    _ACCOUNTING, _MEMBERS, _EXTENDED_LIMITS, _KILL_ON_CLOSE = 1, 3, 9, 0x2000
+    _SYNCHRONIZE = 0x100000  # the right to wait for a process
 
     def __init__(self, process: subprocess.Popen) -> None:
         """Take a process created suspended into a new job and let it run."""
         self._api = ctypes.WinDLL("kernel32", use_last_error=True)
         self._api.CreateJobObjectW.restype = ctypes.c_void_p
+        self._api.OpenProcess.restype = ctypes.c_void_p
+        self._ending: list[ctypes.c_void_p] = []
         self._handle = ctypes.c_void_p(self._api.CreateJobObjectW(None, None))
         limits = _JobLimits(flags=self._KILL_ON_CLOSE)
         handle = ctypes.c_void_p(int(process._handle))
@@ -79,24 +92,41 @@ class _WindowsJob:
             raise OSError("cannot resume the program under test")
 
     def active(self) -> bool:
-        """Tell whether a process of the job is still running."""
+        """Tell whether a process of the job still runs or holds resources.
+
+        The job stops counting a process before its files and ports are
+        released. Only then is the process itself signalled, so the ones that
+        ``kill`` has ended are asked as well.
+        """
         info = _JobAccounting()
-        done = self._api.QueryInformationJobObject(
-            self._handle,
-            self._ACCOUNTING,
-            ctypes.byref(info),
-            ctypes.sizeof(info),
-            None,
-        )
-        return bool(done) and info.active > 0
+        if self._query(self._ACCOUNTING, info) and info.active > 0:
+            return True
+        return any(self._api.WaitForSingleObject(one, 0) != 0 for one in self._ending)
 
     def kill(self) -> None:
         """End every process of the job."""
+        members = _JobMembers()
+        # The answer is usable even when there are more than fit.
+        self._query(self._MEMBERS, members)
+        for number in members.ids[: members.listed]:
+            handle = self._api.OpenProcess(self._SYNCHRONIZE, False, number)
+            if handle:  # else it has ended in the meantime
+                self._ending.append(ctypes.c_void_p(handle))
         self._api.TerminateJobObject(self._handle, 1)
 
+    def _query(self, kind: int, answer: ctypes.Structure) -> bool:
+        """Ask the job for one kind of information."""
+        size = ctypes.sizeof(answer)
+        done = self._api.QueryInformationJobObject(
+            self._handle, kind, ctypes.byref(answer), size, None
+        )
+        return bool(done)
+
     def close(self) -> None:
-        """Release the handle, which also ends whatever is left."""
-        self._api.CloseHandle(self._handle)
+        """Release the handles, which also ends whatever is left."""
+        for handle in (*self._ending, self._handle):
+            self._api.CloseHandle(handle)
+        self._ending.clear()
 
 
 class _PosixGroup:

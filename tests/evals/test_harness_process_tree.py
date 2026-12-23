@@ -53,3 +53,46 @@ def test_cut_output_is_marked(tmp_path, monkeypatch):
     outcome = tree.finish()
     assert outcome.stdout == "0123456789"
     assert outcome.stderr == "x" * 10 + "\n[output cut after 10 bytes]\n"
+
+
+class EarlyCount:
+    """The Windows API at the moment between two steps of ending a job.
+
+    The job no longer counts its processes, but they still hold their ports.
+    """
+
+    def __init__(self, api):
+        """Wrap the real API."""
+        self._api = api
+
+    def __getattr__(self, name):
+        """Pass every other call on."""
+        return getattr(self._api, name)
+
+    def QueryInformationJobObject(self, job, kind, answer, size, needed):
+        """Leave the count of active processes at zero."""
+        if kind == 1:
+            return 1
+        return self._api.QueryInformationJobObject(job, kind, answer, size, needed)
+
+    def TerminateJobObject(self, _job, _status):
+        """Accept the order without having carried it out yet."""
+        return 1
+
+
+@pytest.mark.skipif(os.name != "nt", reason="tests the use of Windows jobs")
+def test_ending_waits_for_the_processes_not_only_for_their_count(tmp_path):
+    command = [sys.executable, "-c", "import time; time.sleep(90)"]
+    tree = ProcessTree(command, tmp_path, dict(os.environ))
+    job = tree._tree
+    real = job._api
+    try:
+        job._api = EarlyCount(real)
+        job.kill()
+        assert job.active()
+        job._api = real
+        job.kill()
+        assert wait_until(lambda: not job.active())
+    finally:
+        job._api = real
+        tree.finish()
