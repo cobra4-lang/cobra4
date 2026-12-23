@@ -111,3 +111,16 @@ def test_a_workspace_is_recorded_again_after_a_fault_of_the_exam(tmp_tasks, tmp_
     assert run_main(tmp_tasks, "report", exam)[0] == 0
     report = (exam / "report.md").read_text(encoding="utf-8")
     assert "| yes | 1/1 |" in report and "## Runs not counted" in report
+
+
+def test_no_record_without_the_allowed_packages(tmp_tasks, tmp_path):
+    ws, exam = tmp_path / "ws", tmp_path / "exam"
+    where = ("t00_upper", ws, "--lang", "python")
+    fixture = tmp_tasks / "t00_upper" / "fixtures" / "yaml.py"
+    fixture.write_text("import a_module_that_does_not_exist", encoding="utf-8")
+    assert run_main(tmp_tasks, "prepare", *where, "--port", 1)[0] == 0
+    (ws / "solution.py").write_text(UPPER, encoding="utf-8")
+    assert run_main(tmp_tasks, "check", *where) == (2, "")
+    record = ("record", exam, *where, "--model", "m", "--run", 1)
+    assert run_main(tmp_tasks, *record)[0] == 2
+    assert not exam.exists()

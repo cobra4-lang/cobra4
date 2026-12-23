@@ -201,8 +201,7 @@ def make_solution(task: Task, workspace: Path, *, lang: str) -> Solution:
         source = workspace / SOLUTION_FILE[lang]
         if source.is_file():
             shutil.copyfile(source, directory / source.name)
-        if lang == "cobra4":
-            solution.confirm_cobra4()
+        solution.confirm_setup()
     except BaseException:
         solution.close()
         raise

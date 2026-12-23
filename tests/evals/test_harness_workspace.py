@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from evals.harness.tasks import load_task
+from evals.harness.tasks import SOLUTION_FILE, load_task
 from evals.harness.testing import check_python_source, reference_source
 from evals.harness.web import free_port
 from evals.harness.workspace import check_workspace, make_solution, prepare_workspace
@@ -123,6 +123,24 @@ def test_no_verdict_when_another_cobra4_would_run(
     (ws / "solution.c4").write_text('print("hello")\n', encoding="utf-8")
     with pytest.raises(RuntimeError, match="would not run on the cobra4 in"):
         check_workspace(task, ws, lang="cobra4")
+
+
+@pytest.mark.parametrize("package", ["requests", "sqlalchemy", "yaml"])
+@pytest.mark.parametrize("lang", ["cobra4", "python"])
+def test_no_verdict_when_an_allowed_package_is_missing(
+    tmp_tasks, tmp_path, cobra4_home, lang, package
+):
+    """The interpreter works, but a package the examinees may use does not import."""
+    task, ws = load_task("t00_upper", tmp_tasks), tmp_path / "ws"
+    # The directory of the solution comes before the installed packages.
+    missing = "import a_module_that_does_not_exist"
+    fixture = task.directory / "fixtures" / f"{package}.py"
+    fixture.write_text(missing, encoding="utf-8")
+    prepare_workspace(task, ws, lang=lang, port=1)
+    source = UPPER if lang == "python" else 'print("hello")\n'
+    (ws / SOLUTION_FILE[lang]).write_text(source, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="(?s)cannot import the packages.*does_not"):
+        check_workspace(task, ws, lang=lang)
 
 
 def test_check_refuses_another_cobra4_than_the_prepared_one(

@@ -186,7 +186,9 @@ python -m evals.harness check --lang python t01_sales_report \
 The solution file is copied to a temporary directory with fresh inputs and run
 there, so nothing else in the workspace counts. The command prints a JSON object
 with `passed`, `failures`, `tokens` and `lines`; `tokens` is `null` when the
-program is missing or cannot be split into tokens. The exit status is 0 for a
+program is missing or cannot be split into tokens. Before the program runs, the
+harness confirms that the interpreter can import `requests`, `SQLAlchemy` and
+`PyYAML` and, in the cobra4 arm, the cobra4 under test. The exit status is 0 for a
 pass, 1 for a failure, and 2 for a mistake in the use of the harness or a defect
 of the exam, which is no verdict on the solution.
 
@@ -306,3 +308,5 @@ are in the history and are not listed here.
   report and no longer counted. The baseline has none.
 - After the baseline exam: a solution no longer receives the `COBRA4_` settings
   of the person who runs the exam, and `COBRA4_HTTP_BIND` is always `127.0.0.1`.
+- After the baseline exam: when the interpreter lacks one of the allowed packages,
+  a check is a defect of the exam (status 2) and no longer a failed run.

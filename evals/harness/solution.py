@@ -20,6 +20,8 @@ from evals.harness.tasks import SOLUTION_FILE
 
 _PROXIES = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
 
+# The packages that the rules of the exam allow besides the standard library.
+_IMPORT_PACKAGES = "import requests, sqlalchemy, yaml"
 _LOCATE_COBRA4 = "import cobra4.cli; print(cobra4.cli.__file__)"
 
 
@@ -130,18 +132,37 @@ class Solution:
                     break
                 time.sleep(0.05)
 
-    def confirm_cobra4(self) -> None:
-        """Make sure that a cobra4 solution would run on the cobra4 under test.
+    def confirm_setup(self) -> None:
+        """Make sure that a solution would run on what the exam promises it.
 
-        The settings can look right and still lead elsewhere, or to a package
-        that cannot be imported. So the package is imported the way ``run``
-        does it, and has to come from the home. ``RuntimeError`` otherwise.
+        The settings can look right and still lead elsewhere, or to something
+        that cannot be imported. So everything is imported the way ``run``
+        does it: the packages a solution may use and, for a cobra4 solution,
+        the cobra4 under test, which has to come from the home.
+        ``RuntimeError`` otherwise.
         """
+        done = self._probe(_IMPORT_PACKAGES, "the packages of the exam")
+        if done.returncode != 0:
+            raise RuntimeError(
+                f"{python_exe()} cannot import the packages that solutions may "
+                f"use: {done.stderr}"
+            )
+        if self.lang != "cobra4":
+            return
         home = tested_home()
+        done = self._probe(_LOCATE_COBRA4, f"the cobra4 in {home}")
+        found = done.stdout.strip()
+        if done.returncode == 0 and Path(found).resolve().is_relative_to(home):
+            return
+        reason = found if done.returncode == 0 else done.stderr
+        raise RuntimeError(f"solutions would not run on the cobra4 in {home}: {reason}")
+
+    def _probe(self, code: str, what: str) -> subprocess.CompletedProcess[str]:
+        """Run Python ``code`` that imports ``what`` where a solution would run."""
         try:
-            done = subprocess.run(
+            return subprocess.run(
                 # Like -m, -c searches the current directory first.
-                [python_exe(), "-c", _LOCATE_COBRA4],
+                [python_exe(), "-c", code],
                 cwd=self.workdir,
                 env=self._environment(),
                 stdin=subprocess.DEVNULL,
@@ -151,12 +172,7 @@ class Solution:
                 timeout=60,
             )
         except subprocess.TimeoutExpired as exc:
-            raise RuntimeError(f"importing the cobra4 in {home} hangs") from exc
-        found = done.stdout.strip()
-        if done.returncode == 0 and Path(found).resolve().is_relative_to(home):
-            return
-        reason = found if done.returncode == 0 else done.stderr
-        raise RuntimeError(f"solutions would not run on the cobra4 in {home}: {reason}")
+            raise RuntimeError(f"importing {what} hangs") from exc
 
     def _environment(self) -> dict[str, str]:
         """Return the environment of the program, without a caller's additions."""
