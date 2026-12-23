@@ -20,6 +20,8 @@ import stat
 import subprocess
 import threading
 from collections.abc import Callable, Iterator
+from concurrent import futures
+from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from typing import Any
@@ -1784,3 +1786,336 @@ def test_tree_with_links_of_both_kinds_is_deleted(
         "lib": None,
         os.path.join("lib", "b.txt"): b"b",
     }
+
+
+# Waits of the tests that hold one request while they send another. None is
+# longer than a few seconds, so a failure ends a test instead of hanging it.
+_SHORT_WAIT = 0.5  # a request without an answer after this is waiting
+_ANSWER_WAIT = 5.0  # a request that nothing holds back answers within this
+_HOLD_LIMIT = 10.0  # a held operation goes on by itself after this
+
+
+@pytest.fixture
+def later() -> Iterator[Callable[..., futures.Future]]:
+    """Return a function that makes a call from another thread.
+
+    `later(function, *args, **options)` returns at once, with a future for the
+    result. The threads have ended when the test is over.
+    """
+    with futures.ThreadPoolExecutor(max_workers=16) as pool:
+        yield pool.submit
+
+
+def _answered(request: futures.Future, seconds: float) -> bool:
+    """Tell whether a request sent with `later` has its answer in time."""
+    return bool(futures.wait([request], timeout=seconds).done)
+
+
+@contextmanager
+def _held(
+    name: str, work: Callable[..., Any] | None = None
+) -> Iterator[tuple[threading.Event, threading.Event]]:
+    """Make Studio wait in the middle of an operation.
+
+    `name` is a function of `cobra4.idle`, or a function of `shutil` that it
+    calls: `rmtree` for the delete of a directory and `copytree` for its
+    duplicate, both called after the path and the tree were checked. Yields
+    two events. The first is set when Studio calls the function, which then
+    waits for the second before it does the real work, or `work` if given.
+    Leaving the block sets the second in every case, so that no request stays
+    held, and gives Studio its own function back.
+    """
+    in_shutil = hasattr(shutil, name)
+    real = getattr(shutil if in_shutil else idle, name)
+    started, release = threading.Event(), threading.Event()
+
+    def stand_in(*args: Any, **options: Any) -> Any:
+        """Tell that the operation has begun, wait, then do the work."""
+        started.set()
+        release.wait(_HOLD_LIMIT)
+        return (work or real)(*args, **options)
+
+    # Only names inside `cobra4.idle` are replaced. For a function of `shutil`
+    # that is the name of the module, bound to a copy in which the one function
+    # is replaced: the real module stays as it is for everything else.
+    attribute = "shutil" if in_shutil else name
+    value: Any = stand_in
+    if in_shutil:
+        value = SimpleNamespace(**{**vars(shutil), name: stand_in})
+    original = getattr(idle, attribute)
+    setattr(idle, attribute, value)
+    try:
+        yield started, release
+    finally:
+        release.set()
+        setattr(idle, attribute, original)
+
+
+def _project_with_a_tree(project: Path) -> None:
+    """Fill a project for the tests that hold one request and send another."""
+    (project / "big" / "zz").mkdir(parents=True)
+    (project / "big" / "zz" / "x.txt").write_text("needle x", encoding="utf-8")
+    (project / "a.txt").write_text("needle a", encoding="utf-8")
+    (project / "r.txt").write_text("r", encoding="utf-8")
+
+
+# The requests that are held, as (function to wait in, method, route, body),
+# and the requests sent meanwhile, as (method, route, body). Each of the
+# latter succeeds whatever the others did before it.
+_DELETE_BIG = {"action": "delete", "path": "big"}
+_HELD_REQUESTS: dict[str, tuple[str, str, str, dict[str, Any] | None]] = {
+    "delete": ("rmtree", "POST", "/api/file-action", _DELETE_BIG),
+    "duplicate": (
+        "copytree",
+        "POST",
+        "/api/file-action",
+        {"action": "duplicate", "path": "big", "newPath": "c"},
+    ),
+    "tree": ("project_tree", "GET", "/api/tree", None),
+    "search": ("search_project", "GET", "/api/search?q=needle", None),
+}
+_FILE_REQUESTS: dict[str, tuple[str, str, dict[str, Any] | None]] = {
+    "rename": (
+        "POST",
+        "/api/file-action",
+        {"action": "rename", "path": "r.txt", "newPath": "s.txt"},
+    ),
+    "save": ("POST", "/api/save", {"path": "new.txt", "source": "x"}),
+    "open": ("GET", "/api/file?path=a.txt", None),
+    "tree": ("GET", "/api/tree", None),
+    "search": ("GET", "/api/search?q=needle", None),
+    "snippets": ("GET", "/api/snippets", None),
+    "save snippets": ("POST", "/api/snippets", {"snippets": []}),
+}
+
+
+@pytest.mark.parametrize(
+    ("held", "waiting"),
+    [
+        ("delete", "rename"),
+        ("duplicate", "rename"),
+        ("duplicate", "save"),
+        ("delete", "open"),
+        ("delete", "tree"),
+        ("delete", "search"),
+        ("duplicate", "snippets"),
+        ("delete", "save snippets"),
+        ("tree", "save"),
+        ("search", "save"),
+    ],
+)
+def test_file_request_waits_until_the_one_before_it_has_finished(
+    call, later, tmp_path: Path, held: str, waiting: str
+) -> None:
+    """Requests that work on project files are handled one at a time."""
+    _project_with_a_tree(tmp_path)
+    function, method, route, body = _HELD_REQUESTS[held]
+    with _held(function) as (started, release):
+        first = later(call, method, route, body=body)
+        assert started.wait(_HOLD_LIMIT)
+        method, route, body = _FILE_REQUESTS[waiting]
+        second = later(call, method, route, body=body)
+        # However long this waits, the answer comes only after the release.
+        assert not _answered(second, _SHORT_WAIT)
+        release.set()
+        assert first.result(_ANSWER_WAIT)[0] == 200
+        assert second.result(_ANSWER_WAIT)[0] == 200
+
+
+def test_requests_that_open_no_project_file_do_not_wait(
+    monkeypatch, call, later, tmp_path: Path
+) -> None:
+    """The editor, a program and a refused request are not held back."""
+    _project_with_a_tree(tmp_path)
+    # No program is started: only the way through the handler is checked.
+    ran = {"ok": True, "returncode": 0, "stdout": "", "stderr": ""}
+    monkeypatch.setattr(idle, "run_source", lambda *args, **options: ran)
+    monkeypatch.setattr(idle, "run_terminal_command", lambda *args, **options: ran)
+    source = {"source": "x = 1\n", "path": "a.c4", "line": 0, "column": 1}
+    requests: list[tuple[int, str, str, dict[str, Any]]] = [
+        (200, "POST", f"/api/{route}", {"body": {**source, "command": "x"}})
+        for route in ["compile", "format", "complete", "hover", "signature"]
+        + ["run", "terminal"]
+    ]
+    requests += [
+        (200, "GET", "/api/sample", {}),
+        (200, "GET", f"/?token={TOKEN}", {"token": False}),
+        # Refused at the gate, before any route is reached.
+        (403, "GET", "/api/tree", {"token": False}),
+        (403, "POST", "/api/file-action", {"token": False, "body": _DELETE_BIG}),
+    ]
+    with _held("rmtree") as (started, release):
+        first = later(call, "POST", "/api/file-action", body=_DELETE_BIG)
+        assert started.wait(_HOLD_LIMIT)
+        sent = [
+            (status, route, later(call, method, route, **options))
+            for status, method, route, options in requests
+        ]
+        for status, route, request in sent:
+            assert _answered(request, _ANSWER_WAIT), route
+            assert request.result()[0] == status, route
+        # All of them were answered while the delete was still at work.
+        assert not first.done()
+        release.set()
+        assert first.result(_ANSWER_WAIT)[0] == 200
+
+
+@pytest.mark.parametrize(
+    ("route", "function"),
+    [("run", "run_source"), ("terminal", "run_terminal_command")],
+)
+def test_program_that_runs_does_not_hold_back_a_save(
+    call, later, tmp_path: Path, route: str, function: str
+) -> None:
+    """A long program must not stop the editor from saving."""
+    ran = {"ok": True, "returncode": 0, "stdout": "", "stderr": ""}
+    # The stand-in waits where the program would run; none is started.
+    with _held(function, lambda *args, **options: ran) as (started, release):
+        body = {"source": "x = 1\n", "command": "x"}
+        running = later(call, "POST", f"/api/{route}", body=body)
+        assert started.wait(_HOLD_LIMIT)
+        save = {"path": "a.txt", "source": "saved"}
+        saving = later(call, "POST", "/api/save", body=save)
+        assert _answered(saving, _ANSWER_WAIT) and saving.result()[0] == 200
+        assert not running.done()
+        release.set()
+        assert running.result(_ANSWER_WAIT)[0] == 200
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "saved"
+
+
+@pytest.mark.parametrize("kind", sorted(_FILE_REQUESTS))
+def test_answer_on_its_way_does_not_hold_back_the_next_request(
+    monkeypatch, call, later, tmp_path: Path, kind: str
+) -> None:
+    """An answer is sent after its request has finished with the files."""
+    _project_with_a_tree(tmp_path)
+    method, route, body = _FILE_REQUESTS[kind]
+    started, release = threading.Event(), threading.Event()
+    real = _IdleHandler._send_json
+
+    def send_slowly(handler: _IdleHandler, payload: Any, *, status: int = 200) -> None:
+        """Send as the server does, but the first answer only when told."""
+        first = handler.command == method and handler.path == route
+        if first and not started.is_set():
+            started.set()
+            release.wait(_HOLD_LIMIT)
+        real(handler, payload, status=status)
+
+    monkeypatch.setattr(_IdleHandler, "_send_json", send_slowly)
+    try:
+        # The work on the files is done; the answer stands for one that a
+        # client takes in slowly.
+        slow = later(call, method, route, body=body)
+        assert started.wait(_HOLD_LIMIT)
+        save = {"path": "other.txt", "source": "saved"}
+        saving = later(call, "POST", "/api/save", body=save)
+        assert _answered(saving, _ANSWER_WAIT) and saving.result()[0] == 200
+        assert not slow.done()
+        release.set()
+        assert slow.result(_ANSWER_WAIT)[0] == 200
+    finally:
+        release.set()
+    assert (tmp_path / "other.txt").read_text(encoding="utf-8") == "saved"
+
+
+@pytest.mark.parametrize("kind", ["refused path", "missing source", "failure"])
+def test_file_action_that_fails_does_not_hold_back_the_next_request(
+    call, later, tmp_path: Path, outside: Path, kind: str
+) -> None:
+    """An operation that ends in an error leaves the next request free."""
+    _project_with_a_tree(tmp_path)
+    before = _files(outside)
+    if kind == "failure":
+
+        def fail(*args: Any, **options: Any) -> None:
+            """Stand in for an operation that ends in an unexpected error."""
+            raise RuntimeError("stopped by the test")
+
+        with _held("rmtree", fail) as (_, release):
+            release.set()
+            # The server has no answer for it and closes the connection.
+            with pytest.raises((http.client.HTTPException, OSError)):
+                call("POST", "/api/file-action", body=_DELETE_BIG)
+    else:
+        body = {
+            "refused path": {"action": "delete", "path": str(outside / "keep.txt")},
+            "missing source": {"action": "rename", "path": "no", "newPath": "b"},
+        }[kind]
+        assert call("POST", "/api/file-action", body=body)[0] == 400
+    for method, route, body in _FILE_REQUESTS.values():
+        request = later(call, method, route, body=body)
+        assert _answered(request, _ANSWER_WAIT), route
+        assert request.result()[0] == 200, route
+    assert _files(outside) == before
+
+
+def test_servers_in_one_process_do_not_wait_for_each_other(
+    call, later, tmp_path: Path, tmp_path_factory
+) -> None:
+    """Each server handles its own requests one at a time, not those of all."""
+    _project_with_a_tree(tmp_path)
+    other = tmp_path_factory.mktemp("other")
+    _project_with_a_tree(other)
+    server, thread = _start(other, token=TOKEN)
+    try:
+        host = f"127.0.0.1:{server.server_address[1]}"
+        with _held("rmtree") as (started, release):
+            first = later(call, "POST", "/api/file-action", body=_DELETE_BIG)
+            assert started.wait(_HOLD_LIMIT)
+            # The same requests that wait on the first server are answered
+            # by the second while the first is still at work.
+            for method, route, body in _FILE_REQUESTS.values():
+                request = later(_request, host, method, route, body=body)
+                assert _answered(request, _ANSWER_WAIT), route
+                assert request.result()[0] == 200, route
+            assert not first.done()
+            release.set()
+            assert first.result(_ANSWER_WAIT)[0] == 200
+    finally:
+        _stop(server, thread)
+
+
+@pytest.mark.parametrize("action", ["delete", "duplicate"])
+def test_renames_sent_during_a_tree_operation_wait_for_its_end(
+    call, later, tmp_path: Path, outside: Path, action: str
+) -> None:
+    """What a walk has checked is still there when the operation uses it."""
+    (tmp_path / "big" / "zz" / "J").mkdir(parents=True)
+    (tmp_path / "big" / "zz" / "J" / "own.txt").write_text("own", encoding="utf-8")
+    (tmp_path / "holder").mkdir()
+    _link_directory(tmp_path / "holder" / "J", outside)
+    before = _files(outside)
+
+    def rename_both() -> list[int]:
+        """Rename a directory of the tree, then another one to its name."""
+        renames = [("big/zz", "old"), ("holder", "big/zz")]
+        return [
+            call(
+                "POST",
+                "/api/file-action",
+                body={"action": "rename", "path": source, "newPath": target},
+            )[0]
+            for source, target in renames
+        ]
+
+    with _held("rmtree" if action == "delete" else "copytree") as (started, release):
+        body = {"action": action, "path": "big", "newPath": "c"}
+        first = later(call, "POST", "/api/file-action", body=body)
+        # The tree has been walked; its removal or its copy has not begun.
+        assert started.wait(_HOLD_LIMIT)
+        second = later(rename_both)
+        assert not _answered(second, _SHORT_WAIT)
+        release.set()
+        assert first.result(_ANSWER_WAIT)[0] == 200
+        # The renames find the project as the operation left it: after the
+        # delete there is no `big/zz` to move away.
+        expected = [400, 200] if action == "delete" else [200, 200]
+        assert second.result(_ANSWER_WAIT) == expected
+    assert _files(outside) == before
+    if action == "duplicate":
+        # The copy is the tree as it was checked, with nothing from outside.
+        assert _entries(tmp_path / "c") == {
+            "zz": None,
+            os.path.join("zz", "J"): None,
+            os.path.join("zz", "J", "own.txt"): b"own",
+        }

@@ -1476,21 +1476,32 @@ class _IdleHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/sample":
             self._send_json({"source": SAMPLE_SOURCE, "path": _SCRATCH_NAME})
             return
+        # The remaining routes read files of the project, so each holds the
+        # server's lock while it does. The answer is sent afterwards, so that
+        # a client which takes it in slowly holds back no other request.
         if parsed.path == "/api/tree":
-            self._send_json(project_tree(self.idle_server.cwd))
+            with self.idle_server.project_lock:
+                tree = project_tree(self.idle_server.cwd)
+            self._send_json(tree)
             return
         if parsed.path == "/api/search":
             params = parse_qs(parsed.query)
             query = params.get("q", [""])[0]
-            self._send_json(search_project(self.idle_server.cwd, query))
+            with self.idle_server.project_lock:
+                found = search_project(self.idle_server.cwd, query)
+            self._send_json(found)
             return
         if parsed.path == "/api/snippets":
-            self._send_json(load_snippets(self.idle_server.cwd))
+            with self.idle_server.project_lock:
+                snippets = load_snippets(self.idle_server.cwd)
+            self._send_json(snippets)
             return
         if parsed.path == "/api/file":
             params = parse_qs(parsed.query)
             path = params.get("path", [""])[0]
-            self._handle_open(path)
+            with self.idle_server.project_lock:
+                answer, status = self._open_file(path)
+            self._send_json(answer, status=status)
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -1558,21 +1569,28 @@ class _IdleHandler(BaseHTTPRequestHandler):
                 )
             )
             return
+        # Saving, the file actions and the snippets read or change files of
+        # the project, so each holds the server's lock from before its path is
+        # checked until its operation has ended, and sends its answer
+        # afterwards. No route that runs a program of the user holds it.
         if parsed.path == "/api/save":
-            self._handle_save(payload)
+            with self.idle_server.project_lock:
+                answer, status = self._save_file(payload)
+            self._send_json(answer, status=status)
             return
         if parsed.path == "/api/file-action":
-            result = file_action(self.idle_server.cwd, payload)
+            with self.idle_server.project_lock:
+                result = file_action(self.idle_server.cwd, payload)
             self._send_json(result, status=200 if result.get("ok") else 400)
             return
         if parsed.path == "/api/snippets":
             try:
-                self._send_json(
-                    save_custom_snippets(
+                with self.idle_server.project_lock:
+                    saved = save_custom_snippets(
                         self.idle_server.cwd,
                         list(payload.get("snippets") or []),
                     )
-                )
+                self._send_json(saved)
             except OSError as e:
                 self._send_file_error(e)
             except (ValueError, TypeError) as e:
@@ -1604,24 +1622,33 @@ class _IdleHandler(BaseHTTPRequestHandler):
             raise PermissionError("path is the project directory")
         return _project_rel(target, root)
 
+    def _file_error(self, error: OSError) -> tuple[dict[str, Any], int]:
+        """Return the answer to a file operation that failed or was refused."""
+        return {"ok": False, "error": _os_error_text(error)}, 400
+
     def _send_file_error(self, error: OSError) -> None:
         """Answer a file operation that failed or was refused."""
-        self._send_json({"ok": False, "error": _os_error_text(error)}, status=400)
+        answer, status = self._file_error(error)
+        self._send_json(answer, status=status)
 
-    def _handle_open(self, path: str) -> None:
-        """Send the text of a project file."""
+    def _open_file(self, path: str) -> tuple[dict[str, Any], int]:
+        """Read the text of a project file; return the answer and its status.
+
+        Sends nothing: the caller holds the lock for file requests meanwhile.
+        """
         try:
             target = _resolve_user_path(path, self.idle_server.cwd)
             source = target.read_text(encoding="utf-8")
         except OSError as e:
-            self._send_file_error(e)
-            return
-        self._send_json({"ok": True, "source": source, "path": str(target)})
+            return self._file_error(e)
+        return {"ok": True, "source": source, "path": str(target)}, 200
 
-    def _handle_save(self, payload: dict[str, Any]) -> None:
+    def _save_file(self, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """Write the source of a request to a project file.
 
-        An empty path means the scratch file.
+        An empty path means the scratch file. Returns the answer and its
+        status, and sends nothing: the caller holds the lock for file requests
+        meanwhile.
         """
         path = _path_or(payload.get("path"), _SCRATCH_NAME)
         source = payload.get("source", "")
@@ -1630,9 +1657,8 @@ class _IdleHandler(BaseHTTPRequestHandler):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source, encoding="utf-8")
         except OSError as e:
-            self._send_file_error(e)
-            return
-        self._send_json({"ok": True, "path": str(target)})
+            return self._file_error(e)
+        return {"ok": True, "path": str(target)}, 200
 
     def _send_html(self, text: str, *, status: int = 200) -> None:
         """Send an HTML page."""
@@ -1695,6 +1721,8 @@ class IdleServer(ThreadingHTTPServer):
 
     `token` is the secret every request must carry. `allowed_hosts` holds the
     lower-case `Host` values a browser may send for this server.
+    `project_lock` is held by a request while it reads or changes files of
+    the project, so that such requests are handled one at a time.
     """
 
     # A port belongs to one server at a time. On Windows, address reuse would
@@ -1722,6 +1750,15 @@ class IdleServer(ThreadingHTTPServer):
         self.verbose = verbose
         self.token = token
         self.allowed_hosts = self._host_values()
+        # Every request runs in a thread of its own. Those that read or change
+        # files of the project hold this lock from before their path is
+        # checked until their operation has ended: between the check of a path
+        # and the operation on it, no other request of Studio changes the
+        # project. It does not hold back another program, nor a program that
+        # the user runs from Studio, which may change the project at any time.
+        # One lock per server, and re-entrant, so that an operation which
+        # holds it can call another one that takes it.
+        self.project_lock = threading.RLock()
 
     def server_bind(self) -> None:
         """Bind to one concrete address; raise OSError for a wildcard."""
