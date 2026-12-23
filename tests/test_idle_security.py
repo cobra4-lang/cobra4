@@ -14,6 +14,7 @@ import http.server
 import json
 import os
 import re
+import shutil
 import socket
 import stat
 import subprocess
@@ -1426,3 +1427,173 @@ def test_directory_outside_is_safe_behind_a_link_kept_verbatim(
     assert _files(outside) == before
     assert not (tmp_path / "copied").exists()
     assert (status, json.loads(answer)) == (400, OUTSIDE)
+
+
+UNSAFE_TREE = {
+    "ok": False,
+    "error": "directory contains a name that Studio cannot handle safely",
+}
+
+
+@pytest.fixture
+def make_verbatim() -> Iterator[Callable[[Path], None]]:
+    """Return a function that creates a directory with exactly the given name.
+
+    On Windows the prefix makes the system take every name as written. The
+    directories are removed the same way when the test ends.
+    """
+    prefix = "\\\\?\\" if os.name == "nt" else ""
+    created: list[str] = []
+
+    def make(path: Path) -> None:
+        """Create the directory with one file in it."""
+        verbatim = f"{prefix}{path.parent.resolve()}{os.sep}{path.name}"
+        os.mkdir(verbatim)
+        created.append(verbatim)
+        with open(f"{verbatim}{os.sep}own.txt", "w", encoding="utf-8") as file:
+            file.write("own")
+
+    try:
+        yield make
+    finally:
+        for verbatim in created:
+            shutil.rmtree(verbatim, ignore_errors=True)
+            assert not os.path.lexists(verbatim)
+
+
+def _verbatim_names(directory: Path) -> list[str]:
+    """Return the names in a directory; on Windows, also those of odd entries."""
+    return sorted(os.listdir(directory))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="names are read as written elsewhere")
+@pytest.mark.parametrize("kind", ["junction", "symbolic link"])
+@pytest.mark.parametrize("odd", ["J.", "J ", "J.."])
+def test_delete_keeps_files_outside_beside_an_odd_name(
+    call, make_verbatim, tmp_path: Path, outside: Path, odd: str, kind: str
+) -> None:
+    (outside / "dir").mkdir()
+    (outside / "dir" / "deep.txt").write_text("SECRET", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.txt").write_text("b", encoding="utf-8")
+    if kind == "junction":
+        _link_directory(tmp_path / "sub" / "J", outside)
+    else:
+        _symlink(tmp_path / "sub" / "J", str(outside), directory=True)
+    make_verbatim(tmp_path / "sub" / odd)
+    before = _files(outside)
+    action = {"action": "delete", "path": "sub"}
+    status, answer = call("POST", "/api/file-action", body=action)
+    assert _files(outside) == before
+    assert _verbatim_names(tmp_path / "sub") == sorted(["J", odd, "b.txt"])
+    assert (status, json.loads(answer)) == (400, UNSAFE_TREE)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="names are read as written elsewhere")
+@pytest.mark.parametrize("place", ["sub", "sub/deep"])
+@pytest.mark.parametrize("action", ["delete", "duplicate"])
+def test_tree_with_an_odd_name_is_neither_deleted_nor_copied(
+    call, make_verbatim, tmp_path: Path, place: str, action: str
+) -> None:
+    (tmp_path / place / "K").mkdir(parents=True)
+    (tmp_path / place / "K" / "k.txt").write_text("k", encoding="utf-8")
+    make_verbatim(tmp_path / place / "K.")
+    body = {"action": action, "path": "sub", "newPath": "copy"}
+    status, answer = call("POST", "/api/file-action", body=body)
+    assert _verbatim_names(tmp_path / place) == ["K", "K."]
+    assert (tmp_path / place / "K" / "k.txt").read_text(encoding="utf-8") == "k"
+    assert _verbatim_names(tmp_path) == ["sub"]
+    assert (status, json.loads(answer)) == (400, UNSAFE_TREE)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="names are read as written elsewhere")
+def test_copy_checks_names_behind_an_inner_link(
+    call, make_verbatim, tmp_path: Path
+) -> None:
+    (tmp_path / "real").mkdir()
+    make_verbatim(tmp_path / "real" / "K.")
+    (tmp_path / "sub").mkdir()
+    _link_directory(tmp_path / "sub" / "in", tmp_path / "real")
+    body = {"action": "duplicate", "path": "sub", "newPath": "copy"}
+    status, answer = call("POST", "/api/file-action", body=body)
+    assert (status, json.loads(answer)) == (400, UNSAFE_TREE)
+    assert _verbatim_names(tmp_path) == ["real", "sub"]
+    # A delete removes the link only, so what is behind it does not matter.
+    body = {"action": "delete", "path": "sub"}
+    assert call("POST", "/api/file-action", body=body)[0] == 200
+    assert _verbatim_names(tmp_path / "real") == ["K."]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows drops the dot from such a name")
+def test_odd_name_is_deleted_where_names_are_read_as_written(
+    call, make_verbatim, tmp_path: Path
+) -> None:
+    (tmp_path / "sub").mkdir()
+    make_verbatim(tmp_path / "sub" / "K.")
+    body = {"action": "delete", "path": "sub"}
+    assert call("POST", "/api/file-action", body=body)[0] == 200
+    assert not (tmp_path / "sub").exists()
+
+
+def test_ordinary_tree_with_links_is_deleted(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    (tmp_path / "sub" / "deep" / "deeper").mkdir(parents=True)
+    (tmp_path / "sub" / "deep" / "deeper" / "x.txt").write_text("x", encoding="utf-8")
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "b.txt").write_text("b", encoding="utf-8")
+    _link_directory(tmp_path / "sub" / "deep" / "in", tmp_path / "lib")
+    _link_directory(tmp_path / "sub" / "out", outside)
+    before = _files(outside)
+    body = {"action": "delete", "path": "sub"}
+    assert call("POST", "/api/file-action", body=body)[0] == 200
+    assert _files(outside) == before
+    assert _files(tmp_path) == {
+        "a.txt": b"inside",
+        "lib": None,
+        os.path.join("lib", "b.txt"): b"b",
+    }
+
+
+@pytest.mark.parametrize("action", ["delete", "duplicate"])
+def test_tree_with_a_link_of_another_kind_is_refused(
+    monkeypatch, tmp_path: Path, action: str
+) -> None:
+    root = tmp_path.resolve()
+    (root / "sub" / "x").mkdir(parents=True)
+    real_lstat = Path.lstat
+
+    def lstat(self: Path) -> Any:
+        """Report a redirecting tag that is neither of the usual links."""
+        info = real_lstat(self)
+        if self == root / "sub" / "x":
+            return _entry_info(0x20001234, mode=info.st_mode)
+        return info
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    body = {"action": action, "path": "sub", "newPath": "copy"}
+    assert idle.file_action(str(root), body) == UNSAFE_TREE
+    assert (root / "sub" / "x").is_dir() and not (root / "copy").exists()
+
+
+def test_copy_tells_apart_names_that_differ_in_case_only(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    (tmp_path / "sub").mkdir()
+    if os.name == "nt":
+        command = ["fsutil", "file", "setCaseSensitiveInfo", str(tmp_path / "sub")]
+        if subprocess.run([*command, "enable"], capture_output=True).returncode:
+            pytest.skip("this system does not allow case-sensitive directories")
+    try:
+        for name in ["d", "D"]:
+            (tmp_path / "sub" / name).mkdir()
+    except FileExistsError:
+        pytest.skip("this file system ignores the case of names")
+    # Whichever of the two is walked first, the link must be found.
+    for name in ["d", "D"]:
+        _link_directory(tmp_path / "sub" / name / "out", outside)
+        body = {"action": "duplicate", "path": "sub", "newPath": "copy"}
+        status, answer = call("POST", "/api/file-action", body=body)
+        assert (status, json.loads(answer)) == (400, OUTSIDE)
+        assert not (tmp_path / "copy").exists()
+        os.unlink(tmp_path / "sub" / name / "out")

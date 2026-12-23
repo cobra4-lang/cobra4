@@ -435,6 +435,7 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
 
         if action == "delete":
             if target.is_dir():
+                _check_tree(target, root, follow_links=False)
                 shutil.rmtree(target)
             else:
                 target.unlink()
@@ -455,7 +456,8 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
             if destination.exists():
                 return {"ok": False, "error": "target already exists"}
             if target.is_dir():
-                _refuse_links_outside(target, root)
+                # A copy holds the files behind links, not the links.
+                _check_tree(target, root, follow_links=True)
                 shutil.copytree(target, destination)
             else:
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -518,23 +520,50 @@ def _redirects(info: Any) -> bool:
     return tag == 0 or bool(tag & _NAME_SURROGATE)
 
 
-def _refuse_links_outside(directory: Path, root: Path) -> None:
-    """Raise PermissionError when a copy of `directory` would leave the project.
+_UNSAFE_TREE = "directory contains a name that Studio cannot handle safely"
 
-    A copy holds the files behind links, not the links, so every link is
-    followed here as well. `directory` must be a resolved path.
+# The tag of junctions; `stat` names it on Windows only.
+_MOUNT_POINT_TAG = 0xA0000003
+
+
+def _check_tree(directory: Path, root: Path, *, follow_links: bool) -> None:
+    """Walk a directory before it is deleted or copied; raise PermissionError
+    when that could act outside the project.
+
+    `shutil` builds the paths below `directory` from the names it finds, and
+    no other check sees those. On Windows a name that is not plain can mean
+    another entry than the one listed, so such a name refuses the operation
+    before it changes anything. Elsewhere a name is read as it is written.
+
+    `follow_links` tells whether the operation goes through links, as a copy
+    does: then they must lead into the project, and what is behind them is
+    walked too. `directory` must be a path returned by `_resolve_user_path`.
     """
     pending = [directory]
-    seen: set[Path] = set()
+    # As text: on Windows, equal paths can be two entries whose names differ
+    # in case only.
+    seen: set[str] = set()
     while pending:
         current = pending.pop()
-        if current in seen:
+        if str(current) in seen:
             continue
-        seen.add(current)
-        for entry in current.iterdir():
-            target = _confine(entry, root) if _is_link(entry) else entry
-            if target.is_dir():
-                pending.append(target)
+        seen.add(str(current))
+        names = os.listdir(current)
+        if os.name == "nt" and not all(map(_is_plain_name, names)):
+            raise PermissionError(_UNSAFE_TREE)
+        for name in names:
+            entry = current / name
+            info = entry.lstat()
+            if _redirects(info):
+                # `shutil` knows only these two kinds of link.
+                tag = getattr(info, "st_reparse_tag", 0)
+                if not stat.S_ISLNK(info.st_mode) and tag != _MOUNT_POINT_TAG:
+                    raise PermissionError(_UNSAFE_TREE)
+                if not follow_links:
+                    continue
+                entry = _confine(entry, root)
+            if entry.is_dir():
+                pending.append(entry)
 
 
 def _project_rel(path: Path, root: Path) -> str:
