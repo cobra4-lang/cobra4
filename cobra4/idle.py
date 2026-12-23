@@ -11,6 +11,7 @@ import argparse
 import base64
 import dataclasses
 from functools import lru_cache
+import html
 import ipaddress
 import json
 import os
@@ -1663,18 +1664,58 @@ def serve(
         )
     actual_port = server.server_address[1]
     url = f"http://{host}:{actual_port}/?{_TOKEN_PARAM}={server.token}"
-    print(f"Cobra4 Studio running at {url}")
-    print("Press Ctrl-C to stop.")
-    if open_browser:
-        threading.Timer(0.2, lambda: webbrowser.open(url)).start()
+    page_dir: str | None = None
+    opener: threading.Timer | None = None
     try:
+        print(f"Cobra4 Studio running at {url}")
+        print("Press Ctrl-C to stop.")
+        if open_browser:
+            # The address given to a browser is visible to other users in the
+            # process list, so it names a private file that holds the link.
+            try:
+                page_dir = tempfile.mkdtemp(prefix="cobra4-studio-")
+                page = _write_link_page(Path(page_dir), url)
+            except OSError as e:
+                print(f"warning: cannot open the browser: {e}", file=sys.stderr)
+            else:
+                opener = threading.Timer(0.2, webbrowser.open, [page.as_uri()])
+                opener.start()
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nstopped")
         return 0
     finally:
+        if opener is not None:
+            opener.cancel()
+        if page_dir is not None:
+            shutil.rmtree(page_dir, ignore_errors=True)
         server.server_close()
     return 0
+
+
+def _write_link_page(directory: Path, url: str) -> Path:
+    """Create a page in `directory` that leads to `url`; return its path.
+
+    Only the owner can read the file. An existing file is an error.
+    """
+    path = directory / "studio.html"
+    attribute = html.escape(url, quote=True)
+    text = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0; url={attribute}">
+<title>Cobra4 Studio</title>
+<script>location.replace({_script_literal(url)});</script>
+</head>
+<body><p><a href="{attribute}">Open Cobra4 Studio</a></p></body>
+</html>
+"""
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        file.write(text)
+    return path
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1728,14 +1769,22 @@ def _logo_bytes() -> bytes:
         )
 
 
-def _page_with_token(token: str) -> str:
-    """Return the Studio page with `token` in its script and its logo URL."""
+def _script_literal(value: str) -> str:
+    """Return `value` as a string literal for use inside a script element."""
     # A JSON string is a valid script literal; escaping these characters too
     # keeps it from closing the script element or opening a comment.
-    literal = json.dumps(token)
+    literal = json.dumps(value)
     for char in "<>&":
         literal = literal.replace(char, f"\\u{ord(char):04x}")
-    values = {_TOKEN_SCRIPT_MARK: literal, _TOKEN_URL_MARK: quote(token, safe="")}
+    return literal
+
+
+def _page_with_token(token: str) -> str:
+    """Return the Studio page with `token` in its script and its logo URL."""
+    values = {
+        _TOKEN_SCRIPT_MARK: _script_literal(token),
+        _TOKEN_URL_MARK: quote(token, safe=""),
+    }
     # One pass, so that a mark inside the token itself is never replaced.
     pattern = "|".join(re.escape(mark) for mark in values)
     return re.sub(pattern, lambda match: values[match.group()], _html())

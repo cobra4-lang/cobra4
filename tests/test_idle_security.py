@@ -8,15 +8,20 @@ never be reachable from the network, not even for the length of a test.
 
 from __future__ import annotations
 
+import html
 import http.client
 import http.server
 import json
+import os
 import re
 import socket
+import stat
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import pytest
 
@@ -451,6 +456,91 @@ def test_serve_prints_a_link_with_the_token(monkeypatch, capsys) -> None:
     captured = capsys.readouterr()
     assert re.search(r"http://127\.0\.0\.1:\d+/\?token=[\w-]{20,}", captured.out)
     assert captured.err == ""
+
+
+@pytest.mark.parametrize("ending", [None, KeyboardInterrupt, RuntimeError])
+def test_browser_is_opened_on_a_private_file(monkeypatch, capsys, ending) -> None:
+    opened: list[str] = []
+    called = threading.Event()
+    seen: dict[str, Any] = {}
+
+    def record_open(address: str) -> bool:
+        """Record the address instead of starting a browser."""
+        opened.append(address)
+        called.set()
+        return True
+
+    def look_at_the_file(self: IdleServer) -> None:
+        """Stand in for the server loop: inspect the file, then end."""
+        assert called.wait(timeout=10)
+        path = Path(url2pathname(urlparse(opened[0]).path))
+        seen.update(path=path, page=path.read_text(encoding="utf-8"))
+        seen.update(mode=path.stat().st_mode, dir_mode=path.parent.stat().st_mode)
+        seen.update(token=self.token)
+        if ending is not None:
+            raise ending
+
+    monkeypatch.setattr(idle.webbrowser, "open", record_open)
+    monkeypatch.setattr(IdleServer, "serve_forever", look_at_the_file)
+    if ending is RuntimeError:
+        with pytest.raises(RuntimeError):
+            idle.serve()
+    else:
+        assert idle.serve() == 0
+
+    link = re.search(r"http://\S+", capsys.readouterr().out)
+    assert link is not None and seen["token"] in link.group()
+    assert len(opened) == 1 and opened[0].startswith("file:")
+    assert seen["token"] not in opened[0]
+    assert f'location.replace("{link.group()}")' in seen["page"]
+    assert f'href="{link.group()}"' in seen["page"]
+    assert f'content="0; url={link.group()}"' in seen["page"]
+    assert '<meta name="referrer" content="no-referrer">' in seen["page"]
+    if os.name == "posix":
+        assert stat.S_IMODE(seen["mode"]) == 0o600
+        assert stat.S_IMODE(seen["dir_mode"]) == 0o700
+    assert not seen["path"].exists() and not seen["path"].parent.exists()
+
+
+def test_no_file_is_created_without_a_browser(monkeypatch) -> None:
+    def fail(*args: Any, **options: Any) -> None:
+        """Fail the test when a directory or a browser is asked for."""
+        pytest.fail("nothing must be created or opened")
+
+    monkeypatch.setattr(idle.tempfile, "mkdtemp", fail)
+    monkeypatch.setattr(idle.webbrowser, "open", fail)
+    monkeypatch.setattr(IdleServer, "serve_forever", lambda self: None)
+    assert idle.serve(open_browser=False) == 0
+
+
+def test_studio_runs_when_the_file_cannot_be_written(monkeypatch, capsys) -> None:
+    def refuse(*args: Any, **options: Any) -> None:
+        """Behave like a full or read-only disk."""
+        raise OSError("disk full")
+
+    def fail_to_open(address: str) -> None:
+        """Fail the test instead of starting a real browser."""
+        pytest.fail("no browser must be opened")
+
+    monkeypatch.setattr(idle.tempfile, "mkdtemp", refuse)
+    monkeypatch.setattr(idle.webbrowser, "open", fail_to_open)
+    monkeypatch.setattr(IdleServer, "serve_forever", lambda self: None)
+    assert idle.serve() == 0
+    captured = capsys.readouterr()
+    assert "?token=" in captured.out and "disk full" in captured.err
+
+
+def test_link_is_escaped_in_the_private_file(tmp_path: Path) -> None:
+    link = "http://127.0.0.1:1/?token=\"'</script><b>&"
+    page = idle._write_link_page(tmp_path, link).read_text(encoding="utf-8")
+    assert "<b>" not in page and page.count("</script>") == 1
+    literal = re.search(r"location\.replace\((.*)\);", page)
+    assert literal is not None and json.loads(literal.group(1)) == link
+    href = re.search(r'href="([^"]*)"', page)
+    assert href is not None and html.unescape(href.group(1)) == link
+    # An existing file is never reused.
+    with pytest.raises(FileExistsError):
+        idle._write_link_page(tmp_path, link)
 
 
 def test_command_line_forwards_allow_remote(monkeypatch) -> None:
