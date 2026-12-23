@@ -69,7 +69,12 @@ a list of wrong programs.
   checkers measure time.
 - Two workspaces of the same daemon task are never checked at once.
 - The transcript of every examinee is scanned for paths outside its workspace.
-  A run that read anything outside is void.
+  A run that took in anything it had not written itself is void. A run that
+  wrote, used and removed files of its own outside its workspace broke its
+  instructions: it stays valid and is counted in the notes of the exam.
+- What the report cannot say is written by hand in `notes.md`, beside
+  `report.md`: how the exam was run, the runs that left their workspace, the
+  attempts that do not count, and what the examinees reported.
 
 ## Preparing
 
@@ -225,10 +230,19 @@ in a directory of their own.
   the machine stalls for seconds.
 - In `t06_parallel_fetch` a correct program that gives up at 1.6 s or at 5.9 s
   has about 0.1 s of margin; the statement recommends 3 s.
+- The environment of a worker may name a directory for temporary files that
+  lies outside its workspace. In the baseline exam six of 27 examinees put a
+  probe, a log or a backup of their own there.
+- On 0.6.2 both arms solve all twelve tasks, so passing or failing does not
+  tell two versions of cobra4 apart. The corrections, the sizes and what the
+  examinees report about the manual and the tools do.
 
 ## Changes after the freeze
 
 The tasks are frozen from the first run of the baseline exam; changes before it
 are in the history and are not listed here.
 
-None.
+- During the baseline exam, before any run was checked: the rule on void runs
+  was narrowed from "read anything outside" to "took in anything it had not
+  written itself" (see "How an exam is run" and the notes of that exam). No
+  task changed.
