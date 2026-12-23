@@ -36,7 +36,8 @@ A note is a JSON object with exactly two fields: `id`, a whole number, and
   value arrives percent-encoded as UTF-8, as usual in a URL (a space as `%20`;
   a `+` does not occur). An empty value keeps all notes.
 - An `<id>` that is not a number is answered like a note that does not
-  exist: 404.
+  exist: 404. An `<id>` is a number when it is written with the digits `0` to
+  `9` only.
 - A request is in the table by its method and its path together. Every other
   request with `GET`, `POST` or `DELETE` is answered with 404: `GET /healthy`,
   `GET /notes/1/more` and `DELETE /notes`, for example.
