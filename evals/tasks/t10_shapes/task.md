@@ -2,7 +2,8 @@
 
 Write the program in `{{SOLUTION_FILE}}`, started with `{{RUN}}`. It reads
 `commands.txt` in the working directory, writes `shapes.json` there (both UTF-8)
-and ends with exit status 0, also when the input has error lines.
+and ends with exit status 0, also when the input has error lines. A run that
+takes more than 10 seconds fails.
 
 ## Input
 
@@ -18,7 +19,7 @@ words separated by one or more spaces (leading and trailing spaces do not count)
 - `scale F` sets the factor to F; it replaces the previous factor. The factor
   starts at 1 and multiplies every size of the shapes on the following lines.
 
-A number is digits, optionally followed by a point and more digits (`4`,
+A number is digits (`0` to `9`), optionally followed by a point and more digits (`4`,
 `2.50`), and must be greater than zero. Nothing else is a number: `-3`, `+3`,
 `.5`, `3.`, `1e3` and `nan` are not.
 
@@ -36,16 +37,16 @@ error line adds no shape; a wrong `scale` line leaves the factor unchanged.
   `kind` is the first word of the line. `scale` lines are not shapes.
 - `errors`: an array in file order of `{"line", "text"}`; `text` is the line as
   written with leading and trailing spaces removed (inner spaces unchanged).
-- `total_area`: the sum of the unrounded areas, rounded afterwards; 0 when
-  there is no shape.
+- `total_area`: the sum of the areas of the shapes, added before any rounding;
+  0 when there is no shape.
 - `largest`: the string `<kind> at line <n>` for the shape with the greatest
   area, the first such line when several are equally great; `null` when there
-  is no shape.
+  is no shape. Areas are compared as computed, before any rounding.
 
-`area`, `perimeter` and `total_area` are numbers written with at most three
-decimals (rounded; `12` and `12.5` are fine), compared with a tolerance of 0.002.
+`area`, `perimeter` and `total_area` are numbers, compared with a tolerance of
+0.002: three decimals are enough.
 Formulas, with sizes already multiplied by the factor: circle area `pi*R*R` and
-perimeter `2*pi*R`, using pi to full double precision; triangle area by Heron's
+perimeter `2*pi*R` (pi = 3.14159265...); triangle area by Heron's
 formula `sqrt(s*(s-A)*(s-B)*(s-C))` with `s = (A+B+C)/2`.
 
 ## Example

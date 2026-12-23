@@ -96,5 +96,14 @@ def test_approximate_pi_fails():
     _fails("math.pi", "3.14159", "area")
 
 
-def test_unrounded_numbers_fail():
-    _fails("round(value, 3)", "value", "decimals")
+@pytest.mark.parametrize(
+    "old, new, word",
+    [
+        ("key=lambda shape: shape[2]", "key=lambda s: round(s[2], 3)", "largest"),
+        ('r"[0-9]+(?:\\.[0-9]+)?"', 'r"\\d+(?:\\.\\d+)?"', "errors"),
+        ('r"[0-9]+(?:\\.[0-9]+)?"', 'r"[0-9]+(?:\\.[0-9]+)*"', "errors"),
+    ],
+    ids=["largest-from-rounded", "any-digits", "several-points"],
+)
+def test_reviewed_mistake_fails(old, new, word):
+    _fails(old, new, word)

@@ -82,6 +82,8 @@ MIXED_ERRORS = [
     (60, "circle inf"),
     (61, "square 1_000"),
     (62, "square 2,5"),
+    (81, "square 1.2.3"),
+    (82, "square ٣"),
 ]
 # Equally large shapes: the first one wins, whatever its kind.
 SCENARIOS = [
@@ -104,6 +106,12 @@ SCENARIOS = [
         [],
         "square at line 2",
     ),
+    (
+        "near.txt",
+        [(1, "square", (4,)), (2, "square", (4.00001,))],
+        [],
+        "square at line 2",
+    ),
 ]
 
 
@@ -117,16 +125,6 @@ def _measure(kind: str, sizes: tuple) -> tuple[float, float]:
         return sizes[0] * sizes[1], 2 * (sizes[0] + sizes[1])
     half = sum(sizes) / 2
     return math.sqrt(half * math.prod(half - side for side in sizes)), sum(sizes)
-
-
-def _number(expect: Expect, actual, expected: float, what: str) -> None:
-    """Expect a number close to ``expected``, with at most three decimals."""
-    expect.close(actual, expected, what, tol=0.002)
-    if isinstance(actual, float):
-        expect.that(
-            abs(round(actual, 3) - actual) <= 1e-9,
-            f"{what}: {actual} has more than three decimals",
-        )
 
 
 def _check_output(expect: Expect, name: str, got, shapes, errors, largest) -> None:
@@ -167,14 +165,11 @@ def _check_output(expect: Expect, name: str, got, shapes, errors, largest) -> No
             ["area", "kind", "line", "perimeter"],
             f"{name}: keys of the shape of line {line}",
         )
-        _number(expect, entry.get("area"), area, f"{name}: area of line {line}")
-        _number(
-            expect,
-            entry.get("perimeter"),
-            perimeter,
-            f"{name}: perimeter of line {line}",
-        )
-    _number(expect, got.get("total_area"), total, f"{name}: total_area")
+        what = f"{name}: area of line {line}"
+        expect.close(entry.get("area"), area, what, tol=0.002)
+        what = f"{name}: perimeter of line {line}"
+        expect.close(entry.get("perimeter"), perimeter, what, tol=0.002)
+    expect.close(got.get("total_area"), total, f"{name}: total_area", tol=0.002)
     expect.equal(got.get("largest"), largest, f"{name}: largest")
     expect.equal(
         got.get("errors"),
@@ -184,7 +179,7 @@ def _check_output(expect: Expect, name: str, got, shapes, errors, largest) -> No
 
 
 def check(sol):
-    """Run the program on three command files it has not seen."""
+    """Run the program on command files it has not seen."""
     expect = Expect()
     output = sol.workdir / "shapes.json"
     timed_out = False
