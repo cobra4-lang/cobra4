@@ -3,6 +3,7 @@
 Write a program in `{{SOLUTION_FILE}}` that summarises the sales in
 `orders.csv` and writes `report.json`. It is started with `{{RUN}}` in the
 directory that holds `orders.csv`, and must exit with status 0.
+A run that takes more than 10 seconds fails.
 
 ## Input
 
@@ -28,12 +29,12 @@ exactly these keys:
 
 - `country`: the country code;
 - `orders`: the number of orders that count;
-- `total`: the sum of their amounts, a JSON number rounded to two decimals;
+- `total`: the sum of their amounts, a JSON number (compared with a
+  tolerance of 0.005);
 - `top_customer`: the customer whose orders that count in this country add up
   to the largest sum. If several customers share that sum, the one whose name
   comes first when names are compared character by character by Unicode code
-  point: an upper case letter comes before every lower case one, and `Z`
-  before `É`.
+  point: `A`-`Z` come before `a`-`z`, and `Z` before `É`.
 
 The list is sorted by `total`, largest first; countries with the same total
 are sorted by `country`, A to Z.

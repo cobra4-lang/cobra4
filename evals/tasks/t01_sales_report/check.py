@@ -6,9 +6,8 @@ from evals.harness.api import Expect, load_json
 
 DATA = Path(__file__).with_name("check_data")
 
-# Seconds for one run, and for both together: a whole check must stay under 15.
+# Seconds that each run of the program may take.
 RUN_LIMIT = 10
-TOTAL_LIMIT = 14
 
 # The report of check_data/orders.csv: skipped, then the countries in order.
 SKIPPED = 4
@@ -25,7 +24,7 @@ TIES_COUNTRIES = (
     ("FR", 2, 900.50, "Anne Roy"),
     ("ES", 5, 800.00, "Zeno Riva"),
     ("IT", 9, 800.00, "Marco Vitale"),
-    ("DE", 1, 120.25, "Hans Kurz"),
+    ("DE", 4, 520.25, "de Santis Rita"),
 )
 KEYS = ["country", "orders", "top_customer", "total"]
 
@@ -33,9 +32,9 @@ KEYS = ["country", "orders", "top_customer", "total"]
 def check(sol):
     """Run the program on two order files and compare both reports."""
     expect = Expect()
-    spent = _check_file(expect, sol, "orders.csv", SKIPPED, COUNTRIES, "", RUN_LIMIT)
+    ended = _check_file(expect, sol, "orders.csv", SKIPPED, COUNTRIES, "")
     # A program that hung once is not run again.
-    if spent is not None:
+    if expect.that(ended, "second file, not run: the first run timed out"):
         _check_file(
             expect,
             sol,
@@ -43,35 +42,34 @@ def check(sol):
             TIES_SKIPPED,
             TIES_COUNTRIES,
             "second file, ",
-            min(RUN_LIMIT, TOTAL_LIMIT - spent),
         )
     return expect.result()
 
 
-def _check_file(expect, sol, source, skipped, countries, prefix, limit):
+def _check_file(expect, sol, source, skipped, countries, prefix):
     """Run on one file and compare report.json.
 
-    Return the seconds the run took, or None when it did not end.
+    Return False when the run did not end in time.
     """
     (sol.workdir / "orders.csv").write_bytes((DATA / source).read_bytes())
     report_path = sol.workdir / "report.json"
     report_path.unlink(missing_ok=True)
 
-    outcome = sol.run(timeout=limit)
+    outcome = sol.run(timeout=RUN_LIMIT)
     expect.equal(outcome.returncode, 0, f"{prefix}exit status")
-    spent = None if outcome.returncode is None else outcome.seconds
+    ended = outcome.returncode is not None
 
     report = load_json(report_path)
     if not expect.that(
         isinstance(report, dict),
         f"{prefix}report.json is missing or not a JSON object",
     ):
-        return spent
+        return ended
     keys = ["countries", "skipped"]
     expect.equal(sorted(report), keys, f"{prefix}keys of report.json")
     expect.equal(report.get("skipped"), skipped, f"{prefix}skipped")
     _check_countries(expect, report.get("countries"), countries, prefix)
-    return spent
+    return ended
 
 
 def _check_countries(expect, countries, wanted, prefix):

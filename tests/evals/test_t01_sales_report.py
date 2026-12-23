@@ -157,3 +157,17 @@ def test_ranking_customers_by_their_number_of_orders_fails():
         ("def read_orders", "COUNTS = {}\n\n\ndef read_orders"),
     )
     assert "top_customer" in found
+
+
+def test_putting_every_capital_first_fails():
+    found = failures_with(
+        (TOP_KEY, "key=lambda name: (-by_customer[name], not name[0].isupper(), name)")
+    )
+    assert "second file, countries, DE: top_customer" in found
+
+
+def test_a_run_that_hangs_skips_the_second_file():
+    found = failures_with(
+        ("def main():", "def main():\n    __import__('time').sleep(60)")
+    )
+    assert "second file, not run" in found
