@@ -510,31 +510,6 @@ class _Transformer(Transformer):
                 break
         return N.TaskAssign(var=var, call=call, loc=_loc(meta))
 
-    # ---------- resource (IaC) ----------
-
-    def resource_decl(self, meta, children):
-        # children: [RESOURCE_KW, NAME, _ResourceAdapter, *resource_fields]
-        name = str(children[1])
-        adapter_path = ""
-        fields_list: list[tuple[str, N.Expr]] = []
-        for c in children[2:]:
-            if isinstance(c, _ResourceAdapter):
-                adapter_path = c.path
-            elif isinstance(c, _ResourceField):
-                fields_list.append((c.name, c.value))
-        return N.ResourceDecl(
-            name=name,
-            adapter_path=adapter_path,
-            fields=fields_list,
-            loc=_loc(meta),
-        )
-
-    def resource_adapter(self, meta, children):
-        return _ResourceAdapter(path=".".join(str(c) for c in children))
-
-    def resource_field(self, meta, children):
-        return _ResourceField(name=str(children[0]), value=children[1])
-
     # ---------- Patterns ----------
 
     def pat_num(self, meta, children):
@@ -922,17 +897,6 @@ class _Parallel:
 @dataclass
 class _EffectClause:
     effects: list[str]
-
-
-@dataclass
-class _ResourceAdapter:
-    path: str
-
-
-@dataclass
-class _ResourceField:
-    name: str
-    value: N.Expr
 
 
 @dataclass

@@ -2,7 +2,7 @@
 
 Each test is a real-ish program that exercises 2+ of the features
 shipped in the 0.2 line: data classes, Result/?, async/await,
-workflow, effects, IaC. Where the language alone wouldn't
+workflow, effects. Where the language alone wouldn't
 catch a regression, end-to-end execution does.
 """
 
@@ -17,7 +17,6 @@ import pytest
 
 from cobra4.parser import parse
 from cobra4.codegen import generate
-from cobra4.runtime import infra as infra_mod
 from cobra4.runtime.workflow import Workflow
 from cobra4.runtime.result import Ok, Err, _c4_try_propagate, _C4Propagate
 
@@ -205,45 +204,6 @@ def test_pure_fn_calling_log_inside_workflow_still_warns_at_check(
     )
     out = proc.stdout + proc.stderr
     assert "E001" in out, out
-
-
-# ---------- IaC + workflow combined ----------
-
-
-def test_iac_apply_then_workflow_reads_resource_state(tmp_path: Path) -> None:
-    """Apply infra first, then a regular cobra4 program reads the file
-    that the resource created. Ties together the two phases."""
-    infra_src = tmp_path / "infra.c4"
-    infra_src.write_text(
-        "resource manifest = local.file {\n"
-        '    path: "./manifest.json"\n'
-        '    contents: {"items": [{"id": 1}, {"id": 2}, {"id": 3}]}\n'
-        "}\n"
-    )
-    code, out = (
-        subprocess.run(
-            [sys.executable, "-m", "cobra4.cli", "infra", "apply", str(infra_src)],
-            capture_output=True,
-            text=True,
-            cwd=tmp_path,
-        ).returncode,
-        "",
-    )
-    assert code == 0
-    assert (tmp_path / "manifest.json").exists()
-
-    consume_src = tmp_path / "consume.c4"
-    consume_src.write_text(
-        'm = read("./manifest.json")\n' 'log("loaded", n=len(m["items"]))\n'
-    )
-    proc = subprocess.run(
-        [sys.executable, "-m", "cobra4.cli", "run", str(consume_src)],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert "n=3" in proc.stderr
 
 
 # ---------- regression: existing examples still run end-to-end ----------

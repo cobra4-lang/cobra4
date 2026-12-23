@@ -543,20 +543,6 @@ class WorkflowDecl(Stmt):
 
 
 @dataclass
-class ResourceDecl(Stmt):
-    """``resource NAME = adapter.path { field: expr ... }``.
-
-    Declarative infrastructure: not executed by ``c4 run`` (the call
-    just registers with the infra registry). Run with ``c4 infra
-    plan|apply|destroy``.
-    """
-
-    name: str = ""
-    adapter_path: str = ""  # dotted, e.g. "aws.s3" or "local.file"
-    fields: list[tuple[str, Expr]] = field(default_factory=list)
-
-
-@dataclass
 class DataSumDecl(Stmt):
     """``data Event { OrderPlaced(id: str) ... }``.
 

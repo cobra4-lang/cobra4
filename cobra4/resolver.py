@@ -264,8 +264,6 @@ class Resolver:
             # Each task var becomes a module-level binding after run().
             for t in s.tasks:
                 self.module_scope.define(t.var, t.loc)
-        elif isinstance(s, N.ResourceDecl):
-            self.module_scope.define(s.name, s.loc)
         elif isinstance(s, N.Use):
             self.module_scope.define(s.alias or _last_segment(s.target), s.loc)
         elif isinstance(s, N.Assign):
@@ -400,10 +398,6 @@ class Resolver:
                 if t.call is not None:
                     self._visit_expr(t.call)
             self._leave()
-        elif isinstance(s, N.ResourceDecl):
-            self._define(s.name, s.loc)
-            for _, expr in s.fields:
-                self._visit_expr(expr)
         elif isinstance(s, N.ClassDecl):
             self._define(s.name, s.loc)
             self._enter("class")

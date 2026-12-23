@@ -46,9 +46,8 @@ serve handler on :8080
     assert result.symbols[0]["name"] == "handler"
 
 
-def test_idle_graph_includes_schedules_events_and_resources() -> None:
+def test_idle_graph_includes_schedules_and_events() -> None:
     module = parse("""\
-resource bucket = aws.s3 { name: "demo" }
 every 5 seconds { log("tick") }
 on event from queue("jobs") { log("job") }
 """)
@@ -56,7 +55,7 @@ on event from queue("jobs") { log("job") }
     graph = build_graph(module)
 
     kinds = {node["kind"] for node in graph["nodes"]}
-    assert {"resource", "schedule", "event", "log"} <= kinds
+    assert {"schedule", "event", "log"} <= kinds
 
 
 def test_idle_editor_completions_include_builtins_scope_and_members() -> None:

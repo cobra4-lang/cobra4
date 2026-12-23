@@ -16,7 +16,6 @@ start: (_NL | stmt)*
      | class_decl
      | data_decl
      | workflow_decl
-     | resource_decl
      | use_stmt
 
 ?simple_stmt: assign_or_expr
@@ -152,13 +151,6 @@ workflow_decl: WORKFLOW_KW NAME "{" (_NL | task_assign)* "}"
 WORKFLOW_KW: "workflow"
 task_assign: NAME "=" TASK_KW postfix_expr
 TASK_KW: "task"
-
-// `resource NAME = adapter.path { field: expr ... }` — declarative
-// infrastructure. Adapters are looked up by dotted path at apply time.
-resource_decl: RESOURCE_KW NAME "=" resource_adapter "{" (_NL | resource_field)* "}"
-RESOURCE_KW: "resource"
-resource_adapter: NAME ("." NAME)*
-resource_field: NAME ":" expr
 
 // ---------- Patterns ----------
 

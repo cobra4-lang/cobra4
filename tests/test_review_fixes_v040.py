@@ -1,16 +1,12 @@
 """Regression tests for the code-review fixes in 0.5.0.
 
 These cover the specific bugs the review flagged: codegen fallback that
-called an undefined helper, non-atomic infra state writes, and the SQL
-plugin's braces-in-strings bug.
+called an undefined helper, and the SQL plugin's braces-in-strings bug.
 """
 
 from __future__ import annotations
 
-import json
 import os
-import threading
-from pathlib import Path
 
 import pytest
 
@@ -18,7 +14,6 @@ from cobra4 import ast_nodes as N
 from cobra4.codegen import CodegenError, _lambda_to_str
 from cobra4.parser import parse
 from cobra4.plugins.builtin.sql import _find_sql_blocks, _transform as _sql_transform
-from cobra4.runtime import infra as infra_mod
 
 # ---------- codegen: dead helper now raises a clean compile error ----------
 
@@ -56,53 +51,6 @@ def test_expression_body_lambda_works() -> None:
         body=N.Name(name="x"),
     )
     assert "lambda x: x" in _lambda_to_str(lam)
-
-
-# ---------- infra: atomic state write ----------
-
-
-def test_save_state_is_atomic(tmp_path: Path) -> None:
-    """The state file should be updated via temp + replace so a crash
-    can't leave a half-written JSON. Verified by checking that no
-    `.tmp` file is left after a successful write."""
-    state_path = tmp_path / "state.json"
-    infra_mod.save_state({"hello": {"k": "v"}}, state_path)
-    assert state_path.exists()
-    assert json.loads(state_path.read_text()) == {"hello": {"k": "v"}}
-    # No leftover temp file
-    assert not (tmp_path / "state.json.tmp").exists()
-
-
-def test_save_state_overwrites_atomically(tmp_path: Path) -> None:
-    """Repeated writes converge on the latest state."""
-    state_path = tmp_path / "state.json"
-    infra_mod.save_state({"a": {"v": 1}}, state_path)
-    infra_mod.save_state({"a": {"v": 2}, "b": {}}, state_path)
-    data = json.loads(state_path.read_text())
-    assert data["a"]["v"] == 2
-    assert "b" in data
-
-
-def test_save_state_concurrent_does_not_corrupt(tmp_path: Path) -> None:
-    """Two threads writing the same state file end up with one
-    well-formed file. The contents may be either thread's writeout,
-    but JSON must always parse — never half-written."""
-    state_path = tmp_path / "state.json"
-
-    def writer(tag: str) -> None:
-        for _ in range(50):
-            infra_mod.save_state({tag: {"v": tag}}, state_path)
-
-    t1 = threading.Thread(target=writer, args=("a",))
-    t2 = threading.Thread(target=writer, args=("b",))
-    t1.start()
-    t2.start()
-    t1.join()
-    t2.join()
-
-    # Whatever the result, the file must parse cleanly.
-    data = json.loads(state_path.read_text())
-    assert data  # non-empty
 
 
 # ---------- SQL plugin: braces inside string literals ----------

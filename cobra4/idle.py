@@ -885,15 +885,6 @@ def build_symbols(module: N.Module) -> list[dict[str, Any]]:
                     "detail": f"workflow {stmt.name}",
                 }
             )
-        elif isinstance(stmt, N.ResourceDecl):
-            symbols.append(
-                {
-                    "name": stmt.name,
-                    "kind": "resource",
-                    "line": line,
-                    "detail": stmt.adapter_path,
-                }
-            )
     return symbols
 
 
@@ -1046,10 +1037,6 @@ class _GraphBuilder:
                     None, task.var, "task", fmt_expr(task.call), line
                 )
                 self.add_edge(node, t_node, "task")
-            return
-        if isinstance(stmt, N.ResourceDecl):
-            node = self.add_node(None, stmt.name, "resource", stmt.adapter_path, line)
-            self.add_edge(parent, node, "declares")
             return
         if isinstance(stmt, N.If):
             node = self.add_node(None, "if", "flow", fmt_expr(stmt.cond), line)
@@ -3045,7 +3032,7 @@ svg.graph {{ display: block; width: 100%; height: 100%; min-height: 420px; }}
 .kind-log rect {{ fill: #f6ecf4; stroke: #bf83b5; }}
 .kind-flow rect {{ fill: #f2f5f6; stroke: #9fb0b8; }}
 .kind-schedule rect, .kind-event rect {{ fill: #fff8e1; stroke: #c5a549; }}
-.kind-resource rect, .kind-deploy rect, .kind-cloud rect {{ fill: #e9f6f1; stroke: #5aa382; }}
+.kind-deploy rect, .kind-cloud rect {{ fill: #e9f6f1; stroke: #5aa382; }}
 .kind-secret rect, .kind-effect rect {{ fill: #fdecec; stroke: #ce7777; }}
 .kind-fleet rect, .kind-task rect, .kind-workflow rect {{ fill: #edf4ff; stroke: #7fa7d6; }}
 .kind-import rect, .kind-class rect, .kind-value rect {{ fill: #f7f8fb; stroke: #c2cdd3; }}
@@ -4296,7 +4283,7 @@ function highlightCobra4(line) {{
 }}
 
 function highlightCobra4Code(code) {{
-  const keywordPattern = /^(data|class|fn|return|if|elif|else|for|in|while|match|case|try|catch|finally|raise|every|seconds?|on|event|from|serve|deploy|to|resource|use|as|async|await|parallel|where|break|continue|pass)$/;
+  const keywordPattern = /^(data|class|fn|return|if|elif|else|for|in|while|match|case|try|catch|finally|raise|every|seconds?|on|event|from|serve|deploy|to|use|as|async|await|parallel|where|break|continue|pass)$/;
   const builtinPattern = /^(read|save|log|Ok|Err|Result|len|int|str|float|bool|list|dict)$/;
   const tokenPattern = /"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|\\b\\d+(?:\\.\\d+)?\\b|\\b[A-Za-z_][A-Za-z0-9_]*\\b/g;
   let out = "";

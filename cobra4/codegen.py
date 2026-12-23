@@ -230,8 +230,6 @@ def _emit_stmt(em: _Emitter, s: N.Stmt) -> None:
         _emit_data_sum(em, s, line)
     elif isinstance(s, N.WorkflowDecl):
         _emit_workflow(em, s, line)
-    elif isinstance(s, N.ResourceDecl):
-        _emit_resource(em, s, line)
     elif isinstance(s, N.Sandbox):
         effs_repr = ", ".join(repr(e) for e in s.effects)
         em.write(f"with _c4_effect_sandbox({effs_repr}):", line)
@@ -526,20 +524,6 @@ def _emit_workflow(em: _Emitter, s: N.WorkflowDecl, line: int) -> None:
     em.write(f"{wf_var}__results = {wf_var}.run()", line)
     for name in declared:
         em.write(f"{name} = {wf_var}__results[{name!r}]", line)
-
-
-def _emit_resource(em: _Emitter, s: N.ResourceDecl, line: int) -> None:
-    em.write("import cobra4.runtime.infra as _c4_infra", line)
-    # Build a lambda that returns the fields dict — captures any outer
-    # references (including previously-declared resources) so deps wire
-    # up naturally.
-    body_parts = ", ".join(f"{k!r}: {_expr(v)}" for k, v in s.fields)
-    fields_fn = f"lambda: {{{body_parts}}}"
-    em.write(
-        f"{s.name} = _c4_infra.declare_resource("
-        f"{s.name!r}, {s.adapter_path!r}, {fields_fn})",
-        line,
-    )
 
 
 def _expr_names(e: Optional[N.Expr]) -> list[str]:
