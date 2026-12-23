@@ -38,6 +38,11 @@ def tested_home() -> Path:
     home = c4_home()
     if home is None:
         raise ValueError("set EXAM_C4_HOME to the directory of the cobra4 under test")
+    if os.pathsep in str(home):
+        raise ValueError(
+            f"EXAM_C4_HOME: {home} contains {os.pathsep!r}, which separates the "
+            "directories of PYTHONPATH; use another directory"
+        )
     if not (home / "cobra4" / "cli.py").is_file():
         raise ValueError(f"EXAM_C4_HOME: there is no cobra4 package in {home}")
     if (home / "evals").exists():

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 
 import pytest
@@ -61,11 +62,19 @@ def test_prepare_cobra4_workspace(tmp_tasks, tmp_path, cobra4_home):
     assert cobra4_home.name not in (ws / "py.cmd").read_text(encoding="utf-8")
 
 
-@pytest.fixture(params=["unset", "missing", "empty", "repository"])
+@pytest.fixture(params=["unset", "missing", "empty", "repository", "separator"])
 def bad_home(request, tmp_path, monkeypatch):
     """Every kind of EXAM_C4_HOME that must be refused."""
     (tmp_path / "empty").mkdir()
-    homes = {"missing": tmp_path / "nowhere", "empty": tmp_path / "empty"}
+    # A usable package, but PYTHONPATH would read its directory as two.
+    split = tmp_path / f"semi{os.pathsep}colon"
+    (split / "cobra4").mkdir(parents=True)
+    (split / "cobra4" / "cli.py").write_text("", encoding="utf-8")
+    homes = {
+        "missing": tmp_path / "nowhere",
+        "empty": tmp_path / "empty",
+        "separator": split,
+    }
 
     def apply():
         """Set the variable, or remove it."""
@@ -89,6 +98,30 @@ def test_unusable_cobra4_home_is_refused(tmp_tasks, tmp_path, cobra4_home, bad_h
         prepare_workspace(task, tmp_path / "no", lang="cobra4", port=1)
     assert not (tmp_path / "no").exists()
     with pytest.raises(ValueError, match="EXAM_C4_HOME"):
+        check_workspace(task, ws, lang="cobra4")
+
+
+@pytest.mark.parametrize("obstacle", ["shadowed", "broken"])
+def test_no_verdict_when_another_cobra4_would_run(
+    tmp_tasks, tmp_path, cobra4_export, monkeypatch, obstacle
+):
+    """The home itself looks right, but a solution would not run on it."""
+    home = tmp_path / "home"
+    shutil.copytree(cobra4_export, home)
+    monkeypatch.setenv("EXAM_C4_HOME", str(home))
+    task, ws = load_task("t00_upper", tmp_tasks), tmp_path / "ws"
+    if obstacle == "shadowed":
+        # The directory of the solution comes before the home.
+        package = task.directory / "fixtures" / "cobra4"
+        package.mkdir()
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "cli.py").write_text("", encoding="utf-8")
+    else:
+        broken = "import a_module_that_does_not_exist"
+        (home / "cobra4" / "cli.py").write_text(broken, encoding="utf-8")
+    prepare_workspace(task, ws, lang="cobra4", port=1)
+    (ws / "solution.c4").write_text('print("hello")\n', encoding="utf-8")
+    with pytest.raises(RuntimeError, match="would not run on the cobra4 in"):
         check_workspace(task, ws, lang="cobra4")
 
 

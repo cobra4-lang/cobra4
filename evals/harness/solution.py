@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import shutil
 import socket
+import subprocess
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -18,6 +19,8 @@ from evals.harness.process_tree import ProcessTree, RunOutcome
 from evals.harness.tasks import SOLUTION_FILE
 
 _PROXIES = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
+
+_LOCATE_COBRA4 = "import cobra4.cli; print(cobra4.cli.__file__)"
 
 
 def _listening(port: int) -> bool:
@@ -127,11 +130,36 @@ class Solution:
                     break
                 time.sleep(0.05)
 
-    def _launch(
-        self, verb: str, args: tuple[str, ...], extra: Mapping[str, str] | None
-    ) -> ProcessTree:
-        """Start the program; ``verb`` is the cobra4 command that runs it."""
-        name = SOLUTION_FILE[self.lang]
+    def confirm_cobra4(self) -> None:
+        """Make sure that a cobra4 solution would run on the cobra4 under test.
+
+        The settings can look right and still lead elsewhere, or to a package
+        that cannot be imported. So the package is imported the way ``run``
+        does it, and has to come from the home. ``RuntimeError`` otherwise.
+        """
+        home = tested_home()
+        try:
+            done = subprocess.run(
+                # Like -m, -c searches the current directory first.
+                [python_exe(), "-c", _LOCATE_COBRA4],
+                cwd=self.workdir,
+                env=self._environment(),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"importing the cobra4 in {home} hangs") from exc
+        found = done.stdout.strip()
+        if done.returncode == 0 and Path(found).resolve().is_relative_to(home):
+            return
+        reason = found if done.returncode == 0 else done.stderr
+        raise RuntimeError(f"solutions would not run on the cobra4 in {home}: {reason}")
+
+    def _environment(self) -> dict[str, str]:
+        """Return the environment of the program, without a caller's additions."""
         # Proxy variables exist in both cases, so they are matched in one.
         env = {k: v for k, v in os.environ.items() if k.upper() not in _PROXIES}
         env.update(SOLUTION_ENV)
@@ -139,14 +167,22 @@ class Solution:
         env.pop("PYTHONPATH", None)
         env.pop("PORT", None)
         if self.lang == "cobra4":
+            env["PYTHONPATH"] = str(tested_home())
+        if self.port is not None:
+            env["PORT"] = str(self.port)
+        return env
+
+    def _launch(
+        self, verb: str, args: tuple[str, ...], extra: Mapping[str, str] | None
+    ) -> ProcessTree:
+        """Start the program; ``verb`` is the cobra4 command that runs it."""
+        name = SOLUTION_FILE[self.lang]
+        if self.lang == "cobra4":
             command = [python_exe(), "-m", "cobra4.cli", verb, name]
             if args:
                 # What follows the separator belongs to the program, not to c4.
                 command += ["--", *args]
-            env["PYTHONPATH"] = str(tested_home())
         else:
             command = [python_exe(), name, *args]
-        if self.port is not None:
-            env["PORT"] = str(self.port)
-        env.update(extra or {})
+        env = {**self._environment(), **(extra or {})}
         return ProcessTree(command, self.workdir, env)
