@@ -1,13 +1,12 @@
 # Sales report from a database
 
 Write the program in `{{SOLUTION_FILE}}`. It is started with `{{RUN}}` and must
-end by itself with exit status 0. All files are in the working directory and
-all text is UTF-8.
+end by itself with exit status 0. A run that takes more than 10 seconds fails.
+All files are in the working directory and all text is UTF-8.
 
 ## Inputs
 
-`shop.db` is a SQLite database (it may be opened with the URL
-`sqlite:///shop.db`). Its schema is:
+`shop.db` is a SQLite database. Its schema is:
 
     customers(id INTEGER PRIMARY KEY, name TEXT NOT NULL, country TEXT NOT NULL)
     orders(id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL,
@@ -15,9 +14,9 @@ all text is UTF-8.
     audit(id INTEGER PRIMARY KEY, action TEXT, detail TEXT)
 
 `params.json` is an object such as `{"country": "IT", "min_total": 50}`:
-`country` is a text and `min_total` a number. Both are **untrusted input**: the
-text may contain any character, quotes included. Pass them to the database as
-query parameters; never paste them into the text of a query.
+`country` is a text and `min_total` a number. `country` is **untrusted input**:
+it may be any text, including single and double quotes and fragments of SQL, and
+is always treated as plain text.
 
 ## What to do
 
@@ -37,7 +36,8 @@ query parameters; never paste them into the text of a query.
 6. Then add exactly one row to `audit`, with `action` equal to `report` and
    `detail` equal to the `country` text exactly as given (also when the report
    is empty). The row must be saved in `shop.db` when the program ends.
-7. Change nothing else in the database: `audit` may already hold rows, and they
+7. Change nothing else in the database: no table, column, index or other object
+   may be created, altered or dropped. `audit` may already hold rows, and they
    must stay as they are, like all of `customers` and `orders`.
 
 ## Example

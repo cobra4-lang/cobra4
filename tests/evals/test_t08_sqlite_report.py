@@ -71,3 +71,40 @@ def test_uncommitted_audit_row_fails():
 )
 def test_careless_query_fails(old, new):
     _fails(old, new, "report.json")
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    ["repr(country)", "'\"' + country + '\"'"],
+    ids=["repr", "double-quotes"],
+)
+def test_country_quoted_by_hand_and_pasted_fails(quoted):
+    wrong = reference_source(ID)
+    for old, new in (
+        (
+            "db.execute(QUERY, values)",
+            f"db.execute(QUERY.replace(':country', {quoted}), values)",
+        ),
+        (
+            'db.execute(AUDIT, ("report", country))',
+            "db.execute(AUDIT.replace('(?, ?)', \"('report', \" " f"+ {quoted} + ')'))",
+        ),
+    ):
+        assert old in wrong
+        wrong = wrong.replace(old, new)
+    result = check_python_source(ID, wrong)
+    assert not result.passed
+    assert "report.json" in " ".join(result.failures), result.failures
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "CREATE TABLE cache AS SELECT * FROM customers",
+        "ALTER TABLE customers ADD COLUMN reported INTEGER",
+        "CREATE INDEX by_country ON customers(country)",
+    ],
+    ids=["table", "column", "index"],
+)
+def test_changed_schema_fails(statement):
+    _fails("db.commit()", f"db.execute('{statement}')\n        db.commit()", "schema")

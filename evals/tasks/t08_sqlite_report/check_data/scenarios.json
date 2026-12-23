@@ -59,5 +59,16 @@
     "orders": [[1, 1, 40], [2, 2, 80]],
     "audit": [],
     "expected": [{"name": "Rosa Quispe", "orders": 1, "sum": 40}]
+  },
+  {
+    "name": "both kinds of quotes",
+    "params": {"country": "IT' OR \"1\"=\"1\"; DROP TABLE orders; --", "min_total": 0},
+    "customers": [
+      [1, "Carla Fontana", "IT"], [2, "Hugo Morel", "FR"],
+      [3, "Vera Sala", "IT' OR \"1\"=\"1\"; DROP TABLE orders; --"]
+    ],
+    "orders": [[1, 1, 75], [2, 2, 310], [3, 3, 8.5]],
+    "audit": [],
+    "expected": [{"name": "Vera Sala", "orders": 1, "sum": 8.5}]
   }
 ]

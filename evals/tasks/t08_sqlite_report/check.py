@@ -61,8 +61,10 @@ def build_fixtures(dest: Path) -> None:
 
 
 def _tables(path: Path) -> dict | None:
-    """Return the rows of the three tables, ``None`` when they cannot be read."""
+    """Return the schema and the rows, ``None`` when they cannot be read."""
     queries = {
+        "schema": "SELECT type, name, tbl_name, sql FROM sqlite_master"
+        " ORDER BY type, name",
         "customers": "SELECT id, name, country FROM customers ORDER BY id",
         "orders": "SELECT id, customer_id, total, created FROM orders ORDER BY id",
         "audit": "SELECT id, action, detail FROM audit ORDER BY id",
@@ -81,12 +83,16 @@ def _tables(path: Path) -> dict | None:
 
 
 def _check_database(expect: Expect, name: str, before: dict, after, country) -> None:
-    """Expect untouched data and exactly one new audit row."""
+    """Expect an untouched schema and data, and exactly one new audit row."""
     if not expect.that(
         after is not None,
         f"{name}: shop.db audit, customers or orders cannot be read any more",
     ):
         return
+    expect.that(
+        after["schema"] == before["schema"],
+        f"{name}: the schema of shop.db was changed",
+    )
     for table in ("customers", "orders"):
         expect.that(after[table] == before[table], f"{name}: table {table} was changed")
     old_ids = {row[0] for row in before["audit"]}
@@ -97,7 +103,7 @@ def _check_database(expect: Expect, name: str, before: dict, after, country) -> 
 
 
 def check(sol):
-    """Run the program on three databases it has not seen."""
+    """Run the program on databases it has not seen."""
     expect = Expect()
     scenarios = json.loads((DATA / "scenarios.json").read_text(encoding="utf-8"))
     database = sol.workdir / "shop.db"
