@@ -16,6 +16,9 @@ freeze".
 | `harness/` | the command line described below |
 | `results/<exam>/` | the recorded runs of an exam |
 
+The name of a directory in `results/` ends with the version of the cobra4 it was
+recorded on, after a hyphen: `baseline-0.6.2`.
+
 The tests are in `tests/evals`: every checker accepts its reference and rejects
 a list of wrong programs.
 
