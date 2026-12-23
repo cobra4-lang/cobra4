@@ -1145,3 +1145,45 @@ def test_component_that_cannot_be_examined_is_refused(
     monkeypatch.setattr(Path, "lstat", deny)
     with pytest.raises(PermissionError, match="^path is outside the project$"):
         idle._confine(root / "a.txt", root)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["CON", "prn", "aux.txt", "sub/Nul.tar.gz", "COM1", "com9.c4", "LPT5", "nul .txt"]
+    + ["COM\u00b9", "lpt\u00b3.txt", "conin$", "CONOUT$.txt", "aux/x.txt"],
+)
+def test_device_names_are_refused_on_windows_only(
+    call, tmp_path: Path, outside: Path, name: str
+) -> None:
+    if os.name == "nt":
+        _assert_refused(call, tmp_path, name, outside)
+        _assert_refused(call, tmp_path, str(tmp_path / name), outside)
+    else:
+        body = {"path": name, "source": "mine"}
+        assert call("POST", "/api/save", body=body)[0] == 200
+        assert (tmp_path / name).read_text(encoding="utf-8") == "mine"
+
+
+def test_names_that_only_look_like_devices_are_accepted(call, tmp_path: Path) -> None:
+    for name in ["console.c4", "com10", "com", "com0.txt", "my.con", "nul_/x", "aux-1"]:
+        body = {"path": name, "source": "mine"}
+        assert call("POST", "/api/save", body=body)[0] == 200
+        assert (tmp_path / name).read_text(encoding="utf-8") == "mine"
+
+
+def test_tree_and_search_leave_out_names_that_are_refused(call, tmp_path: Path) -> None:
+    # With this prefix, Windows takes a name as it is written.
+    prefix = "\\\\?\\" if os.name == "nt" else ""
+    created = [Path(f"{prefix}{tmp_path.resolve() / name}") for name in ["dot.", "ok"]]
+    if os.name == "nt":
+        created.append(Path(f"{prefix}{tmp_path.resolve() / 'aux.txt'}"))
+    try:
+        for path in created:
+            path.write_text("needle", encoding="utf-8")
+        tree = json.loads(call("GET", "/api/tree")[1])["tree"]
+        found = json.loads(call("GET", "/api/search?q=needle")[1])["results"]
+    finally:
+        for path in created:
+            path.unlink(missing_ok=True)
+    assert [child["path"] for child in tree["children"]] == ["ok"]
+    assert [item["path"] for item in found] == ["ok"]

@@ -474,10 +474,12 @@ def _skip_project_path(path: Path) -> bool:
 def _shown_in_project(path: Path, root: Path) -> bool:
     """Tell whether the tree and the search include a directory entry.
 
-    A link that leads out of the project is left out altogether, so nothing
-    behind it is ever listed or read.
+    An entry that a request could not name is left out, and so is a link that
+    leads out of the project, so nothing behind it is ever listed or read.
     """
     if _skip_project_path(path):
+        return False
+    if not _is_plain_path(path.relative_to(root).as_posix(), root):
         return False
     try:
         if _is_link(path):
@@ -1838,15 +1840,16 @@ def _confine(path: Path, root: Path) -> Path:
     here and resolved again as long as it contains a link.
     """
     try:
-        # Windows sees a device in names such as NUL, in any directory.
-        if os.name == "nt" and os.path.abspath(path).startswith("\\\\.\\"):
-            raise PermissionError
         for _ in range(_RESOLVE_LIMIT):
             path = path.resolve()
             # Compared exactly, unlike Path.is_relative_to: a Windows directory
             # can hold names that differ in case only, and resolving restores
             # the case.
             if path.parts[: len(root.parts)] != root.parts:
+                break
+            # A link can lead to a device name that the request does not show.
+            names = path.parts[len(root.parts) :]
+            if os.name == "nt" and any(map(_is_device_name, names)):
                 break
             if not _has_link_below(path, root):
                 return path
@@ -1903,10 +1906,26 @@ def _is_plain_path(path: str, root: Path) -> bool:
         return False
     if any(unicodedata.category(char) == "Cc" for char in tail):
         return False
+    parts = [part for part in tail.split("/") if part not in {".", ".."}]
+    if windows and any(_is_device_name(part) for part in parts):
+        return False
     # Windows drops dots and spaces at the end of a name.
-    return not any(
-        part.endswith((".", " ")) and part not in {".", ".."}
-        for part in tail.split("/")
+    return not any(part.endswith((".", " ")) for part in parts)
+
+
+def _is_device_name(name: str) -> bool:
+    """Tell whether Windows reserves `name`, with any extension, for a device.
+
+    Which of them it really opens as a device, and in which directories,
+    depends on its version, so the name alone decides.
+    """
+    stem = name.partition(".")[0].rstrip(" ")
+    return bool(
+        re.fullmatch(
+            r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[1-9\u00b9\u00b2\u00b3]",
+            stem,
+            re.IGNORECASE,
+        )
     )
 
 
