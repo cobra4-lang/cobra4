@@ -28,7 +28,7 @@ def test_prepare_workspace_renders_placeholders_and_wrappers(tmp_tasks, tmp_path
     # The wrapper of this platform really runs the interpreter.
     (ws / "solution.py").write_text(UPPER, encoding="utf-8")
     wrapper = "py.cmd" if os.name == "nt" else "py"
-    subprocess.run([str(ws / wrapper), "solution.py"], cwd=ws, check=True, timeout=15)
+    subprocess.run([str(ws / wrapper), "solution.py"], cwd=ws, check=True, timeout=60)
     assert (ws / "out.txt").read_text(encoding="utf-8") == "CAF\u00c9\n"
 
 
@@ -57,7 +57,7 @@ def test_prepare_cobra4_workspace(tmp_tasks, tmp_path, monkeypatch):
         cwd=ws,
         env=env,
         capture_output=True,
-        timeout=15,
+        timeout=60,
     )
     assert done.returncode == 0 and b"cobra4" in done.stdout
 

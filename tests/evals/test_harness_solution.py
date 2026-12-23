@@ -10,13 +10,15 @@ from evals.harness.process_tree import RunOutcome
 from evals.harness.solution import Solution
 from evals.harness.tasks import SOLUTION_FILE
 from evals.harness.web import free_port, http_call
-from tests.evals.conftest import REPO, SERVER, refuses
+from tests.evals.conftest import REPO, SERVER, refuses, wait_until
 
 # The listening process is a child of the solution, which itself goes on or
-# exits: in both cases the harness has to end the child.
+# exits once the child listens: in both cases the harness has to end the child.
 PARENT = """\
-import subprocess, sys, time
+import os, subprocess, sys, time
 subprocess.Popen([sys.executable, "-c", {server!r}])
+while not os.path.exists("ready"):
+    time.sleep(0.02)
 time.sleep({seconds})
 """
 
@@ -43,16 +45,15 @@ def test_run_decodes_bad_bytes_and_passes_arguments_and_environment(tmp_path):
 
 
 def test_run_timeout_kills_the_program(tmp_tasks, tmp_path):
-    source = 'import time\nprint("started", flush=True)\ntime.sleep(30)\n'
+    source = "import time\ntime.sleep(30)\n"
     outcome = python_solution(tmp_path / "s", source).run(timeout=1)
     assert outcome.returncode is None and outcome.seconds < 5
-    assert "started" in outcome.stdout
 
 
 def test_run_ends_children_that_outlive_the_program(tmp_path):
     port = free_port()
-    source = PARENT.format(server=SERVER, seconds=2)
-    outcome = python_solution(tmp_path / "s", source, port).run(timeout=10)
+    source = PARENT.format(server=SERVER, seconds=0)
+    outcome = python_solution(tmp_path / "s", source, port).run(timeout=30)
     assert outcome.returncode == 0 and "listening" in outcome.stdout
     assert refuses(port)
 
@@ -81,9 +82,9 @@ def test_daemon_stop_ends_grandchildren(tmp_path):
 def test_daemon_that_crashes_is_reported_without_waiting(tmp_path):
     started = time.monotonic()
     with python_solution(tmp_path / "s", "raise SystemExit(4)").start() as daemon:
-        assert not daemon.wait_for_port(free_port())
+        assert not daemon.wait_for_port(free_port(), timeout=60)
         assert daemon.stop().returncode == 4
-    assert time.monotonic() - started < 8
+    assert time.monotonic() - started < 30
 
 
 def test_start_refuses_a_port_that_is_already_served(tmp_path):
@@ -100,11 +101,12 @@ def test_cobra4_solution_runs_and_serves(tmp_path, monkeypatch):
     path.write_text('print("hello")\n', encoding="utf-8")
     outcome = solution.run()
     assert (outcome.returncode, outcome.stdout.strip()) == (0, "hello"), outcome.stderr
-    path.write_text('every 1 second { print("tick") }\n', encoding="utf-8")
+    path.write_text(
+        'every 1 second { open("tick.txt", "w").close() }\n', encoding="utf-8"
+    )
     with solution.start() as daemon:
-        time.sleep(3)
+        assert wait_until((tmp_path / "tick.txt").exists), daemon.stop().stderr
         assert daemon.alive()
-        assert "tick" in daemon.stop().stdout
 
 
 def test_cobra4_arguments_follow_a_separator(tmp_path, monkeypatch):

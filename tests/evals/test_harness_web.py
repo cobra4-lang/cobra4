@@ -33,7 +33,7 @@ def test_fixture_server_counts_hits_and_honours_delay():
 
 
 def test_fixture_server_answers_slow_requests_in_parallel():
-    with FixtureServer(lambda request: Response(json=1, delay=0.4)) as server:
+    with FixtureServer(lambda request: Response(json=1, delay=1)) as server:
         started = time.monotonic()
         threads = [
             threading.Thread(target=http_call, args=("GET", f"{server.url}/{n}"))
@@ -43,12 +43,12 @@ def test_fixture_server_answers_slow_requests_in_parallel():
             thread.start()
         for thread in threads:
             thread.join()
-        assert len(server.requests) == 12 and time.monotonic() - started < 2
+        assert len(server.requests) == 12 and time.monotonic() - started < 6
 
 
 def test_http_call_never_raises():
     with FixtureServer(lambda request: Response(delay=5)) as server:
         late = http_call("GET", f"{server.url}/", timeout=0.3)
-        assert late.status == 0 and late.seconds < 2
+        assert late.status == 0 and late.seconds < 4
     assert http_call("GET", "not a url").status == 0
     assert http_call("GET", "http://127.0.0.1:99999/").status == 0

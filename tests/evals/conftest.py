@@ -6,6 +6,8 @@ The task "t00_upper" asks for ``out.txt`` to hold the upper-cased content of
 
 import json
 import socket
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -56,7 +58,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"ok")
 
 print("listening")
-HTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler).serve_forever()
+server = HTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler)
+open("ready", "w", encoding="utf-8").close()
+server.serve_forever()
 """
 
 SERVER_CHECK = '''\
@@ -111,6 +115,16 @@ def tmp_tasks(tmp_path: Path) -> Path:
     reference.mkdir(parents=True)
     (reference / "solution.py").write_text(UPPER, encoding="utf-8")
     return root
+
+
+def wait_until(condition: Callable[[], bool], timeout: float = 30.0) -> bool:
+    """Wait for a condition; the limit only matters on a very busy machine."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
 
 
 def refuses(port: int) -> bool:
