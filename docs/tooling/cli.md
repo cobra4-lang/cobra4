@@ -54,9 +54,9 @@ c4 fmt: refusing to format hello.c4: 1 comment(s) would be lost. The file was no
 The formatter cannot keep comments yet, so it refuses every file that has
 one outside a plugin construct. It also refuses many files without comments,
 because it cannot yet write back some common syntax, for example
-`try`/`catch`, `else` and `elif`, escapes in strings, multi-line and
-single-quoted strings, parentheses that group an expression, and trailing
-commas. A reason such as `the result does not parse` is about the
+`try`/`catch`, `else` and `elif`, escapes such as `\n` in strings,
+multi-line and single-quoted strings, parentheses that group an expression,
+and trailing commas. A reason such as `the result does not parse` is about the
 formatter's result, not about your file.
 
 The Format action of Studio follows the same rule and lists the reason as a

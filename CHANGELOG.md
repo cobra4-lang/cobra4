@@ -9,7 +9,7 @@ All notable changes to Cobra4 are recorded here.
 - Studio now requires a secret that is new at every start and that the link printed by `c4 studio` carries; a request without it, for another address, or from another web site is refused.
 - Studio now refuses to start on an address that other machines can reach unless `--allow-remote` is given, and refuses an address that means "every address" even then.
 - Studio now opens, saves, creates, renames, duplicates, and deletes files only inside the directory it was started in, and answers `path is outside the project` otherwise; the file tree and the search leave out links that lead elsewhere.
-- On Windows, Studio now refuses names that the system can read as something else, and does not delete or duplicate a directory that holds one.
+- Studio now refuses names that end with a dot or a space or hold a control character on every system, device names and names with a colon on Windows, and names with a backslash on Linux and macOS; on Windows it does not delete or duplicate a directory that holds a refused name.
 - Studio now handles its own file requests one at a time, so that nothing Studio itself does can change the project between the check of a path and the operation on it.
 
 ### Fixed

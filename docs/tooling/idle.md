@@ -32,10 +32,18 @@ Cobra4 Studio running at http://127.0.0.1:PORT/?token=SECRET
 - Use the address as printed. With the default address, `localhost` and the
   same port work too. A request that names another address, or that comes
   from another web site, is refused.
+- The address and the port in the browser must be the printed ones. Behind a
+  port that is forwarded from another address or number, such as a published
+  port of a container, Studio cannot be used: it answers every request that
+  reaches it with `forbidden`. For a tunnel, choose a port with `--port` and
+  forward the same port number of your own computer to it; the printed link
+  then works. Otherwise start Studio with `--allow-remote` and, as `--host`,
+  an address of its machine that the browser can reach directly.
 - The secret is not written to the request log that `--verbose` prints. The
   line with the link does contain it, so do not share that line.
-- If the browser shows "file not found" instead of Studio, as some packaged
-  browsers may, open the printed link by hand.
+- Studio opens the browser on a local file that leads to the link. If your
+  system opens `.html` files in another program, or the browser shows "file
+  not found", as some packaged browsers may, open the printed link by hand.
 
 Whoever has the link can run commands with your account. Studio therefore
 serves only this computer by default, and refuses to start on an address
@@ -123,6 +131,9 @@ snippets file.
   read all of these as something else. A name with a control character is
   refused as well and, on Linux and macOS, a name with a backslash.
   Spaces around the whole path are ignored.
+- On Linux and macOS, a relative path that starts with a letter and a colon,
+  such as `a:notes.txt`, is refused, and the file tree and the search leave
+  out an entry of the project directory with such a name.
 
 The answer in each of these cases is the same message:
 `path is outside the project`. When an automatic save is refused, the
