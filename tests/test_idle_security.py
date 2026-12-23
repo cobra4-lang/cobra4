@@ -918,3 +918,95 @@ def test_error_of_a_file_does_not_repeat_the_resolved_path(
     status, answer = call("GET", "/api/file?path=missing.c4")
     assert status == 400 and tmp_path.name.encode() not in answer
     assert json.loads(answer)["error"] != OUTSIDE["error"]
+
+
+def test_tree_and_search_stay_in_the_project(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.c4").write_text("needle\n", encoding="utf-8")
+    _link_directory(tmp_path / "src" / "out", outside)
+    _link_directory(tmp_path / "again", tmp_path / "src")
+    _link_file(tmp_path / "link.txt", outside / "keep.txt")
+    tree = json.loads(call("GET", "/api/tree")[1])["tree"]
+    found = {child["path"]: child for child in tree["children"]}
+    # Links that stay in the project are followed, the others are left out.
+    assert set(found) == {"a.txt", "again", "src"}
+    for name in ["again", "src"]:
+        children = [child["path"] for child in found[name]["children"]]
+        assert children == [f"{name}/main.c4"]
+    status, answer = call("GET", "/api/search?q=needle")
+    assert status == 200 and b"SECRET" not in answer
+    results = [item["path"] for item in json.loads(answer)["results"]]
+    assert results == ["again/main.c4", "src/main.c4"]
+
+
+def test_duplicate_never_copies_files_from_outside(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    (tmp_path / "real").mkdir()
+    _link_directory(tmp_path / "real" / "out", outside)
+    (tmp_path / "src").mkdir()
+    # The way out is behind a link that itself stays in the project.
+    _link_directory(tmp_path / "src" / "in", tmp_path / "real")
+    for path in ["real", "src"]:
+        action = {"action": "duplicate", "path": path, "newPath": "copy"}
+        status, answer = call("POST", "/api/file-action", body=action)
+        assert (status, json.loads(answer)) == (400, OUTSIDE)
+        assert not (tmp_path / "copy").exists()
+
+
+def test_directory_without_links_outside_is_duplicated(call, tmp_path: Path) -> None:
+    (tmp_path / "src" / "deep").mkdir(parents=True)
+    (tmp_path / "src" / "deep" / "a.txt").write_text("a", encoding="utf-8")
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "b.txt").write_text("b", encoding="utf-8")
+    _link_directory(tmp_path / "src" / "lib", tmp_path / "lib")
+    action = {"action": "duplicate", "path": "src"}
+    status, answer = call("POST", "/api/file-action", body=action)
+    assert (status, json.loads(answer)) == (200, {"ok": True, "path": "src copy"})
+    copied = {
+        name: text for name, text in _files(tmp_path / "src copy").items() if text
+    }
+    assert sorted(copied.values()) == [b"a", b"b"]
+
+
+def test_automatic_name_of_a_duplicate_is_checked_too(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    (outside / "gone").mkdir()
+    _link_directory(tmp_path / "a copy.txt", outside / "gone")
+    (outside / "gone").rmdir()
+    before = _files(outside)
+    action = {"action": "duplicate", "path": "a.txt"}
+    status, answer = call("POST", "/api/file-action", body=action)
+    assert (status, json.loads(answer)) == (400, OUTSIDE)
+    assert _files(outside) == before
+
+
+def test_deleting_a_directory_keeps_what_its_links_lead_to(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    (tmp_path / "src").mkdir()
+    _link_directory(tmp_path / "src" / "out", outside)
+    before = _files(outside)
+    action = {"action": "delete", "path": "src"}
+    assert call("POST", "/api/file-action", body=action)[0] == 200
+    assert not (tmp_path / "src").exists() and _files(outside) == before
+
+
+def test_snippets_file_must_be_in_the_project(
+    call, tmp_path: Path, outside: Path
+) -> None:
+    snippets = [{"title": "SECRET", "code": "x"}]
+    stored = outside / "snippets.json"
+    stored.write_text(json.dumps(snippets), encoding="utf-8")
+    before = _files(outside)
+    _link_file(tmp_path / "cobra4.snippets.json", stored)
+    # The built-in snippets are still there, those behind the link are not.
+    status, answer = call("GET", "/api/snippets")
+    assert status == 200 and b"SECRET" not in answer
+    assert json.loads(answer)["snippets"]
+    status, answer = call("POST", "/api/snippets", body={"snippets": snippets})
+    assert (status, json.loads(answer)) == (400, OUTSIDE)
+    assert _files(outside) == before

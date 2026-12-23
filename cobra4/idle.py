@@ -19,6 +19,7 @@ import re
 import secrets
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -334,7 +335,7 @@ def project_tree(cwd: str, *, max_entries: int = 800) -> dict[str, Any]:
         if path.is_dir():
             children: list[dict[str, Any]] = []
             try:
-                entries = [p for p in path.iterdir() if not _skip_project_path(p)]
+                entries = [p for p in path.iterdir() if _shown_in_project(p, root)]
             except OSError:
                 entries = []
             entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()))
@@ -454,6 +455,7 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
             if destination.exists():
                 return {"ok": False, "error": "target already exists"}
             if target.is_dir():
+                _refuse_links_outside(target, root)
                 shutil.copytree(target, destination)
             else:
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -467,6 +469,51 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 def _skip_project_path(path: Path) -> bool:
     return path.name in SKIPPED_PROJECT_NAMES or path.name.endswith(".egg-info")
+
+
+def _shown_in_project(path: Path, root: Path) -> bool:
+    """Tell whether the tree and the search include a directory entry.
+
+    A link that leads out of the project is left out altogether, so nothing
+    behind it is ever listed or read.
+    """
+    if _skip_project_path(path):
+        return False
+    try:
+        if _is_link(path):
+            _confine(path, root)
+    except OSError:
+        return False
+    return True
+
+
+def _is_link(path: Path) -> bool:
+    """Tell whether `path` itself is a symbolic link or a Windows junction."""
+    info = path.lstat()
+    # A junction is not a symbolic link, but both are reparse points.
+    attributes = getattr(info, "st_file_attributes", 0)
+    return stat.S_ISLNK(info.st_mode) or bool(
+        attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _refuse_links_outside(directory: Path, root: Path) -> None:
+    """Raise PermissionError when a copy of `directory` would leave the project.
+
+    A copy holds the files behind links, not the links, so every link is
+    followed here as well. `directory` must be a resolved path.
+    """
+    pending = [directory]
+    seen: set[Path] = set()
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        for entry in current.iterdir():
+            target = _confine(entry, root) if _is_link(entry) else entry
+            if target.is_dir():
+                pending.append(target)
 
 
 def _project_rel(path: Path, root: Path) -> str:
@@ -494,7 +541,7 @@ def _iter_project_files(root: Path) -> list[Path]:
     while pending:
         current = pending.pop()
         try:
-            entries = [p for p in current.iterdir() if not _skip_project_path(p)]
+            entries = [p for p in current.iterdir() if _shown_in_project(p, root)]
         except OSError:
             continue
         entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()), reverse=True)
@@ -509,11 +556,11 @@ def _iter_project_files(root: Path) -> list[Path]:
 def load_snippets(cwd: str) -> dict[str, Any]:
     """Load built-in snippets plus project-custom snippets."""
 
-    custom_path = _snippets_path(cwd)
+    custom_path = Path(cwd).resolve() / _SNIPPETS_NAME
     custom: list[dict[str, str]] = []
     if custom_path.exists():
         try:
-            raw = json.loads(custom_path.read_text(encoding="utf-8"))
+            raw = json.loads(_snippets_path(cwd).read_text(encoding="utf-8"))
             if isinstance(raw, list):
                 custom = [_normalize_snippet(item, custom=True) for item in raw]
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
@@ -1050,8 +1097,13 @@ def _builtin_snippets() -> list[dict[str, Any]]:
     return [{**snippet, "custom": False} for snippet in DEFAULT_SNIPPETS]
 
 
+# The file in the project directory that holds the custom snippets.
+_SNIPPETS_NAME = "cobra4.snippets.json"
+
+
 def _snippets_path(cwd: str) -> Path:
-    return Path(cwd).resolve() / "cobra4.snippets.json"
+    """Return the snippets file; PermissionError if a link leads it outside."""
+    return _resolve_user_path(_SNIPPETS_NAME, cwd)
 
 
 def _normalize_snippet(item: dict[str, Any], *, custom: bool) -> dict[str, Any]:
@@ -1464,7 +1516,9 @@ class _IdleHandler(BaseHTTPRequestHandler):
                         list(payload.get("snippets") or []),
                     )
                 )
-            except (OSError, ValueError, TypeError) as e:
+            except OSError as e:
+                self._send_file_error(e)
+            except (ValueError, TypeError) as e:
                 self._send_json({"ok": False, "error": str(e)}, status=400)
             return
         if parsed.path == "/api/terminal":
