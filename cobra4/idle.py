@@ -27,6 +27,7 @@ import threading
 import time
 import unicodedata
 import webbrowser
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1863,10 +1864,12 @@ _RESOLVE_LIMIT = 40
 def _confine(path: Path, root: Path) -> Path:
     """Return where an absolute path leads, with no link left below `root`.
 
-    Raises PermissionError unless that is the resolved directory `root` or
-    inside it. How far one resolution goes depends on the system and on the
-    Python version, above all for a missing target, so the result is examined
-    here and resolved again as long as it contains a link.
+    A path is accepted only as the resolved directory `root` followed by plain
+    names, each of which is missing or an entry that is not a link; anything
+    else raises PermissionError. Resolution only proposes a path: how far it
+    goes, and which names it leaves in the result, depends on the system and
+    on the Python version. So the result is examined here, resolved again as
+    long as it contains a link, and returned as built from the checked names.
     """
     try:
         for _ in range(_RESOLVE_LIMIT):
@@ -1876,29 +1879,43 @@ def _confine(path: Path, root: Path) -> Path:
             # the case.
             if path.parts[: len(root.parts)] != root.parts:
                 break
-            # A link can lead to a device name that the request does not show.
             names = path.parts[len(root.parts) :]
-            if os.name == "nt" and any(map(_is_device_name, names)):
+            if not all(map(_is_plain_name, names)):
                 break
-            if not _has_link_below(path, root):
+            steps = _steps_below(root, names)
+            path = steps[-1]
+            if not _has_link(steps[1:]):
                 return path
     except (OSError, RuntimeError, ValueError):
         pass
     raise PermissionError(_OUTSIDE_PROJECT)
 
 
-def _has_link_below(path: Path, root: Path) -> bool:
-    """Tell whether a component of `path` below `root` is a link.
+def _steps_below(root: Path, names: Iterable[str]) -> list[Path]:
+    """Return `root` and the path after each further name, the whole path last.
 
-    Raises OSError for a component that cannot be examined.
+    Raises PermissionError when a join gives anything but the child with that
+    very name, so that the paths examined are the prefixes of the one returned.
     """
-    current = root
-    for part in path.parts[len(root.parts) :]:
-        current = current / part
+    steps = [root]
+    for name in names:
+        child = steps[-1] / name
+        if child.parts != (*steps[-1].parts, name):
+            raise PermissionError(_OUTSIDE_PROJECT)
+        steps.append(child)
+    return steps
+
+
+def _has_link(steps: list[Path]) -> bool:
+    """Tell whether one of `steps`, each the child of the one before, is a link.
+
+    Raises OSError for a step that cannot be examined.
+    """
+    for step in steps:
         try:
-            # What comes before `current` is known not to be a link, so this
-            # examines the entry with this name in this very directory.
-            if _is_link(current):
+            # The steps before are known not to be links, so this examines the
+            # entry with this name in this very directory.
+            if _is_link(step):
                 return True
         except (FileNotFoundError, NotADirectoryError):
             # Nothing can exist below a missing entry or below a file.
@@ -1929,17 +1946,30 @@ def _is_plain_path(path: str, root: Path) -> bool:
             tail = spelled[2:]
         if not path or spelled.startswith("//"):
             return False
-    # A colon names a stream of a file on Windows. Elsewhere a backslash is
-    # part of a name, but it is a separator in a project shared with Windows.
-    if (":" if windows else "\\") in tail:
+    # Resolution removes empty parts and dots, and its result is checked again.
+    return all(
+        _is_plain_name(part) for part in tail.split("/") if part not in {"", ".", ".."}
+    )
+
+
+def _is_plain_name(name: str) -> bool:
+    """Tell whether `name` can only mean the entry with that name in a directory.
+
+    The one rule for names, both in a request and in a resolved path.
+    """
+    # Windows drops dots and spaces at the end of a name. This also refuses
+    # the steps `.` and `..`.
+    if not name or name.endswith((".", " ")):
         return False
-    if any(unicodedata.category(char) == "Cc" for char in tail):
+    # Separators, and on Windows the colon, which names a drive or a stream.
+    # Elsewhere a backslash is part of a name, but it is a separator in a
+    # project shared with Windows.
+    windows = os.name == "nt"
+    if any(char in name for char in ("/\\:" if windows else "/\\")):
         return False
-    parts = [part for part in tail.split("/") if part not in {".", ".."}]
-    if windows and any(_is_device_name(part) for part in parts):
+    if any(unicodedata.category(char) == "Cc" for char in name):
         return False
-    # Windows drops dots and spaces at the end of a name.
-    return not any(part.endswith((".", " ")) for part in parts)
+    return not (windows and _is_device_name(name))
 
 
 def _is_device_name(name: str) -> bool:

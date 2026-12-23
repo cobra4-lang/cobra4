@@ -1281,3 +1281,148 @@ def test_cloud_files_belong_to_the_project(
     else:
         with pytest.raises(PermissionError, match="^path is outside the project$"):
             idle._resolve_user_path("sub/a.txt", str(root))
+
+
+def _keep_paths_unresolved(monkeypatch) -> None:
+    """Make path resolution return its input, so that only the checks count."""
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: self)
+
+
+@pytest.mark.parametrize(
+    "result",
+    ["no/../../x", "no/../a.txt", "sub/../../x", "a.txt/../../x", "..", "sub/no/.."]
+    + ["sub/new.", "sub./new", "sub/new ", "sub /new", "sub/n\new"]
+    + (
+        ["J::$INDEX_ALLOCATION/new", "a.txt::$DATA", "x:y", "sub/J:/new", "sub/NUL"]
+        if os.name == "nt"
+        else ["sub/x\\y"]
+    ),
+)
+def test_result_with_a_name_that_is_not_plain_is_refused(
+    monkeypatch, tmp_path: Path, outside: Path, result: str
+) -> None:
+    root = tmp_path.resolve()
+    (root / "sub").mkdir()
+    _keep_paths_unresolved(monkeypatch)
+    # Joined as text, because joining paths would already interpret the names.
+    path = Path(f"{root}{os.sep}{result.replace('/', os.sep)}")
+    with pytest.raises(PermissionError, match="^path is outside the project$"):
+        idle._confine(path, root)
+
+
+@pytest.mark.parametrize("name", ["", ".", ".."])
+def test_result_with_a_step_that_is_no_name_is_refused(
+    monkeypatch, tmp_path: Path, name: str
+) -> None:
+    root = tmp_path.resolve()
+    # A path object drops empty steps and dots by itself, so stand in for one.
+    result = SimpleNamespace(parts=(*root.parts, name, "a.txt"))
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: result)
+    with pytest.raises(PermissionError, match="^path is outside the project$"):
+        idle._confine(root / "a.txt", root)
+
+
+def test_plain_result_is_returned_as_the_project_and_its_names(
+    monkeypatch, tmp_path: Path, outside: Path
+) -> None:
+    root = tmp_path.resolve()
+    (root / "sub").mkdir()
+    _keep_paths_unresolved(monkeypatch)
+    for names in [(), ("a.txt",), ("sub",), ("sub", "new"), ("no", "..x", ".y z")]:
+        assert idle._confine(Path(os.path.join(root, *names)), root).parts == (
+            *root.parts,
+            *names,
+        )
+
+
+def test_check_stops_when_a_join_leaves_the_directory(
+    monkeypatch, tmp_path: Path
+) -> None:
+    root = tmp_path.resolve()
+    # Even if the rule for names let such a name through.
+    monkeypatch.setattr(idle, "_is_plain_name", lambda name: True)
+    absolute = str(tmp_path.parent.resolve())
+    result = SimpleNamespace(parts=(*root.parts, absolute))
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: result)
+    with pytest.raises(PermissionError, match="^path is outside the project$"):
+        idle._confine(root / "a.txt", root)
+
+
+def _verbatim_link(project: Path, outside: Path, name: str, shape: str) -> None:
+    """Link `name` to a missing file outside, with a target Windows keeps as is."""
+    root = project.resolve()
+    if shape == "parent steps":
+        up = os.path.relpath(outside, root)
+        target = f"\\\\?\\{root}\\no\\..\\{up}\\gone\\new.txt"
+    else:
+        _link_directory(project / "J", outside)
+        target = ".\\J::$INDEX_ALLOCATION\\new.txt"
+    _symlink(project / name, target)
+
+
+def _requests_to_create(path: str) -> list[tuple[str, str, dict[str, Any]]]:
+    """Return (link name, route, body) of each request that would create `path`."""
+    action = "file-action"
+    return [
+        ("rel", "save", {"path": path, "source": "x"}),
+        ("rel", action, {"action": "new_file", "path": path}),
+        ("rel", action, {"action": "new_dir", "path": path}),
+        ("rel", action, {"action": "duplicate", "path": "a.txt", "newPath": path}),
+        ("rel", action, {"action": "duplicate", "path": "sub", "newPath": path}),
+        ("rel", action, {"action": "rename", "path": "a.txt", "newPath": path}),
+    ]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="link targets that only Windows has")
+@pytest.mark.parametrize("shape", ["parent steps", "stream type"])
+@pytest.mark.parametrize(
+    ("name", "route", "body"),
+    [
+        *_requests_to_create("rel"),
+        *_requests_to_create("rel/x.txt"),
+        ("cobra4.snippets.json", "snippets", {"snippets": [{"code": "x"}]}),
+        ("a copy.txt", "file-action", {"action": "duplicate", "path": "a.txt"}),
+        ("idle_scratch.c4", "save", {"path": "", "source": "x"}),
+    ],
+)
+def test_nothing_is_created_through_a_link_kept_verbatim(
+    call,
+    tmp_path: Path,
+    outside: Path,
+    shape: str,
+    name: str,
+    route: str,
+    body: dict[str, Any],
+) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.txt").write_text("b", encoding="utf-8")
+    _verbatim_link(tmp_path, outside, name, shape)
+    before, project = _files(outside), _files(tmp_path)
+    status, answer = call("POST", f"/api/{route}", body=body)
+    assert _files(outside) == before
+    assert _files(tmp_path) == project
+    assert (status, json.loads(answer)) == (400, OUTSIDE)
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "inside"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="link targets that only Windows has")
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"action": "delete", "path": "rel"},
+        {"action": "duplicate", "path": "rel", "newPath": "copied"},
+    ],
+)
+def test_directory_outside_is_safe_behind_a_link_kept_verbatim(
+    call, tmp_path: Path, outside: Path, body: dict[str, Any]
+) -> None:
+    _link_directory(tmp_path / "J", outside)
+    # Created before its target, so that Windows makes it a link to a file.
+    _symlink(tmp_path / "rel", ".\\J::$INDEX_ALLOCATION\\dir")
+    (outside / "dir").mkdir()
+    (outside / "dir" / "deep.txt").write_text("SECRET", encoding="utf-8")
+    before = _files(outside)
+    status, answer = call("POST", "/api/file-action", body=body)
+    assert _files(outside) == before
+    assert not (tmp_path / "copied").exists()
+    assert (status, json.loads(answer)) == (400, OUTSIDE)
