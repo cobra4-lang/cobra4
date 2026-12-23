@@ -17,6 +17,17 @@ def failures_of(old: str, new: str) -> str:
     return " ".join(result.failures)
 
 
+def failures_with(*swaps: tuple[str, str]) -> str:
+    """Check the reference with several fragments replaced; return the failures."""
+    source = reference_source(ID)
+    for old, new in swaps:
+        assert old in source, old
+        source = source.replace(old, new)
+    result = check_python_source(ID, source)
+    assert not result.passed
+    return " ".join(result.failures)
+
+
 def test_reference_solution_passes():
     result = check_python_source(ID, reference_source(ID))
     assert result.passed, result.failures
@@ -63,3 +74,48 @@ def test_writing_trimmed_names_fails():
         'valid.append({**record, "name": record["name"].strip()})',
     )
     assert "valid.jsonl" in found
+
+
+def email_pattern(pattern: str) -> tuple[tuple[str, str], tuple[str, str]]:
+    """Return the swaps that judge an address by a regular expression."""
+    rule = (
+        '"email": lambda value: isinstance(value, str)\n'
+        f'    and re.fullmatch(r"{pattern}", value) is not None,'
+    )
+    return ("import json", "import json\nimport re"), ('"email": valid_email,', rule)
+
+
+def test_requiring_text_around_the_dot_of_an_address_fails():
+    found = failures_with(*email_pattern(r"[^@\s]+@[^@\s]+\.[^@\s]+"))
+    assert "valid.jsonl lacks the record" in found
+
+
+def test_allowing_only_usual_characters_in_an_address_fails():
+    found = failures_with(*email_pattern(r"[\w.+-]+@[\w-]+(\.[\w-]+)+"))
+    assert "valid.jsonl lacks the record" in found
+
+
+def test_allowing_only_letters_in_a_name_fails():
+    found = failures_with(
+        (
+            '"name": valid_name,',
+            '"name": lambda value: valid_name(value)\n'
+            '    and all(c.isalpha() or c == " " for c in value.strip()),',
+        )
+    )
+    assert "valid.jsonl lacks the record" in found
+
+
+def test_looking_for_the_dot_anywhere_in_the_address_fails():
+    found = failures_with(('"." in domain', '"." in value'))
+    assert "rejected.jsonl" in found
+
+
+def test_requiring_a_character_before_trimming_the_name_fails():
+    found = failures_with(
+        (
+            "1 <= len(value.strip()) <= 50",
+            "len(value) >= 1 and len(value.strip()) <= 50",
+        )
+    )
+    assert "rejected.jsonl" in found

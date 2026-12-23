@@ -43,7 +43,13 @@ REJECTED = {
     41: ["age", "country", "email", "name", "plan"],
     42: ["name"],
     43: ["country"],
-    46: ["age"],
+    51: ["email"],
+    52: ["email"],
+    53: ["name"],
+    54: ["name"],
+    55: ["country"],
+    56: ["plan"],
+    59: ["age"],
 }
 
 

@@ -41,6 +41,19 @@ this line is not JSON
 {"email": "bad", "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "age": false, "country": "XX", "plan": ""}
 {"email": "a@b.it", "age": 30, "country": "IT", "plan": "free"}
 {"email": "a@b.it", "name": "Ada", "age": 30, "plan": "free"}
+{"email": "a@.de", "name": "Ada Due", "age": 30, "country": "IT", "plan": "free"}
+{"email": "x@de.", "name": "Bo Tre", "age": 30, "country": "IT", "plan": "free"}
+{"email": "o'brien!#@dom_ain.it", "name": "Cy Uno", "age": 30, "country": "IT", "plan": "free"}
+{"email": "KONTAKT@MÜLLER..DE", "name": "Dee Sei", "age": 30, "country": "IT", "plan": "free"}
+{"email": "a,(b)<c>@[10].it", "name": "Eli Otto", "age": 30, "country": "IT", "plan": "free"}
+{"email": "mix@post.de", "name": "Jean-Luc D'Angelo 3. Jr. (Il_Nuovo) & C.", "age": 30, "country": "IT", "plan": "free"}
+{"email": "extra@post.de", "name": "Fay Nove", "age": 30, "country": "IT", "plan": "free", "tags": [], "note": null, "score": 0}
+{"email": " lead@post.de", "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": ["a@b.it"], "name": "Ada", "age": 30, "country": "IT", "plan": "free"}
+{"email": "a@b.it", "name": "aaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbb", "age": 30, "country": "IT", "plan": "free"}
+{"email": "a@b.it", "name": ["Ada"], "age": 30, "country": "IT", "plan": "free"}
+{"email": "a@b.it", "name": "Ada", "age": 30, "country": "IT ", "plan": "free"}
+{"email": "a@b.it", "name": "Ada", "age": 30, "country": "IT", "plan": " free"}
 
 {"email": "last@exemple.fr", "name": "Chloé Dubois", "age": 29, "country": "FR", "plan": "pro"}
 {"email": "minus@exemple.fr", "name": "Rémi Blanc", "age": -25, "country": "FR", "plan": "free"}
