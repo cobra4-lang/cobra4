@@ -146,3 +146,12 @@ def test_the_contracts_counted_are_the_contracts_collected():
     ]
     counted = {file for files in contract_rows().values() for file in files}
     assert sorted(collected) == sorted(counted)
+
+
+@pytest.mark.parametrize("arguments", [(), ("tests/contract",)])
+def test_the_cobra4_is_named_once_however_the_suite_is_started(tmp_path, arguments):
+    """A run of the whole suite says which cobra4 it used, like any other."""
+    copy_suite(tmp_path, {"core/holds.c4": HOLDS})
+    status, text = run_pytest(tmp_path, *arguments)
+    assert status == 0, text
+    assert text.count("contract suite uses cobra4 from") == 1

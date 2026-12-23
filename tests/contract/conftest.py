@@ -24,6 +24,8 @@ from .runner import (
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
+# Marks a session that has printed which cobra4 it uses.
+ANNOUNCED = pytest.StashKey[bool]()
 
 
 class ContractFailure(Exception):
@@ -81,8 +83,13 @@ def pytest_collect_file(file_path: Path, parent):
     return None
 
 
-def pytest_collection_finish() -> None:
-    """Stop before any test runs when a contract is where pytest does not look."""
+def pytest_collection_finish(session) -> None:
+    """Announce the cobra4 and refuse misplaced contracts before any test runs.
+
+    A run of the whole suite loads this file during collection, too late for
+    ``pytest_sessionstart``; this hook runs in every case.
+    """
+    announce_cobra4(session.config)
     try:
         contract_files(HERE)
     except ContractError as error:
@@ -98,22 +105,23 @@ def pytest_addoption(parser) -> None:
     )
 
 
-@pytest.hookimpl(wrapper=True)
-def pytest_sessionstart(session):
-    """Print which cobra4 the contracts run, and refuse the source tree if asked.
+def announce_cobra4(config: pytest.Config) -> None:
+    """Print once which cobra4 the contracts run; refuse the source tree if asked.
 
     pytest has a hook for header lines, but it leaves the header out under
-    ``-q``, which this project always sets. The line is therefore written here,
-    after pytest's own header when there is one.
+    ``-q``, which this project always sets, so the line is written directly.
     """
-    result = yield
+    if config.stash.get(ANNOUNCED, False):
+        return
+    config.stash[ANNOUNCED] = True
     package = find_cobra4()
     found = str(package) if package else "nowhere: it cannot be imported"
-    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    reporter = config.pluginmanager.get_plugin("terminalreporter")
     if reporter is not None:
         reporter.write_line(f"contract suite uses cobra4 from {found}")
-    if not session.config.getoption("--contract-require-installed"):
-        return result
+    # Unknown when this file was loaded after the command line was read.
+    if not config.getoption("--contract-require-installed", default=False):
+        return
     if package is None:
         raise pytest.UsageError(
             "--contract-require-installed: no cobra4 can be imported"
@@ -123,4 +131,11 @@ def pytest_sessionstart(session):
             f"--contract-require-installed: {package} is inside the repository; "
             "install the package in an environment outside of it and unset PYTHONPATH"
         )
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_sessionstart(session):
+    """Announce the cobra4 at the start, after pytest's own header."""
+    result = yield
+    announce_cobra4(session.config)
     return result
