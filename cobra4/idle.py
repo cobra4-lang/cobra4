@@ -1533,22 +1533,25 @@ class _IdleHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
 
-def _is_loopback(host: str) -> bool:
-    """Tell whether `host` names this machine only, without resolving names."""
-    if host.lower() == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+def _resolve_host(host: str) -> str:
+    """Return the IPv4 address that `host` means.
 
-
-def _is_unspecified(host: str) -> bool:
-    """Tell whether `host` is a wildcard that means every address."""
+    Raises OSError for an unknown name and for a wildcard, which means every
+    address and so names none to check requests against.
+    """
     try:
-        return not host or ipaddress.ip_address(host).is_unspecified
+        address = ipaddress.ip_address(host)
+        wildcard = address.is_unspecified
+        literal = address.version == 4
     except ValueError:
-        return False
+        wildcard, literal = not host, False
+    if not wildcard and not literal:
+        host = socket.gethostbyname(host)
+        # Some systems resolve a name such as `0` to the wildcard.
+        wildcard = ipaddress.ip_address(host).is_unspecified
+    if wildcard:
+        raise OSError("give the concrete address of this machine")
+    return host
 
 
 class IdleServer(ThreadingHTTPServer):
@@ -1582,29 +1585,22 @@ class IdleServer(ThreadingHTTPServer):
         self.cwd = cwd
         self.verbose = verbose
         self.token = token
-        self.allowed_hosts = self._host_values(server_address[0])
+        self.allowed_hosts = self._host_values()
 
     def server_bind(self) -> None:
-        """Bind to one concrete address; raise OSError for a wildcard.
-
-        The name is resolved first, so that one that means a wildcard (`0`
-        on some systems) is found before any port is opened.
-        """
+        """Bind to one concrete address; raise OSError for a wildcard."""
         host, port = self.server_address[:2]
-        address = socket.gethostbyname(host)
-        if _is_unspecified(address):
-            raise OSError("give the concrete address of this machine")
-        self.server_address = (address, port)
+        self.server_address = (_resolve_host(host), port)
         if os.name == "nt":
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
-    def _host_values(self, host: str) -> frozenset[str]:
-        """Return the `Host` values that name this server, with its real port."""
-        names = {host.lower()}
-        if _is_loopback(host):
-            names |= {"127.0.0.1", "localhost", "[::1]"}
-        port = self.server_address[1]
+    def _host_values(self) -> frozenset[str]:
+        """Return the `Host` values that name the address really bound."""
+        address, port = self.server_address[:2]
+        names = {address}
+        if address == "127.0.0.1":
+            names.add("localhost")
         values = {f"{name}:{port}" for name in names}
         if port == 80:
             # Browsers leave out the default port of the scheme.
@@ -1627,24 +1623,19 @@ def serve(
     `allow_remote` is true. A wildcard, which names no address to check
     requests against, and an address that cannot be bound always are.
     """
-    remote = not _is_loopback(host)
-    if _is_unspecified(host):
-        print(
-            f"error: {host!r} means every address; "
-            "give the concrete address of this machine",
-            file=sys.stderr,
-        )
-        return 2
-    if remote and not allow_remote:
-        print(
-            f"error: {host!r} is not a loopback address; "
-            "pass --allow-remote to use it anyway",
-            file=sys.stderr,
-        )
-        return 2
     try:
+        # Resolved once: the decision, the bind and the link share the result.
+        address = _resolve_host(host)
+        remote = not ipaddress.ip_address(address).is_loopback
+        if remote and not allow_remote:
+            print(
+                f"error: {address} is not a loopback address; "
+                "pass --allow-remote to use it anyway",
+                file=sys.stderr,
+            )
+            return 2
         server = IdleServer(
-            (host, port),
+            (address, port),
             _IdleHandler,
             cwd=str(Path(cwd or os.getcwd()).resolve()),
             verbose=verbose,
@@ -1658,12 +1649,14 @@ def serve(
         return 2
     if remote:
         print(
-            f"warning: Studio listens on {host!r}: anyone who can reach this "
+            f"warning: Studio listens on {address}: anyone who can reach this "
             "address and learns the link controls this account",
             file=sys.stderr,
         )
-    actual_port = server.server_address[1]
-    url = f"http://{host}:{actual_port}/?{_TOKEN_PARAM}={server.token}"
+    # From the server, not from `host`: a name can also mean an address that
+    # another program listens on.
+    bound_address, bound_port = server.server_address[:2]
+    url = f"http://{bound_address}:{bound_port}/?{_TOKEN_PARAM}={server.token}"
     page_dir: str | None = None
     opener: threading.Timer | None = None
     try:

@@ -207,10 +207,28 @@ def test_foreign_host_is_refused(studio, call) -> None:
         assert call("GET", "/api/tree", host=host)[0] == 403
 
 
-def test_loopback_host_names_are_accepted(studio, call) -> None:
+def test_host_must_name_the_bound_address(studio, call) -> None:
     port = studio[1].rpartition(":")[2]
-    for name in ["127.0.0.1", "localhost", "LocalHost", "[::1]"]:
+    for name in ["127.0.0.1", "localhost", "LocalHost"]:
         assert call("GET", "/api/tree", host=f"{name}:{port}")[0] == 200
+    # The server does not listen on these.
+    for name in ["[::1]", "127.0.0.2"]:
+        assert call("GET", "/api/tree", host=f"{name}:{port}")[0] == 403
+
+
+def test_only_the_usual_loopback_address_is_called_localhost(
+    monkeypatch, tmp_path: Path
+) -> None:
+    # Not every system has 127.0.0.2, so nothing is really bound here.
+    monkeypatch.setattr(http.server.HTTPServer, "server_bind", lambda self: None)
+    monkeypatch.setattr(IdleServer, "server_activate", lambda self: None)
+    for port, expected in [
+        (4321, {"127.0.0.2:4321"}),
+        (80, {"127.0.0.2:80", "127.0.0.2"}),
+    ]:
+        address = ("127.0.0.2", port)
+        with IdleServer(address, _IdleHandler, cwd=str(tmp_path)) as server:
+            assert server.allowed_hosts == expected
 
 
 def test_foreign_origin_is_refused(studio, call) -> None:
@@ -341,7 +359,7 @@ def test_default_http_port_may_be_left_out_of_host(tmp_path: Path) -> None:
         assert "localhost" not in server.allowed_hosts
         # Binding port 80 needs privileges on some systems, so only pretend.
         server.server_address = ("127.0.0.1", 80)
-        assert {"localhost", "localhost:80"} <= server._host_values("127.0.0.1")
+        assert {"localhost", "localhost:80"} <= server._host_values()
 
 
 def test_other_methods_are_rejected(call) -> None:
@@ -376,22 +394,47 @@ def test_token_stays_out_of_logs_and_error_bodies(tmp_path: Path, capsys) -> Non
 class _LoopbackOnlyServer(IdleServer):
     """Stand-in for `serve` tests: binds to loopback and returns at once.
 
-    The tests ask for other addresses, but must never open a port on them.
+    The tests ask for other addresses, but must never open a port on them. The
+    server then reports the address it was asked for, as a real one would.
     """
 
     def __init__(self, address: tuple[str, int], *args: Any, **options: Any) -> None:
-        """Keep the requested port and replace the requested host."""
+        """Keep the requested port and bind loopback for the requested host."""
         super().__init__(("127.0.0.1", address[1]), *args, **options)
+        self.server_address = (address[0], self.server_address[1])
 
     def serve_forever(self, poll_interval: float = 0.5) -> None:
         """Return without serving."""
 
 
+def _fail_to_bind(self: Any) -> None:
+    """Fail the test instead of opening a port; replaces `server_bind`."""
+    pytest.fail("the server tried to bind")
+
+
 def test_non_loopback_host_needs_the_flag(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(idle, "IdleServer", _LoopbackOnlyServer)
-    for host in ["192.0.2.1", "localhost.evil.example"]:
+    monkeypatch.setattr(http.server.HTTPServer, "server_bind", _fail_to_bind)
+    # What counts is the address, so no name is loopback by itself.
+    monkeypatch.setattr(socket, "gethostbyname", lambda name: "192.0.2.1")
+    for host in ["192.0.2.1", "studio.example", "localhost"]:
         assert idle.serve(host=host, open_browser=False) == 2
-        assert "--allow-remote" in capsys.readouterr().err
+        captured = capsys.readouterr()
+        assert "--allow-remote" in captured.err and captured.out == ""
+
+
+def test_name_is_resolved_once(monkeypatch, capsys) -> None:
+    names: list[str] = []
+
+    def resolve(name: str) -> str:
+        """Answer loopback first and another address ever after."""
+        names.append(name)
+        return "127.0.0.1" if len(names) == 1 else "192.0.2.1"
+
+    monkeypatch.setattr(socket, "gethostbyname", resolve)
+    monkeypatch.setattr(IdleServer, "serve_forever", lambda self: None)
+    assert idle.serve(host="localhost", open_browser=False) == 0
+    assert names == ["localhost"]
+    assert "running at http://127.0.0.1:" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("allow_remote", [False, True])
@@ -408,11 +451,7 @@ def test_wildcard_host_is_refused(
 
 
 def test_name_that_resolves_to_the_wildcard_is_never_bound(monkeypatch, capsys) -> None:
-    def fail_to_bind(self: Any) -> None:
-        """Fail the test instead of opening a port on every interface."""
-        pytest.fail("the server tried to bind")
-
-    monkeypatch.setattr(http.server.HTTPServer, "server_bind", fail_to_bind)
+    monkeypatch.setattr(http.server.HTTPServer, "server_bind", _fail_to_bind)
     # What a name such as "0" resolves to depends on the system.
     monkeypatch.setattr(socket, "gethostbyname", lambda name: "0.0.0.0")
     assert idle.serve(host="0", open_browser=False, allow_remote=True) == 2
@@ -452,10 +491,11 @@ def test_allow_remote_starts_with_a_warning(monkeypatch, capsys) -> None:
 
 def test_serve_prints_a_link_with_the_token(monkeypatch, capsys) -> None:
     monkeypatch.setattr(IdleServer, "serve_forever", lambda self: None)
-    assert idle.serve(open_browser=False) == 0
-    captured = capsys.readouterr()
-    assert re.search(r"http://127\.0\.0\.1:\d+/\?token=[\w-]{20,}", captured.out)
-    assert captured.err == ""
+    for host in ["127.0.0.1", "localhost"]:
+        assert idle.serve(host=host, open_browser=False) == 0
+        captured = capsys.readouterr()
+        assert re.search(r"http://127\.0\.0\.1:\d+/\?token=[\w-]{20,}", captured.out)
+        assert captured.err == ""
 
 
 @pytest.mark.parametrize("ending", [None, KeyboardInterrupt, RuntimeError])
