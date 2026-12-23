@@ -36,7 +36,9 @@ Replace the content of `summary.json` with one JSON object:
 
 ## Rules
 
-- `readings.jsonl` and `summary.json` do not exist when the program starts.
+- `readings.jsonl` and `summary.json` do not exist when the program starts. The
+  program may be started more than once in the same directory, and each start
+  begins from nothing: it relies on nothing that an earlier run left.
 - Numbers are compared exactly; `21` and `21.0` are the same number.
 - Each job runs for the first time either right after the start or one period
   later, as you prefer.
