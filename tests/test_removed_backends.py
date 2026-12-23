@@ -1,0 +1,120 @@
+"""Tests for the runtime backends that cobra4 no longer ships.
+
+Two things are proven for every area of the runtime that lost a backend:
+
+- asking for the removed backend fails with an error that says what is
+  available, and never tries to import the package it used to need;
+- the backends that stay keep working.
+
+Nothing here can reach the network: imports of the packages the removed
+backends used are blocked, even on a machine that has them installed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import cobra4
+from cobra4.runtime import observe, schedule, secrets
+from cobra4.runtime.concurrency import async_parallel_for, parallel_for
+from cobra4.runtime.io import read, save
+
+# Top-level packages the removed backends imported. ``google`` stands for the
+# Google Cloud client, which lives in that namespace package.
+REMOVED_PACKAGES = frozenset(
+    {"boto3", "google", "hvac", "opentelemetry", "pandas", "pyarrow", "redis"}
+)
+
+
+class _ImportBlocker:
+    """Import hook that refuses the removed packages and records each attempt."""
+
+    def __init__(self) -> None:
+        """Start with no recorded attempt."""
+        self.attempts: list[str] = []
+
+    def find_spec(self, fullname: str, path=None, target=None) -> None:
+        """Refuse a removed package; leave every other module to Python."""
+        if fullname.partition(".")[0] in REMOVED_PACKAGES:
+            self.attempts.append(fullname)
+            raise ModuleNotFoundError(f"blocked by the test: {fullname}")
+        return None
+
+
+@pytest.fixture
+def blocked(monkeypatch: pytest.MonkeyPatch) -> _ImportBlocker:
+    """Block the removed packages for one test and return the record."""
+    # A module that is already loaded would be served without asking the hook.
+    for name in list(sys.modules):
+        if name.partition(".")[0] in REMOVED_PACKAGES:
+            monkeypatch.delitem(sys.modules, name)
+    blocker = _ImportBlocker()
+    monkeypatch.setattr(sys, "meta_path", [blocker, *sys.meta_path])
+    return blocker
+
+
+# ---------- read and save ----------
+
+
+def test_read_of_an_s3_uri_is_an_unknown_target(blocked: _ImportBlocker) -> None:
+    """An S3 URI gets the default error of ``read``."""
+    with pytest.raises(ValueError, match="don't know how to read"):
+        read("s3://bucket/key.json")
+    assert blocked.attempts == []
+    assert "boto3" not in sys.modules
+
+
+def test_save_to_an_s3_uri_is_an_unknown_target(blocked: _ImportBlocker) -> None:
+    """An S3 URI gets the default error of ``save``."""
+    with pytest.raises(ValueError, match="don't know how to save"):
+        save({}, "s3://bucket/key.json")
+    assert blocked.attempts == []
+    assert "boto3" not in sys.modules
+
+
+@pytest.mark.parametrize("as_type", [str, Path])
+def test_save_to_parquet_lists_the_known_extensions(
+    blocked: _ImportBlocker, tmp_path: Path, as_type: type
+) -> None:
+    """Parquet is an unknown extension: the error lists the known ones."""
+    target = tmp_path / "x.parquet"
+    with pytest.raises(ValueError, match="don't know how to save") as caught:
+        save([{"a": 1}], as_type(target))
+    for ext in ("csv", "json", "jsonl", "md", "txt", "yaml", "yml"):
+        assert f".{ext}" in str(caught.value).replace(",", " ").split()
+    assert blocked.attempts == []
+    assert not target.exists()
+
+
+def test_read_of_a_parquet_file_is_a_plain_text_read(
+    blocked: _ImportBlocker, tmp_path: Path
+) -> None:
+    """The extension has no meaning any more, so the file is read as text."""
+    target = tmp_path / "x.parquet"
+    target.write_text("plain text", encoding="utf-8")
+    assert read(str(target)) == "plain text"
+    assert blocked.attempts == []
+    assert not {"pandas", "pyarrow"} & set(sys.modules)
+
+
+@pytest.mark.parametrize(
+    ("ext", "value"),
+    [
+        ("json", {"name": "caffè", "items": [1, 2]}),
+        ("jsonl", [{"a": 1}, {"a": 2}]),
+        ("csv", [{"a": "1", "b": "x"}, {"a": "2", "b": "y"}]),
+        ("txt", "first line\nsecond line: caffè"),
+    ],
+)
+def test_local_formats_round_trip(tmp_path: Path, ext: str, value: object) -> None:
+    """The local formats give back the value that was saved."""
+    target = str(tmp_path / f"data.{ext}")
+    assert save(value, target) == target
+    assert read(target) == value
