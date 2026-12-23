@@ -17,6 +17,7 @@ All notable changes to Cobra4 are recorded here.
 - `c4 fmt` no longer writes a result that would change the program or drop its comments: it prints the reason, leaves the file unchanged, and exits with status 1.
 - The Format action of Studio and formatting through the language server follow the same rule and leave the source as it is.
 - Studio now shows a message when an automatic save is refused.
+- Studio now refuses to save text that it cannot write as UTF-8, instead of leaving the file empty.
 - `c4 studio` now prints one line and exits with status 2 when it cannot use the given address or port.
 
 ### Changed

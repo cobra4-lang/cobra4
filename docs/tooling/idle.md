@@ -129,7 +129,10 @@ The answer in each of these cases is the same message:
 message appears in the Output tab.
 
 Saving with an empty path writes the scratch file, `idle_scratch.c4`, in
-the project directory.
+the project directory. A source that cannot be written as UTF-8 text is
+refused with the message `source cannot be written as UTF-8 text`, and the
+file stays as it was. Opening a file that is not UTF-8 text is refused with
+the message `file is not UTF-8 text`.
 
 ### Deleting and duplicating directories
 

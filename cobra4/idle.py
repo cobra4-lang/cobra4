@@ -1366,6 +1366,11 @@ try {{
 # Name of a source that the request does not name.
 _SCRATCH_NAME = "idle_scratch.c4"
 
+# Answers to an open and a save whose content is not text. They are fixed, so
+# they repeat nothing of the file or of the request.
+_FILE_NOT_TEXT = "file is not UTF-8 text"
+_SOURCE_NOT_TEXT = "source cannot be written as UTF-8 text"
+
 # How much of an unread request body is discarded after a refusal, and for
 # how many seconds, before the connection is closed.
 _DISCARD_LIMIT = 1024 * 1024
@@ -1701,6 +1706,8 @@ class _IdleHandler(BaseHTTPRequestHandler):
         try:
             target = _resolve_user_path(path, self.idle_server.cwd)
             source = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return {"ok": False, "error": _FILE_NOT_TEXT}, 400
         except OSError as e:
             return self._file_error(e)
         return {"ok": True, "source": source, "path": str(target)}, 200
@@ -1708,7 +1715,8 @@ class _IdleHandler(BaseHTTPRequestHandler):
     def _save_file(self, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """Write the source of a request to a project file.
 
-        An empty path means the scratch file. Returns the answer and its
+        An empty path means the scratch file. A source that is not text, or
+        that UTF-8 cannot represent, is refused and changes nothing. Returns the answer and its
         status, and sends nothing: the caller holds the lock for file requests
         meanwhile.
         """
@@ -1716,6 +1724,10 @@ class _IdleHandler(BaseHTTPRequestHandler):
         source = payload.get("source", "")
         try:
             target = _resolve_user_path(path, self.idle_server.cwd)
+            # Opening a file for writing empties it, so whether the source can
+            # be written is settled before anything on disk is touched.
+            if not isinstance(source, str) or not _is_utf8_text(source):
+                return {"ok": False, "error": _SOURCE_NOT_TEXT}, 400
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source, encoding="utf-8")
         except OSError as e:
@@ -1981,6 +1993,15 @@ def _resolve_user_path(path: Any, cwd: str) -> Path:
     if not _is_plain_path(path, root):
         raise PermissionError(_OUTSIDE_PROJECT)
     return _confine(root / path, root)
+
+
+def _is_utf8_text(text: str) -> bool:
+    """Tell whether UTF-8 can represent `text`; it has no form for a surrogate."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _path_or(path: Any, default: str) -> Any:

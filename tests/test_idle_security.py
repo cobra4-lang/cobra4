@@ -957,6 +957,46 @@ def test_error_of_a_file_does_not_repeat_the_resolved_path(
     assert json.loads(answer)["error"] != OUTSIDE["error"]
 
 
+@pytest.mark.parametrize("source", ["x = '\ud800'\n", None, 7])
+def test_save_that_is_not_text_leaves_the_file_as_it_is(
+    call, tmp_path: Path, source: Any
+) -> None:
+    """Nothing is written, and no directory is made, for such a source."""
+    (tmp_path / "keep.txt").write_bytes(b"mine\n")
+    for path in ["keep.txt", "new/x.txt"]:
+        body = {"path": path, "source": source}
+        status, answer = call("POST", "/api/save", body=body)
+        error = "source cannot be written as UTF-8 text"
+        assert (status, json.loads(answer)) == (400, {"ok": False, "error": error})
+        assert _files(tmp_path) == {"keep.txt": b"mine\n"}
+    body = {"path": "keep.txt", "source": "changed"}
+    assert call("POST", "/api/save", body=body)[0] == 200
+
+
+def test_file_that_is_not_text_is_not_opened(call, tmp_path: Path) -> None:
+    """The answer says why, and the next request is served."""
+    (tmp_path / "data.bin").write_bytes(b"\xff\xfe\x00")
+    (tmp_path / "a.txt").write_bytes(b"mine")
+    status, answer = call("GET", "/api/file?path=data.bin")
+    error = "file is not UTF-8 text"
+    assert (status, json.loads(answer)) == (400, {"ok": False, "error": error})
+    status, answer = call("GET", "/api/file?path=a.txt")
+    assert (status, json.loads(answer)["source"]) == (200, "mine")
+
+
+@pytest.mark.parametrize("route", ["save", "open"])
+def test_path_is_decided_before_the_text(call, outside: Path, route: str) -> None:
+    """A path outside the project gets the same answer whatever the text is."""
+    path = str(outside / "data.bin")
+    (outside / "data.bin").write_bytes(b"\xff")
+    if route == "save":
+        body = {"path": path, "source": "\ud800"}
+        status, answer = call("POST", "/api/save", body=body)
+    else:
+        status, answer = call("GET", f"/api/file?path={quote(path)}")
+    assert (status, json.loads(answer)) == (400, OUTSIDE)
+
+
 def test_tree_and_search_stay_in_the_project(
     call, tmp_path: Path, outside: Path
 ) -> None:
