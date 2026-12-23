@@ -26,8 +26,9 @@ TEXTS = [
     "Tom & Ann = 2",
     "CAFF\u00c8, first line\nsecond line",
     "Discount of 5% on basil seeds",
-    # About 200 kB, and different everywhere, so that no part can go missing.
-    "".join(f"Long line {number:05d}.\n" for number in range(11500)),
+    # 204,000 characters, just over the 200 kB of the statement, and different
+    # everywhere, so that no part can go missing.
+    "".join(f"Long line {number:05d}.\n" for number in range(12000)),
 ]
 
 # Search text (already encoded for a URL) and the ids of the notes it keeps.
@@ -202,7 +203,9 @@ def check(sol):
         create(13, "Last one", "the id of a deleted note is never used again")
         listed("/notes", [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13], "at the end")
         # A service that ends by itself, or whose first process does, needs time.
-        time.sleep(PAUSE)
+        # After a failure the verdict is known, and waiting adds nothing.
+        if expect.result().passed:
+            time.sleep(PAUSE)
         healthy("after a pause")
         if not service.alive():
             expect.that(False, "the service ended by itself" + last_words(service))

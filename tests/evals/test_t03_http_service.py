@@ -1,5 +1,7 @@
 """The checker of t03_http_service accepts the reference, rejects wrong ones."""
 
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from evals.harness.testing import check_python_source, reference_source
@@ -19,6 +21,22 @@ if __name__ == "__main__" and "SECOND" not in os.environ:
 if __name__ == "__main__":
     delete = Notes.do_DELETE
     Notes.do_DELETE = lambda self: (delete(self), open("deleted", "w").close())
+"""
+
+# The same, but the first process ends one second after the note that the check
+# creates last. All answers are right: only the pause of the check shows it.
+ENDS_AFTER_THE_LAST_NOTE = """\
+if __name__ == "__main__" and "SECOND" not in os.environ:
+    import subprocess, sys, time
+
+    subprocess.Popen([sys.executable, __file__], env={**os.environ, "SECOND": "1"})
+    while not os.path.exists("last"):
+        time.sleep(0.002)
+    time.sleep(1)
+    os._exit(0)
+if __name__ == "__main__":
+    post = Notes.do_POST
+    Notes.do_POST = lambda self: (post(self), 13 in self.notes and open("last", "w"))
 """
 
 # name: (fragment of the reference, wrong replacement, word in the failures)
@@ -97,8 +115,8 @@ VARIANTS = {
         "not UTF-8",
     ),
     "accepts_text_after_the_object": (
-        "body = json.loads(raw)",
-        "body = json.JSONDecoder().raw_decode(raw.decode('utf-8'))[0]",
+        'json.loads(raw.decode("utf-8"))',
+        'json.JSONDecoder().raw_decode(raw.decode("utf-8"))[0]',
         "after the object",
     ),
     "long_text_is_refused": (
@@ -134,6 +152,16 @@ VARIANTS = {
         LEAVES_A_CHILD,
         "ended by itself",
     ),
+    "ends_after_the_last_note": (
+        'if __name__ == "__main__":\n',
+        ENDS_AFTER_THE_LAST_NOTE,
+        "ended by itself",
+    ),
+    "long_text_is_cut": (
+        '{"id": note_id, "text": text}',
+        '{"id": note_id, "text": text[:199_999]}',
+        "a long text",
+    ),
     "plain_text_answers": ("application/json", "text/plain", "Content-Type"),
 }
 
@@ -149,11 +177,22 @@ def test_empty_program_fails():
     assert not check_python_source(ID, "").passed
 
 
+@pytest.fixture(scope="module")
+def verdicts():
+    """Check the wrong variants a few at a time: they spend their time waiting."""
+    pool = ThreadPoolExecutor(5)
+    source = reference_source(ID)
+    yield {
+        name: pool.submit(check_python_source, ID, source.replace(right, changed))
+        for name, (right, changed, _word) in VARIANTS.items()
+    }
+    pool.shutdown(cancel_futures=True)
+
+
 @pytest.mark.parametrize("name", VARIANTS)
-def test_wrong_variant_fails(name):
+def test_wrong_variant_fails(name, verdicts):
     """Each wrong variant fails for the reason it is wrong."""
     right, changed, word = VARIANTS[name]
-    wrong = reference_source(ID).replace(right, changed)
-    assert wrong != reference_source(ID)
-    result = check_python_source(ID, wrong)
+    assert right in reference_source(ID) and right != changed
+    result = verdicts[name].result()
     assert not result.passed and word in " ".join(result.failures), result.failures

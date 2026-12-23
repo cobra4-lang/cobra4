@@ -65,7 +65,8 @@ class Notes(BaseHTTPRequestHandler):
             self.not_found()
             return
         try:
-            body = json.loads(raw)
+            # Decoded first: json.loads would also accept bytes in UTF-16.
+            body = json.loads(raw.decode("utf-8"))
         except ValueError:
             self.reply(400, {"error": "the body is not JSON"})
             return
