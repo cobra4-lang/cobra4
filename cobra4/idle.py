@@ -1476,12 +1476,25 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
+def _is_unspecified(host: str) -> bool:
+    """Tell whether `host` is a wildcard that means every address."""
+    try:
+        return not host or ipaddress.ip_address(host).is_unspecified
+    except ValueError:
+        return False
+
+
 class IdleServer(ThreadingHTTPServer):
     """HTTP server for one Studio launch.
 
     `token` is the secret every request must carry. `allowed_hosts` holds the
     lower-case `Host` values a browser may send for this server.
     """
+
+    # A port belongs to one server at a time. On Windows, address reuse would
+    # let a second process bind a port that is already in use.
+    allow_reuse_address = os.name != "nt"
+    allow_reuse_port = False
 
     def __init__(
         self,
@@ -1503,6 +1516,21 @@ class IdleServer(ThreadingHTTPServer):
         self.verbose = verbose
         self.token = token
         self.allowed_hosts = self._host_values(server_address[0])
+
+    def server_bind(self) -> None:
+        """Bind to one concrete address; raise OSError for a wildcard.
+
+        The name is resolved first, so that one that means a wildcard (`0`
+        on some systems) is found before any port is opened.
+        """
+        host, port = self.server_address[:2]
+        address = socket.gethostbyname(host)
+        if _is_unspecified(address):
+            raise OSError("give the concrete address of this machine")
+        self.server_address = (address, port)
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def _host_values(self, host: str) -> frozenset[str]:
         """Return the `Host` values that name this server, with its real port."""
@@ -1529,27 +1557,44 @@ def serve(
     """Run Studio until Ctrl-C and return the exit code.
 
     A `host` that other machines can reach is refused with exit code 2 unless
-    `allow_remote` is true.
+    `allow_remote` is true. A wildcard, which names no address to check
+    requests against, and an address that cannot be bound always are.
     """
-    if not _is_loopback(host):
-        if not allow_remote:
-            print(
-                f"error: {host!r} is not a loopback address; "
-                "pass --allow-remote to use it anyway",
-                file=sys.stderr,
-            )
-            return 2
+    remote = not _is_loopback(host)
+    if _is_unspecified(host):
+        print(
+            f"error: {host!r} means every address; "
+            "give the concrete address of this machine",
+            file=sys.stderr,
+        )
+        return 2
+    if remote and not allow_remote:
+        print(
+            f"error: {host!r} is not a loopback address; "
+            "pass --allow-remote to use it anyway",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        server = IdleServer(
+            (host, port),
+            _IdleHandler,
+            cwd=str(Path(cwd or os.getcwd()).resolve()),
+            verbose=verbose,
+        )
+    except (OSError, OverflowError, UnicodeError) as e:
+        # Unknown or foreign address, port in use or out of range, bad name.
+        reason = " ".join(str(e).split())
+        print(
+            f"error: cannot listen on {host!r} port {port}: {reason}", file=sys.stderr
+        )
+        return 2
+    if remote:
         print(
             f"warning: Studio listens on {host!r}: anyone who can reach this "
             "address and learns the link controls this account",
             file=sys.stderr,
         )
-    server = IdleServer(
-        (host, port),
-        _IdleHandler,
-        cwd=str(Path(cwd or os.getcwd()).resolve()),
-        verbose=verbose,
-    )
     actual_port = server.server_address[1]
     url = f"http://{host}:{actual_port}/?{_TOKEN_PARAM}={server.token}"
     print(f"Cobra4 Studio running at {url}")

@@ -2,11 +2,14 @@
 
 Each test talks to a real server on a free loopback port, because the gate
 works on raw request data (method, headers, query string and body).
+Test servers listen on loopback only, because Studio runs commands and must
+never be reachable from the network, not even for the length of a test.
 """
 
 from __future__ import annotations
 
 import http.client
+import http.server
 import json
 import re
 import socket
@@ -329,17 +332,65 @@ class _LoopbackOnlyServer(IdleServer):
 
 def test_non_loopback_host_needs_the_flag(monkeypatch, capsys) -> None:
     monkeypatch.setattr(idle, "IdleServer", _LoopbackOnlyServer)
-    for host in ["0.0.0.0", "", "192.0.2.1", "localhost.evil.example"]:
+    for host in ["192.0.2.1", "localhost.evil.example"]:
         assert idle.serve(host=host, open_browser=False) == 2
         assert "--allow-remote" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("allow_remote", [False, True])
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "0:0:0:0:0:0:0:0", ""])
+def test_wildcard_host_is_refused(
+    monkeypatch, capsys, host: str, allow_remote: bool
+) -> None:
+    monkeypatch.setattr(idle, "IdleServer", _LoopbackOnlyServer)
+    code = idle.serve(host=host, open_browser=False, allow_remote=allow_remote)
+    captured = capsys.readouterr()
+    assert code == 2 and captured.out == ""
+    assert "concrete address" in captured.err
+    assert captured.err.count("\n") == 1
+
+
+def test_name_that_resolves_to_the_wildcard_is_never_bound(monkeypatch, capsys) -> None:
+    def fail_to_bind(self: Any) -> None:
+        """Fail the test instead of opening a port on every interface."""
+        pytest.fail("the server tried to bind")
+
+    monkeypatch.setattr(http.server.HTTPServer, "server_bind", fail_to_bind)
+    # What a name such as "0" resolves to depends on the system.
+    monkeypatch.setattr(socket, "gethostbyname", lambda name: "0.0.0.0")
+    assert idle.serve(host="0", open_browser=False, allow_remote=True) == 2
+    captured = capsys.readouterr()
+    assert "concrete address" in captured.err
+    assert captured.out == "" and captured.err.count("\n") == 1
+
+
+def test_address_that_cannot_be_bound_is_a_short_error(
+    studio, monkeypatch, capsys
+) -> None:
+    used_port = int(studio[1].rpartition(":")[2])
+    # 192.0.2.1 is reserved for documentation, so no machine has it.
+    for options in [
+        {"host": "::1"},
+        {"port": used_port},
+        {"port": 70000},
+        {"host": "192.0.2.1", "allow_remote": True},
+        {"host": "a..b", "allow_remote": True},
+    ]:
+        with monkeypatch.context() as patch:
+            # Should a bind succeed after all, fail instead of serving forever.
+            patch.setattr(IdleServer, "serve_forever", lambda self: None)
+            assert idle.serve(open_browser=False, **options) == 2, options
+        captured = capsys.readouterr()
+        assert captured.err.startswith("error: ") and captured.out == ""
+        assert captured.err.count("\n") == 1
+
+
 def test_allow_remote_starts_with_a_warning(monkeypatch, capsys) -> None:
     monkeypatch.setattr(idle, "IdleServer", _LoopbackOnlyServer)
-    assert idle.serve(host="0.0.0.0", open_browser=False, allow_remote=True) == 0
+    assert idle.serve(host="192.0.2.1", open_browser=False, allow_remote=True) == 0
     captured = capsys.readouterr()
     assert "warning" in captured.err and "controls this account" in captured.err
-    assert re.search(r"http://0\.0\.0\.0:\d+/\?token=[\w-]{20,}", captured.out)
+    assert re.search(r"http://192\.0\.2\.1:\d+/\?token=[\w-]{20,}", captured.out)
 
 
 def test_serve_prints_a_link_with_the_token(monkeypatch, capsys) -> None:
