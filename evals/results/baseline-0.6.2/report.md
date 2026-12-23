@@ -24,6 +24,7 @@ Tokens are the median over the runs that passed.
 - Tasks solved, of 12: cobra4 12, Python 12.
 - Tokens over the 9 home tasks solved and measured in both arms: cobra4 3893, Python 5382.
 - Solved in both arms but not measured: none.
+- Corrections over the runs that count: cobra4 6, Python 0.
 
 ## Gate
 
@@ -34,3 +35,5 @@ Tokens are the median over the runs that passed.
 ## Failed runs
 
 None.
+
+Read this with `notes.md`, beside it: how the exam was run, and what these figures cannot say.

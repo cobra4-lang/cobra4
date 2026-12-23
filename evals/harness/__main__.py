@@ -146,7 +146,7 @@ def _execute(args: argparse.Namespace, root: Path | None) -> int:
         task = load_task(args.task, root)
         retire_runs(args.exam_dir, task.id, args.lang, args.reason)
     else:
-        text = render_report(args.exam_dir)
+        text = render_report(args.exam_dir, root)
         path = args.exam_dir / "report.md"
         path.write_text(text, encoding="utf-8", newline="\n")
     return 0

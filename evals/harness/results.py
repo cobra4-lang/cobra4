@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from statistics import median
 
+from evals.harness.tasks import load_tasks
+
 EXAM_FAULT = "exam fault"
 # Why a run failed. The first three causes are attributable to cobra4.
 TRIAGE = (
@@ -175,6 +177,19 @@ def _sum_up(records: Iterable[RunRecord]) -> _Arm:
     )
 
 
+def _corrections(records: Iterable[RunRecord]) -> str:
+    """Return the sum of the corrections, and how many runs do not tell theirs."""
+    counts = [record.corrections for record in records]
+    known = [count for count in counts if count is not None]
+    if not counts:
+        return "no run"
+    if not known:
+        return "not recorded"
+    missing = len(counts) - len(known)
+    note = f" (no number for {missing} of {len(counts)} runs)" if missing else ""
+    return f"{sum(known)}{note}"
+
+
 def _table(rows: Iterable[list[str]]) -> list[str]:
     """Return the lines of a Markdown table; the first row is the heading."""
     lines = ["| " + " | ".join(row) + " |" for row in rows]
@@ -231,11 +246,12 @@ def _left_out(records: list[RunRecord]) -> list[str]:
     return lines
 
 
-def render_report(exam_dir: Path) -> str:
+def render_report(exam_dir: Path, root: Path | None = None) -> str:
     """Return the report of an exam, in Markdown.
 
     Every figure comes from the runs that count. The others are only listed,
-    and a task that has no other runs keeps its row in the table.
+    and a task that has no other runs keeps its row in the table. ``root`` is
+    the directory of the tasks, needed to name those that have no run.
     """
     everything = load_records(exam_dir)
     if not everything:
@@ -267,6 +283,11 @@ def render_report(exam_dir: Path) -> str:
         else:
             unmeasured.append(task)
 
+    absent = [task.id for task in load_tasks(root) if task.id not in kinds]
+    corrections = [
+        f"{title} {_corrections(run for run in records if run.lang == key)}"
+        for key, title in _ARMS
+    ]
     exams = ", ".join(sorted({record.exam for record in everything}))
     models = ", ".join(sorted({record.model for record in records})) or "none"
     lines = [f"# Exam {exams}", "", f"Model: {models}. Runs: {len(records)}.", ""]
@@ -279,10 +300,12 @@ def render_report(exam_dir: Path) -> str:
         "",
         f"- Tasks solved, of {len(kinds)}: "
         f"cobra4 {solved['cobra4']}, Python {solved['python']}.",
+        *([f"- Tasks with no run: {', '.join(absent)}."] if absent else []),
         f"- Tokens over the {counted} home tasks solved and measured in both arms: "
         f"cobra4 {totals[0]:g}, Python {totals[1]:g}.",
         "- Solved in both arms but not measured: "
         f"{', '.join(unmeasured) or 'none'}.",
+        f"- Corrections over the runs that count: {', '.join(corrections)}.",
         "",
         "## Gate",
         "",
@@ -301,4 +324,9 @@ def render_report(exam_dir: Path) -> str:
     if not failed:
         lines.append("None.")
     lines += _left_out([record for record in everything if record.not_counted])
+    lines += [
+        "",
+        "Read this with `notes.md`, beside it: how the exam was run, and what these "
+        "figures cannot say.",
+    ]
     return "\n".join(lines) + "\n"

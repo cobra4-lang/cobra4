@@ -12,6 +12,7 @@ from evals.harness.results import (
     retire_runs,
     set_triage,
 )
+from tests.evals.conftest import write_task
 
 
 def make_record(task: str, lang: str, run: int, passed: bool, **more) -> RunRecord:
@@ -186,3 +187,41 @@ def test_a_change_keeps_every_other_line_as_it_was(tmp_path):
 def test_report_without_runs_left_out_has_no_section_for_them(tmp_path):
     append_record(tmp_path, make_record("t01", "cobra4", 1, True))
     assert "not counted" not in render_report(tmp_path).lower()
+
+
+def test_report_names_the_tasks_with_no_run(tmp_path):
+    root = tmp_path / "tasks"
+    for task in ("t01", "t02", "t03"):
+        write_task(root, task, "")
+    append_record(tmp_path, make_record("t02", "cobra4", 1, True))
+    assert "\n- Tasks with no run: t01, t03.\n" in render_report(tmp_path, root)
+    append_record(tmp_path, make_record("t01", "python", 1, True))
+    append_record(tmp_path, make_record("t03", "python", 1, True))
+    assert "Tasks with no run" not in render_report(tmp_path, root)
+
+
+def test_report_sums_the_corrections_of_the_runs_that_count(tmp_path):
+    for run, corrections in enumerate((3, 1, 2, None), start=1):
+        record = make_record("t01", "cobra4", run, run > 1, corrections=corrections)
+        append_record(tmp_path, record)
+    append_record(tmp_path, make_record("t01", "python", 1, True, corrections=0))
+    start = "- Corrections over the runs that count: cobra4"
+    assert f"{start} 6 (no number for 1 of 4 runs), Python 0.\n" in render_report(
+        tmp_path
+    )
+    set_triage(tmp_path, "t01", "cobra4", 1, "exam fault", "")
+    assert f"{start} 3 (no number for 1 of 3 runs), Python 0.\n" in render_report(
+        tmp_path
+    )
+
+
+def test_report_does_not_take_unknown_corrections_for_none(tmp_path):
+    append_record(tmp_path, make_record("t01", "cobra4", 1, True, corrections=None))
+    line = "- Corrections over the runs that count: cobra4 not recorded, Python no run."
+    assert line in render_report(tmp_path)
+
+
+def test_report_ends_by_pointing_to_the_notes(tmp_path):
+    append_record(tmp_path, make_record("t01", "cobra4", 1, False))
+    set_triage(tmp_path, "t01", "cobra4", 1, "exam fault", "")
+    assert "`notes.md`" in render_report(tmp_path).splitlines()[-1]

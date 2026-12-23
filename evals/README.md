@@ -251,13 +251,14 @@ python -m evals.harness report evals/results/EXAM
 ```
 
 This writes `report.md` in the directory of the exam: a table of tasks and arms,
-the totals, the three conditions of the gate, the failed runs with their triage,
-and the runs that do not count with the reason, if there are any. Every figure
-comes from the runs that count. A task counts as solved when more than half of its runs pass: one of
-one, two of three, but not one of two. Tokens are the median over the runs that
-passed, and the two arms are compared over the home tasks that both solved. The
-report does not tell models apart, so the extra runs with a smaller model belong
-in a directory of their own.
+the totals with the corrections of each arm, the three conditions of the gate,
+the failed runs with their triage, and the runs that do not count with the
+reason, if there are any. Tasks without any run are named. Every figure comes
+from the runs that count. A task counts as solved when more than half of its
+runs pass: one of one, two of three, but not one of two. Tokens are the median
+over the runs that passed, and the two arms are compared over the home tasks
+that both solved. The report does not tell models apart, so the extra runs with
+a smaller model belong in a directory of their own.
 
 ## Known limits
 
