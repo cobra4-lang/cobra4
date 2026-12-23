@@ -57,7 +57,7 @@ nav:
       - Deploy adapters: cloud/deploy.md
   - Plugins:
       - Authoring a language plugin: plugins/authoring.md
-      - SQL / regex / yaml: plugins/builtin.md
+      - SQL blocks: plugins/builtin.md
   - Tooling:
       - CLI reference: tooling/cli.md
       - Cobra4 Studio: tooling/idle.md

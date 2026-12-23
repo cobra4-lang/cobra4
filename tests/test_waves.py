@@ -1,4 +1,4 @@
-"""Tests for the post-M5 waves: syntax extensions, tooling, plugins, stdlib."""
+"""Tests for the post-M5 waves: syntax extensions, tooling, stdlib."""
 
 from __future__ import annotations
 
@@ -99,41 +99,6 @@ def test_formatter_emits_braces():
     out = format_module(parse("if x > 0 { foo() } else { bar() }\n"))
     assert "{" in out and "}" in out
     assert "if " in out and "else {" in out
-
-
-# ---------- Wave 3: plugins ----------
-
-
-def test_regex_plugin_rewrites_literal():
-    from cobra4.plugins.builtin import regex as regex_plugin
-
-    src = """lang use regex
-p = re"[a-z]+"i
-"""
-    from cobra4.plugins import preprocess
-
-    res = preprocess(src)
-    assert "re_compile(" in res.source
-    assert "re.IGNORECASE" in res.source
-
-
-def test_regex_plugin_runtime_compiles():
-    from cobra4.plugins.builtin.regex import re_compile
-
-    p = re_compile("[a-z]+", 0)
-    assert p.match("hello")
-
-
-def test_yaml_plugin_rewrites_triple_string():
-    src = '''lang use yaml
-config = yaml"""
-key: value
-"""
-'''
-    from cobra4.plugins import preprocess
-
-    res = preprocess(src)
-    assert "yaml_load(" in res.source
 
 
 # ---------- Wave 5: deps + doc + stdlib ----------

@@ -15,8 +15,8 @@ from lark.exceptions import LexError
 
 from cobra4 import cli, idle
 from cobra4.parser import ParseError
-from cobra4.plugins.api import _registry
-from cobra4.plugins.builtin import sql as _sql  # noqa: F401  (fills the registry)
+from cobra4.plugins.api import LanguagePlugin, _registry
+from cobra4.plugins.builtin import sql
 from cobra4.tools import fmt
 from cobra4.tools.fmt import FormatRefused, _comments, format_source_safely
 from cobra4.tools.lsp import _Server, _Writer
@@ -192,7 +192,7 @@ def test_unknown_plugin_is_still_a_value_error():
 LATE_DIRECTIVES = [
     "x = 1\nlang use sql\nprint(x)\n",
     "fn f() {\n    lang use sql\n    return 1\n}\n",
-    "lang use sql\n\nx = 1\nlang use regex\n",
+    "lang use sql\n\nx = 1\nlang use sql\n",
     "x = 1\r\nlang use sql\r\n",
 ]
 
@@ -245,16 +245,40 @@ def test_plugin_block_is_restored_and_its_hash_is_not_a_comment():
     assert out == f"lang use sql\n\nx = {block}\n"
 
 
-def test_more_than_ten_plugin_constructs_are_restored_in_place():
+def test_more_than_ten_plugin_constructs_are_restored_in_place(monkeypatch):
     """Placeholder 1 is a prefix of placeholder 10 and must not match it."""
-    lines = [f'p{i} = re"[a-{chr(97 + i)}]+"' for i in range(12)]
-    source = "lang use regex\n\n" + "\n".join(lines) + "\n"
+
+    def preserve_as_names(source):
+        """Preserve SQL blocks behind bare names, without the closing ``()``.
+
+        The parentheses would end placeholder 1 before the digit of
+        placeholder 10, and hide a replacement done in the wrong order.
+        """
+        body, restorers = sql._preserve_for_format(source)
+        for sentinel, _block in restorers:
+            body = body.replace(sentinel, sentinel.removesuffix("()"))
+        return body, [(s.removesuffix("()"), block) for s, block in restorers]
+
+    monkeypatch.setattr(_registry["sql"], "preserve_for_format", preserve_as_names)
+    lines = [f"p{i} = sql {{ SELECT {i} }}" for i in range(12)]
+    source = "lang use sql\n\n" + "\n".join(lines) + "\n"
     assert format_source_safely(source) == source
 
 
-def test_construct_of_one_plugin_inside_another_is_restored():
+def test_construct_of_one_plugin_inside_another_is_restored(monkeypatch):
     """Nested constructs come back in full, without placeholders."""
-    source = 'lang use regex\nlang use sql\n\nx = sql { SELECT re"a" }\n'
+    # A second plugin that exists for this test only. It runs before the SQL
+    # one, so the SQL block is preserved with its placeholder inside.
+    inner = LanguagePlugin(
+        name="inner",
+        transform_source=lambda source: source.replace("@id", "7"),
+        preserve_for_format=lambda source: (
+            source.replace("@id", "_INNER_PLACEHOLDER"),
+            [("_INNER_PLACEHOLDER", "@id")],
+        ),
+    )
+    monkeypatch.setitem(_registry, "inner", inner)
+    source = "lang use inner\nlang use sql\n\nx = sql { SELECT @id }\n"
     assert format_source_safely(source) == source
 
 

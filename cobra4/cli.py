@@ -219,9 +219,8 @@ def cmd_fmt(args: argparse.Namespace) -> int:
     """Canonical formatter: parse → re-emit from AST.
 
     Plugin-aware: ``lang use NAME`` directives and plugin-specific
-    constructs (``sql { ... }``, ``re"..."`` literals, etc.) are
-    preserved verbatim — the formatter only reformats the surrounding
-    cobra4 code.
+    constructs (``sql { ... }``) are preserved verbatim — the formatter
+    only reformats the surrounding cobra4 code.
 
     Idempotent: running ``c4 fmt`` twice produces the same output.
 
