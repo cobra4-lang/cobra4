@@ -65,6 +65,8 @@ file's own. Directives may stand anywhere in the file.
 - A contract that runs its program and expects a status other than 0 also states a
   `#: stdout` or a `#: stderr-has`, because a status alone does not say what
   failed.
+- When `c4 check` fails without a finding at a line, as for an unknown `lang use`,
+  the contract states the reason with `#: stderr-has`.
 - A check contract runs no program, so it has no `args`, `stdin` or `stdout`.
 - Every line of a block ends with a line end, the last one included. Windows line
   ends in the output count as ordinary ones.

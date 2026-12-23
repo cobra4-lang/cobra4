@@ -55,6 +55,10 @@ _CHECK_FINDING = re.compile(
     r"(ERROR|WARNING) (?:\[([^\]]+)\] )?at (?:(\d+):(\d+)|\?:\?): (.*)"
 )
 
+# The last line it prints when it got as far as counting its findings.
+_ACCEPTED = re.compile(r".*: OK \((\d+) warning\(s\)\)")
+_REFUSED = re.compile(r".*: (\d+) error\(s\), (\d+) warning\(s\)")
+
 
 class ContractError(ValueError):
     """A contract file that does not follow the format."""
@@ -514,6 +518,20 @@ def parse_diagnostics(stdout: str, stderr: str) -> list[Diagnostic]:
     return found
 
 
+def parse_counts(stdout: str, stderr: str) -> dict[str, int] | None:
+    """Read how many findings ``c4 check`` says it printed, by severity.
+
+    A syntax error ends the command before it counts; the answer is ``None``.
+    """
+    for line in reversed(stdout.split("\n")):
+        if match := _ACCEPTED.fullmatch(line):
+            return {"error": 0, "warning": int(match[1])}
+    for line in reversed(stderr.split("\n")):
+        if match := _REFUSED.fullmatch(line):
+            return {"error": int(match[1]), "warning": int(match[2])}
+    return None
+
+
 # ---------- Comparing ----------
 
 
@@ -545,6 +563,40 @@ def failed_expectations(contract: Contract, outcome: Outcome) -> list[str]:
             )
     if contract.check:
         failed += _compare_findings(contract.expected, outcome.diagnostics)
+        failed += _unread_findings(contract, outcome)
+    return failed
+
+
+def _unread_findings(contract: Contract, outcome: Outcome) -> list[str]:
+    """Say where ``c4 check`` found something that could not be read.
+
+    Without this, a contract would hold when the command fails for a reason
+    nobody stated, or prints findings in a layout ``parse_diagnostics`` does not
+    know.
+    """
+    failed: list[str] = []
+    read = {
+        severity: sum(got.severity == severity for got in outcome.diagnostics)
+        for severity in ("error", "warning")
+    }
+    counts = parse_counts(outcome.stdout, outcome.stderr) or {}
+    for severity, count in counts.items():
+        if count != read[severity]:
+            failed.append(
+                f"the checker counted {count} {severity}(s), but {read[severity]} "
+                f"could be read from its output{_shown_stderr(outcome)}"
+            )
+    if (
+        outcome.exit_status == contract.exit_status != 0
+        and not read["error"]
+        and not counts.get("error")  # Already reported by the comparison above.
+        and not contract.stderr_has
+    ):
+        failed.append(
+            f"the checker ended with status {outcome.exit_status}, but no error could "
+            "be read from its output; state the reason with '#: stderr-has'"
+            f"{_shown_stderr(outcome)}"
+        )
     return failed
 
 

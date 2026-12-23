@@ -14,6 +14,7 @@ from tests.contract.runner import (
     ContractError,
     Diagnostic,
     ExpectedDiagnostic,
+    Outcome,
     execute_contract,
     failed_expectations,
     parse_contract,
@@ -445,6 +446,36 @@ def test_unexpected_warning(tmp_path):
     """A check contract also lists every line that has a warning."""
     text = "#: row C1\n#: check\nprint(nope)\n"
     assert_one_sentence(sentences_for(tmp_path, text), "warning", "line 3", "nope")
+
+
+def test_a_refusal_without_a_finding_must_be_explained(tmp_path):
+    """The expected status is not enough when no error could be read."""
+    text = "#: row C1\n#: check\n#: exit 2\nlang use nope\nprint(1)\n"
+    assert_one_sentence(
+        sentences_for(tmp_path, text), "status 2", "no error could be read", "'nope'"
+    )
+    second = tmp_path / "second"
+    second.mkdir()
+    assert sentences_for(second, f"#: stderr-has 'nope'\n{text}") == []
+
+
+@pytest.mark.parametrize(
+    ("status", "stdout", "stderr", "counted"),
+    [
+        (0, "a.c4: OK (1 warning(s))\n", "a.c4:3:1: W003 new layout\n", "1 warning(s)"),
+        (2, "", "a.c4:3:1: E002 new\na.c4: 1 error(s), 0 warning(s)\n", "1 error(s)"),
+    ],
+)
+def test_findings_in_an_unknown_layout_are_noticed(
+    tmp_path, status, stdout, stderr, counted
+):
+    """The command's own count shows that a finding was not understood."""
+    text = f"#: row C5\n#: check\n#: exit {status}\n"
+    contract = parse_contract(write_contract(tmp_path, text))
+    outcome = Outcome(status, stdout, stderr, tuple(parse_diagnostics(stdout, stderr)))
+    assert_one_sentence(
+        failed_expectations(contract, outcome), counted, "0 could be read", "new"
+    )
 
 
 def test_wrong_line(tmp_path):
