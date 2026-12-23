@@ -20,6 +20,7 @@ import subprocess
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote, urlparse
 from urllib.request import url2pathname
@@ -1221,3 +1222,62 @@ def test_save_without_a_path_writes_the_scratch_file(
     scratch = tmp_path.resolve() / "idle_scratch.c4"
     assert status == 200 and Path(json.loads(answer)["path"]) == scratch
     assert _files(tmp_path) == {"idle_scratch.c4": b"mine"}
+
+
+def _entry_info(
+    tag: int, *, mode: int = stat.S_IFREG, attributes: int | None = None
+) -> SimpleNamespace:
+    """Return what `lstat` gives on Windows for an entry with a reparse tag."""
+    if attributes is None:
+        attributes = stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return SimpleNamespace(
+        st_mode=mode, st_file_attributes=attributes, st_reparse_tag=tag
+    )
+
+
+def test_only_entries_that_stand_for_another_name_redirect() -> None:
+    for tag, expected in [
+        (0xA000000C, True),  # symbolic link
+        (0xA0000003, True),  # mount point, which includes junctions
+        (0x20001234, True),  # made up, with the name-surrogate bit
+        (0x9000001A, False),  # cloud file
+        (0x9000601A, False),  # cloud file, as OneDrive marks it
+        (0x80000017, False),  # compressed by the system
+        (0x80000013, False),  # deduplicated
+        (0, True),  # a reparse point whose kind is not reported
+    ]:
+        assert idle._redirects(_entry_info(tag)) is expected, hex(tag)
+    # An ordinary Windows entry has no tag.
+    assert not idle._redirects(_entry_info(0, attributes=0))
+    # Other systems report neither attributes nor a tag, only the mode.
+    assert idle._redirects(SimpleNamespace(st_mode=stat.S_IFLNK))
+    assert not idle._redirects(SimpleNamespace(st_mode=stat.S_IFDIR))
+
+
+@pytest.mark.parametrize(("tag", "accepted"), [(0x9000001A, True), (0xA0000003, False)])
+def test_cloud_files_belong_to_the_project(
+    monkeypatch, tmp_path: Path, tag: int, accepted: bool
+) -> None:
+    root = tmp_path.resolve()
+    (root / "sub").mkdir()
+    (root / "sub" / "a.txt").write_text("needle", encoding="utf-8")
+    real_lstat = Path.lstat
+
+    def lstat(self: Path) -> Any:
+        """Report the tag for `sub` and for the file in it."""
+        if self in {root / "sub", root / "sub" / "a.txt"}:
+            mode = real_lstat(self).st_mode
+            return _entry_info(tag, mode=mode)
+        return real_lstat(self)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    if accepted:
+        path = idle._resolve_user_path("sub/a.txt", str(root))
+        assert path == root / "sub" / "a.txt"
+        found = idle.search_project(str(root), "needle")["results"]
+        assert [item["path"] for item in found] == ["sub/a.txt"]
+        tree = idle.project_tree(str(root))["tree"]
+        assert [child["path"] for child in tree["children"]] == ["sub"]
+    else:
+        with pytest.raises(PermissionError, match="^path is outside the project$"):
+            idle._resolve_user_path("sub/a.txt", str(root))

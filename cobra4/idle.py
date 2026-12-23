@@ -489,15 +489,32 @@ def _shown_in_project(path: Path, root: Path) -> bool:
 
 
 def _is_link(path: Path) -> bool:
-    """Tell whether `path` itself is a symbolic link or a reparse point.
+    """Tell whether `path` itself, not what it leads to, is a link."""
+    return _redirects(path.lstat())
 
-    Windows builds junctions and other redirections as reparse points.
+
+# Set in the tag of a reparse point that stands for another name; Windows
+# calls the test for it IsReparseTagNameSurrogate.
+_NAME_SURROGATE = 0x20000000
+
+
+def _redirects(info: Any) -> bool:
+    """Tell from an `lstat` result whether an entry leads to another path.
+
+    That is a symbolic link on any system, and on Windows also a junction and
+    every other reparse point that stands for another name. The remaining
+    reparse points hold their own content, for example files of a cloud folder
+    and files compressed or deduplicated by the system: they lead nowhere
+    else, so they are ordinary files and directories of the project.
     """
-    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode):
+        return True
     attributes = getattr(info, "st_file_attributes", 0)
-    return stat.S_ISLNK(info.st_mode) or bool(
-        attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    )
+    if not attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return False
+    # Without a tag the kind is unknown, so the entry may lead anywhere.
+    tag = getattr(info, "st_reparse_tag", 0)
+    return tag == 0 or bool(tag & _NAME_SURROGATE)
 
 
 def _refuse_links_outside(directory: Path, root: Path) -> None:
