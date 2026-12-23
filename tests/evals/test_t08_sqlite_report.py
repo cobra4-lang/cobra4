@@ -108,3 +108,13 @@ def test_country_quoted_by_hand_and_pasted_fails(quoted):
 )
 def test_changed_schema_fails(statement):
     _fails("db.commit()", f"db.execute('{statement}')\n        db.commit()", "schema")
+
+
+def test_country_pasted_as_a_quoted_identifier_fails():
+    # SQLite reads a double-quoted word as a column name when there is one.
+    _fails(
+        "db.execute(QUERY, values)",
+        "db.execute(QUERY.replace(':country', "
+        "'\"' + country.replace('\"', '\"\"') + '\"'), values)",
+        "report.json",
+    )

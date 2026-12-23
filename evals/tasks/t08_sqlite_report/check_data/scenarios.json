@@ -70,5 +70,15 @@
     "orders": [[1, 1, 75], [2, 2, 310], [3, 3, 8.5]],
     "audit": [],
     "expected": [{"name": "Vera Sala", "orders": 1, "sum": 8.5}]
+  },
+  {
+    "name": "country named like a column",
+    "params": {"country": "country", "min_total": 0},
+    "customers": [
+      [1, "Nadia Ferri", "country"], [2, "Paolo Riva", "IT"], [3, "Ines Moreau", "FR"]
+    ],
+    "orders": [[1, 1, 12], [2, 2, 90], [3, 3, 45]],
+    "audit": [],
+    "expected": [{"name": "Nadia Ferri", "orders": 1, "sum": 12}]
   }
 ]
