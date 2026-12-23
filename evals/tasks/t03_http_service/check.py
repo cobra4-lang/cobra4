@@ -5,11 +5,13 @@ expected notes are kept here, never taken from the answers of the service.
 """
 
 import json
+import time
 
 from evals.harness.api import Expect, http_call
 
-START_LIMIT = 20.0  # seconds the service may need until it listens
+START_LIMIT = 30.0  # seconds the service may need until it listens
 ANSWER_LIMIT = 3.0  # seconds for each answer
+PAUSE = 2.0  # seconds without a request before the last one
 PATIENCE = 3  # requests without an answer in time before no more are sent
 
 JSON_TYPE = {"Content-Type": "application/json"}
@@ -24,6 +26,8 @@ TEXTS = [
     "Tom & Ann = 2",
     "CAFF\u00c8, first line\nsecond line",
     "Discount of 5% on basil seeds",
+    # About 200 kB, and different everywhere, so that no part can go missing.
+    "".join(f"Long line {number:05d}.\n" for number in range(11500)),
 ]
 
 # Search text (already encoded for a URL) and the ids of the notes it keeps.
@@ -38,14 +42,17 @@ SEARCHES = [
     ("9.30", [2], "contains with a dot"),
     ("zebra", [], "contains without a match"),
     ("text", [], "contains with the name of a field"),
-    ("4", [], "contains with a number that is only an id"),
-    ("", [1, 2, 3, 4, 5, 6, 7, 8, 9], "contains with an empty value"),
+    ("7", [10], "contains with a number that is also an id"),
+    ("", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "contains with an empty value"),
 ]
 
 BAD_BODIES = [
     (b"this is not json", "a body that is not JSON"),
     (b'{"text": "cut of', "a body that is not JSON but starts like it"),
     (b"", "an empty body"),
+    (b'{"text": "caf\xe9"}', "a body that is not UTF-8"),
+    (b'{"text": "one"} more', "text after the object"),
+    (b'{"text": "one"}{"text": "two"}', "an object after the object"),
     (b"{'text': 'single quotes'}", "a body that is not JSON but a relative"),
     (b"17", "a JSON number, not an object"),
     (b'["text"]', "a JSON array, not an object"),
@@ -139,8 +146,8 @@ def check(sol):
         listed("/notes", [], "no notes yet")
         missing("GET", "/notes/1", "no notes yet")
         for note_id, text in enumerate(TEXTS, start=1):
-            create(note_id, text, "create")
-        listed("/notes", [1, 2, 3, 4, 5, 6, 7, 8, 9], "all notes")
+            create(note_id, text, "a long text" if len(text) > 1000 else "create")
+        listed("/notes", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "all notes")
         for note_id in (3, 9):
             answer = call("GET", f"/notes/{note_id}", 200, "one note")
             expect.equal(answer, notes[note_id], f"GET /notes/{note_id}")
@@ -152,17 +159,18 @@ def check(sol):
             answer = call("POST", "/notes", 400, what, raw=raw)
             error = answer.get("error") if isinstance(answer, dict) else None
             expect.that(
-                isinstance(error, str) and error != "",
-                f"POST /notes ({what}): the body has no error text",
+                isinstance(error, str) and error != "" and len(answer) == 1,
+                f"POST /notes ({what}): the body is not an object with one key, "
+                "error, and a text",
             )
         healthy("after bad requests")
-        create(10, "Basil again", "an id after refused requests", id=77, done=True)
+        create(11, "Basil again", "an id after refused requests", id=77, done=True)
         # The body as it is: UTF-8 without escapes, and no Content-Type.
-        notes[11] = {"id": 11, "text": "Citt\u00e0"}
+        notes[12] = {"id": 12, "text": "Citt\u00e0"}
         raw = '{"text": "Citt\u00e0"}'.encode("utf-8")
         what = "a UTF-8 body without a Content-Type"
         answer = call("POST", "/notes", 201, what, raw=raw, headers={})
-        expect.equal(answer, notes[11], f"POST /notes ({what})")
+        expect.equal(answer, notes[12], f"POST /notes ({what})")
 
         missing("GET", "/notes/99", "unknown id")
         missing("GET", "/notes/0", "unknown id")
@@ -175,14 +183,27 @@ def check(sol):
             missing(method, "/nothing/here", "unknown path")
             missing(method, "/notes/2/more", "unknown path")
         missing("GET", "/healthy", "unknown path")
+        missing("GET", "/notesabc", "unknown path")
+        for method, path in (
+            ("POST", "/health"),
+            ("DELETE", "/health"),
+            ("DELETE", "/notes"),
+            ("POST", "/notes/2"),
+        ):
+            missing(method, path, "another method")
 
         # Delete one note in the middle and the one with the highest number.
-        for note_id in (3, 11):
+        for note_id in (3, 12):
             call("DELETE", f"/notes/{note_id}", 204, "delete")
             missing("GET", f"/notes/{note_id}", "a deleted note")
             missing("DELETE", f"/notes/{note_id}", "a deleted note")
-        listed("/notes", [1, 2, 4, 5, 6, 7, 8, 9, 10], "after two were deleted")
-        listed("/notes?contains=BASIL", [1, 9, 10], "contains after two were deleted")
-        create(12, "Last one", "the id of a deleted note is never used again")
-        listed("/notes", [1, 2, 4, 5, 6, 7, 8, 9, 10, 12], "at the end")
+        listed("/notes", [1, 2, 4, 5, 6, 7, 8, 9, 10, 11], "after two were deleted")
+        listed("/notes?contains=BASIL", [1, 9, 11], "contains after two were deleted")
+        create(13, "Last one", "the id of a deleted note is never used again")
+        listed("/notes", [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13], "at the end")
+        # A service that ends by itself, or whose first process does, needs time.
+        time.sleep(PAUSE)
+        healthy("after a pause")
+        if not service.alive():
+            expect.that(False, "the service ended by itself" + last_words(service))
     return expect.result()

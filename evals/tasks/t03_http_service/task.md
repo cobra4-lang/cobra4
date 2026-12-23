@@ -22,27 +22,31 @@ A note is a JSON object with exactly two fields: `id`, a whole number, and
 - The body of `POST /notes` is a JSON object in UTF-8 with the field `text`.
   Other fields are ignored, and so is the `Content-Type` of the request, which
   may be absent. The text is stored and returned unchanged.
-- The answer is 400 when the body is empty or is not JSON, when it is JSON
-  but not an object, and when `text` is missing, is not a string or is the
-  empty string. Nothing else is refused: a text of spaces only is valid, and
-  so is a text that another note already has.
+- The answer is 400 when the body is anything but one JSON object in UTF-8:
+  empty, not JSON, not UTF-8, another JSON value, or an object followed by
+  more text. It is also 400 when `text` is missing, is not a string or is the
+  empty string.
+- Nothing else is refused: a text of spaces only is valid, and so are a text
+  that another note already has and a text of 200 kB.
 - The first note gets the `id` 1, each further note the next number. A
   request answered with 400 uses no number. The number of a deleted note is
   never used again.
 - `contains` ignores the difference between upper and lower case, also for
   accented letters. It looks for plain text: no character is a wildcard. The
-  value arrives percent-encoded as UTF-8, as usual in a URL. An empty value
-  keeps all notes.
+  value arrives percent-encoded as UTF-8, as usual in a URL (a space as `%20`;
+  a `+` does not occur). An empty value keeps all notes.
 - An `<id>` that is not a number is answered like a note that does not
   exist: 404.
-- Any path that is not in the table is answered with 404, for `GET`, `POST` and
-  `DELETE`: `/healthy` and `/notes/1/more`, for example.
-- The body of every 400 is `{"error": "..."}` with any text that is not empty.
+- A request is in the table by its method and its path together. Every other
+  request with `GET`, `POST` or `DELETE` is answered with 404: `GET /healthy`,
+  `GET /notes/1/more` and `DELETE /notes`, for example.
+- The body of every 400 is a JSON object with one key, `error`, and any text
+  that is not empty as its value.
   The body of every 404 is `{"error": "not found"}`.
 - Every answer with a body is JSON and has the header `Content-Type` with the
   media type `application/json` (parameters such as a charset are allowed).
   An answer with status 204 has no body.
-- The service listens within 20 seconds of its start. Every answer arrives
+- The service listens within 30 seconds of its start. Every answer arrives
   within 3 seconds of its request.
 
 ## Example
