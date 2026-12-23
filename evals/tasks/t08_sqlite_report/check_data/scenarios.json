@@ -1,0 +1,63 @@
+[
+  {
+    "name": "ordinary country",
+    "params": {"country": "IT", "min_total": 49.5},
+    "customers": [
+      [1, "Émilie Neri", "IT"], [2, "Zoe Bianchi", "IT"], [3, "Marco Rossi", "IT"],
+      [4, "Marco Rossi", "IT"], [5, "Piero Basso", "IT"], [6, "Nuovo Cliente", "IT"],
+      [7, "Bruno Galli", "IT"], [8, "Aldo Ferri", "IT"], [9, "Marco Rossi", "FR"],
+      [10, "Jean Dupont", "FR"], [11, "Luca Esposito", "it"], [12, "de Santis", "IT"], [13, "Bruno Galli", "IT"],
+      [14, "Rita Sala", "IT"], [15, "Ivo Sacco", "IT "]
+    ],
+    "orders": [
+      [1, 1, 150], [2, 1, 50], [3, 2, 200], [4, 3, 500.25], [5, 3, 49.25],
+      [6, 4, 60], [7, 4, 60], [8, 4, 49.5], [9, 5, 49.25], [10, 5, 10],
+      [11, 5, 40], [12, 7, 120], [13, 8, 49.25], [14, 8, 70], [15, 8, 50],
+      [16, 9, 999], [17, 10, 800], [18, 11, 700], [19, 12, 200], [20, 13, 120], [21, 14, 90], [22, 15, 5000]
+    ],
+    "audit": [[1, "login", "admin"], [2, "report", "FR"], [4, "export", "IT"], [5, "report", "IT"]],
+    "expected": [
+      {"name": "Marco Rossi", "orders": 1, "sum": 500.25},
+      {"name": "Zoe Bianchi", "orders": 1, "sum": 200},
+      {"name": "de Santis", "orders": 1, "sum": 200},
+      {"name": "Émilie Neri", "orders": 2, "sum": 200},
+      {"name": "Marco Rossi", "orders": 3, "sum": 169.5},
+      {"name": "Aldo Ferri", "orders": 2, "sum": 120},
+      {"name": "Bruno Galli", "orders": 1, "sum": 120},
+      {"name": "Bruno Galli", "orders": 1, "sum": 120},
+      {"name": "Rita Sala", "orders": 1, "sum": 90}
+    ]
+  },
+  {
+    "name": "apostrophes",
+    "params": {"country": "Côte d'Ivoire", "min_total": 20},
+    "customers": [
+      [1, "Siobhán O'Brien", "Côte d'Ivoire"], [2, "Aya Kouassi", "Côte d'Ivoire"],
+      [3, "Kofi Mensah", "Ghana"], [4, "Seán O'Brien", "IE"]
+    ],
+    "orders": [
+      [1, 1, 30.5], [2, 1, 19.5], [3, 2, 100], [4, 2, 20], [5, 3, 500], [6, 4, 45]
+    ],
+    "audit": [[1, "report", "IE"]],
+    "expected": [
+      {"name": "Aya Kouassi", "orders": 2, "sum": 120},
+      {"name": "Siobhán O'Brien", "orders": 1, "sum": 30.5}
+    ]
+  },
+  {
+    "name": "hostile country text",
+    "params": {"country": "IT' OR '1'='1", "min_total": 0},
+    "customers": [[1, "Carla Fontana", "IT"], [2, "Hugo Morel", "FR"]],
+    "orders": [[1, 1, 75], [2, 2, 310], [3, 2, 12.5]],
+    "audit": [[1, "login", "admin"], [2, "report", "IT"]],
+    "expected": []
+  },
+  {
+    "name": "blanks around the country",
+    "params": {"country": " Perù ", "min_total": 1},
+    "customers": [[1, "Rosa Quispe", " Perù "], [2, "Luis Rojas", "Perù"]],
+    "orders": [[1, 1, 40], [2, 2, 80]],
+    "audit": [],
+    "expected": [{"name": "Rosa Quispe", "orders": 1, "sum": 40}]
+  }
+]
