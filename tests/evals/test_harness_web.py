@@ -53,6 +53,49 @@ def test_fixture_server_answers_slow_requests_in_parallel():
         assert len(server.requests) == 12 and time.monotonic() - started < 15
 
 
+class EarlyWakingEvent(threading.Event):
+    """An event whose timed waits give up too soon, as coarse timers do."""
+
+    def wait(self, timeout=None):
+        """Wait at most 10 ms; ``True`` only when the event is set."""
+        return super().wait(0.01 if timeout is None else min(timeout, 0.01))
+
+
+def test_delayed_answer_is_not_early_when_the_wait_wakes_early():
+    returned = []
+
+    def handler(request):
+        """Note when the delay begins, then ask for it."""
+        returned.append(time.perf_counter())
+        return Response(delay=0.3)
+
+    server = FixtureServer(handler)
+    server._closing = EarlyWakingEvent()
+    with server:
+        assert http_call("GET", server.url, timeout=30).status == 200
+        answered = time.perf_counter()
+    assert answered - returned[0] >= 0.3
+
+
+def test_closing_during_a_delay_drops_the_answer_at_once():
+    delaying = threading.Event()
+    results = []
+
+    def handler(request):
+        """Report that the request is in, then ask for a very long delay."""
+        delaying.set()
+        return Response(delay=60)
+
+    with FixtureServer(handler) as server:
+        client = threading.Thread(
+            target=lambda: results.append(http_call("GET", server.url, timeout=30))
+        )
+        client.start()
+        assert delaying.wait(30)
+    client.join(30)
+    assert results[0].status == 0 and results[0].seconds < 20
+
+
 def test_http_call_never_raises():
     with FixtureServer(lambda request: Response(delay=60)) as server:
         late = http_call("GET", f"{server.url}/", timeout=0.3)

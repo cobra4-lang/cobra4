@@ -38,7 +38,9 @@ class Request:
 class Response:
     """An answer of a ``FixtureServer``.
 
-    ``json=None`` sends no body. ``delay`` is in seconds.
+    ``json=None`` sends no body. ``delay`` is in seconds: a checker may rely
+    on the answer being sent at least that long after the handler returned,
+    never sooner. An answer still delayed when the server closes is dropped.
     """
 
     status: int = 200
@@ -182,6 +184,20 @@ class FixtureServer:
                 self._keep_defect(exc)
                 return 500, b"", 0.0
 
+    def _hold_back(self, delay: float) -> bool:
+        """Let ``delay`` seconds pass; ``True`` when the server closed first.
+
+        A timed wait may wake up early (on Windows by some milliseconds), so
+        ``time.perf_counter`` decides when the time is over.
+        """
+        due = time.perf_counter() + delay
+        remaining = delay
+        while remaining > 0:
+            if self._closing.wait(remaining):
+                return True
+            remaining = due - time.perf_counter()
+        return False
+
     def _handler_class(self) -> type[BaseHTTPRequestHandler]:
         """Return the request handler class bound to this server."""
         fixture = self
@@ -199,7 +215,7 @@ class FixtureServer:
                     self.send_error(400)
                     return
                 status, data, delay = fixture._answer(request)
-                if delay and fixture._closing.wait(delay):
+                if fixture._hold_back(delay):
                     return
                 self.send_response(status)
                 if data:
