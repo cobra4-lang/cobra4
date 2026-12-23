@@ -1,0 +1,5 @@
+id = "t10_shapes"
+title = "Model shapes read from a command file"
+kind = "control"
+mode = "batch"
+needs_port = false

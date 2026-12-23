@@ -1,0 +1,5 @@
+rect 0.5 30
+square 4
+rect 2 8
+circle 2
+triangle 3 4 5
