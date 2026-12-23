@@ -315,6 +315,11 @@ def project_tree(cwd: str, *, max_entries: int = 800) -> dict[str, Any]:
 
     root = Path(cwd).resolve()
     count = 0
+    entered: set[str] = set()
+    # Links to directories, each with its entry in the tree. They are expanded
+    # last, so that a directory is shown under its own name and not under that
+    # of a link which happens to come first.
+    links: list[tuple[Path, dict[str, Any]]] = []
 
     def rel(path: Path) -> str:
         try:
@@ -323,6 +328,7 @@ def project_tree(cwd: str, *, max_entries: int = 800) -> dict[str, Any]:
             return path.as_posix()
 
     def walk(path: Path) -> dict[str, Any]:
+        """Return the entry of `path`, with what is below it unless a link."""
         nonlocal count
         count += 1
         node = {
@@ -333,29 +339,43 @@ def project_tree(cwd: str, *, max_entries: int = 800) -> dict[str, Any]:
         if count >= max_entries:
             node["truncated"] = True
             return node
-        if path.is_dir():
-            children: list[dict[str, Any]] = []
-            try:
-                entries = [p for p in path.iterdir() if _shown_in_project(p, root)]
-            except OSError:
-                entries = []
-            entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()))
-            for child in entries:
-                if count >= max_entries:
-                    children.append(
-                        {
-                            "name": "...",
-                            "path": rel(path),
-                            "kind": "more",
-                            "truncated": True,
-                        }
-                    )
-                    break
-                children.append(walk(child))
-            node["children"] = children
+        if node["kind"] == "dir":
+            node["children"] = []
+            if _may_be_link(path):
+                links.append((path, node))
+            else:
+                expand(path, node)
         return node
 
-    return {"ok": True, "root": str(root), "tree": walk(root)}
+    def expand(path: Path, node: dict[str, Any]) -> None:
+        """Add the content of the directory `path` to its entry `node`."""
+        if not _enter_once(path, root, entered):
+            return
+        try:
+            entries = [p for p in path.iterdir() if _shown_in_project(p, root)]
+        except OSError:
+            entries = []
+        entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()))
+        for child in entries:
+            if count >= max_entries:
+                node["children"].append(
+                    {
+                        "name": "...",
+                        "path": rel(path),
+                        "kind": "more",
+                        "truncated": True,
+                    }
+                )
+                break
+            node["children"].append(walk(child))
+
+    tree = walk(root)
+    # Expanding a link can add further links to the list. It still ends,
+    # because no directory is entered twice.
+    while links:
+        links.sort(key=lambda link: str(link[0]))
+        expand(*links.pop(0))
+    return {"ok": True, "root": str(root), "tree": tree}
 
 
 def search_project(
@@ -499,6 +519,34 @@ def _is_link(path: Path) -> bool:
     return _redirects(path.lstat())
 
 
+def _may_be_link(path: Path) -> bool:
+    """Tell whether `path` is a link or an entry that cannot be examined."""
+    try:
+        return _is_link(path)
+    except OSError:
+        return True
+
+
+def _enter_once(path: Path, root: Path, entered: set[str]) -> bool:
+    """Tell whether a walk of the project may enter the directory `path`.
+
+    `entered` holds where each directory entered so far really is, and gets
+    this one too. A link can lead to a directory that contains it, so a walk
+    that entered a directory again could go on for ever. A directory that is
+    no longer in the project is not entered.
+    """
+    try:
+        # As text: on Windows two Path objects are equal when they differ in
+        # case only, and a directory there can hold two such names.
+        place = str(_confine(path, root))
+    except OSError:
+        return False
+    if place in entered:
+        return False
+    entered.add(place)
+    return True
+
+
 # Set in the tag of a reparse point that stands for another name; Windows
 # calls the test for it IsReparseTagNameSurrogate.
 _NAME_SURROGATE = 0x20000000
@@ -593,10 +641,24 @@ def _duplicate_path(path: Path) -> Path:
 
 
 def _iter_project_files(root: Path) -> list[Path]:
+    """Return the files of the project that the search reads, sorted by path.
+
+    Links to directories are entered after all other directories, and no
+    directory is entered twice: a file is found under its own name, and under
+    that of a link only when no other way leads to it. Links are taken in the
+    order of their paths, as in the tree, so both name such a file alike.
+    """
     pending = [root]
+    links: list[Path] = []
+    entered: set[str] = set()
     files: list[Path] = []
-    while pending:
+    while pending or links:
+        if not pending:
+            links.sort(key=str)
+            pending.append(links.pop(0))
         current = pending.pop()
+        if not _enter_once(current, root, entered):
+            continue
         try:
             entries = [p for p in current.iterdir() if _shown_in_project(p, root)]
         except OSError:
@@ -604,7 +666,7 @@ def _iter_project_files(root: Path) -> list[Path]:
         entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()), reverse=True)
         for entry in entries:
             if entry.is_dir():
-                pending.append(entry)
+                (links if _may_be_link(entry) else pending).append(entry)
             elif entry.is_file():
                 files.append(entry)
     return sorted(files, key=lambda p: p.relative_to(root).as_posix())

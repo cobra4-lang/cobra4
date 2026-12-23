@@ -967,15 +967,16 @@ def test_tree_and_search_stay_in_the_project(
     _link_file(tmp_path / "link.txt", outside / "keep.txt")
     tree = json.loads(call("GET", "/api/tree")[1])["tree"]
     found = {child["path"]: child for child in tree["children"]}
-    # Links that stay in the project are followed, the others are left out.
+    # Links that stay in the project are listed, the others are left out.
     assert set(found) == {"a.txt", "again", "src"}
-    for name in ["again", "src"]:
-        children = [child["path"] for child in found[name]["children"]]
-        assert children == [f"{name}/main.c4"]
+    # The directory has its content under its own name, not under the link's,
+    # although the link comes first in the list.
+    assert [child["path"] for child in found["src"]["children"]] == ["src/main.c4"]
+    assert found["again"]["children"] == []
     status, answer = call("GET", "/api/search?q=needle")
     assert status == 200 and b"SECRET" not in answer
     results = [item["path"] for item in json.loads(answer)["results"]]
-    assert results == ["again/main.c4", "src/main.c4"]
+    assert results == ["src/main.c4"]
 
 
 def test_duplicate_never_copies_files_from_outside(
@@ -2228,3 +2229,92 @@ def test_waiting_request_is_refused_a_path_that_has_become_a_link_outside(
     # Its turn came when `d/J` led out of the project.
     assert _files(outside) == before
     assert (status, json.loads(answer)) == (400, OUTSIDE)
+
+
+def _tree_nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield an entry of the file tree and everything listed below it."""
+    yield node
+    for child in node.get("children", []):
+        yield from _tree_nodes(child)
+
+
+@pytest.fixture
+def loops(tmp_path: Path) -> Iterator[Callable[[list[str]], None]]:
+    """Return a function that fills a project with links to its own root.
+
+    The links are removed at the end. A walk that still follows them then
+    finds nothing more, so it cannot outlive a test that failed.
+    """
+    made: list[Path] = []
+
+    def make(names: list[str]) -> None:
+        """Create two files and a link to the project for each name."""
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "main.c4").write_text("needle", encoding="utf-8")
+        (tmp_path / "a.txt").write_text("needle", encoding="utf-8")
+        for name in names:
+            _link_directory(tmp_path / name, tmp_path)
+            made.append(tmp_path / name)
+
+    try:
+        yield make
+    finally:
+        for link in made:
+            # A junction is removed like a directory, a symbolic link is not.
+            link.rmdir() if os.name == "nt" else link.unlink()
+
+
+_LOOPS = pytest.mark.parametrize(
+    "links", [["loop"], ["again", "loop"], ["loop", "src/up"]], ids="+".join
+)
+
+
+@_LOOPS
+def test_search_ends_in_a_project_that_links_to_itself(
+    call, later, loops, links: list[str]
+) -> None:
+    """Each file is found once, and the next file request is answered."""
+    loops(links)
+    search = later(call, "GET", "/api/search?q=needle")
+    assert _answered(search, _ANSWER_WAIT)
+    status, answer = search.result()
+    found = [item["path"] for item in json.loads(answer)["results"]]
+    assert (status, found) == (200, ["a.txt", "src/main.c4"])
+    body = {"path": "a.txt", "source": "saved"}
+    save = later(call, "POST", "/api/save", body=body)
+    assert _answered(save, _ANSWER_WAIT) and save.result()[0] == 200
+
+
+@_LOOPS
+def test_tree_ends_in_a_project_that_links_to_itself(
+    call, later, loops, links: list[str]
+) -> None:
+    """Each file is listed once; the links are listed and not expanded."""
+    loops(links)
+    request = later(call, "GET", "/api/tree")
+    assert _answered(request, _ANSWER_WAIT)
+    status, answer = request.result()
+    nodes = list(_tree_nodes(json.loads(answer)["tree"]))
+    files = sorted(node["path"] for node in nodes if node["kind"] == "file")
+    assert (status, files) == (200, ["a.txt", "src/main.c4"])
+    directories = {n["path"]: n["children"] for n in nodes if n["kind"] == "dir"}
+    assert set(directories) == {".", "src", *links}
+    assert all(directories[link] == [] for link in links)
+
+
+def test_directory_reached_only_through_links_is_shown_once(
+    call, tmp_path: Path
+) -> None:
+    """A link still opens a directory that the walk does not enter by itself."""
+    hidden = tmp_path / "node_modules" / "lib"
+    hidden.mkdir(parents=True)
+    (hidden / "x.txt").write_text("needle", encoding="utf-8")
+    (tmp_path / "dir").mkdir()
+    for name in ["dir/one", "two", "z"]:
+        _link_directory(tmp_path / name, hidden)
+    tree = json.loads(call("GET", "/api/tree")[1])["tree"]
+    listed = [node["path"] for node in _tree_nodes(tree)]
+    assert listed == [".", "dir", "dir/one", "dir/one/x.txt", "two", "z"]
+    # The search names the file as the tree does.
+    found = json.loads(call("GET", "/api/search?q=needle")[1])["results"]
+    assert [item["path"] for item in found] == ["dir/one/x.txt"]

@@ -115,6 +115,8 @@ snippets file.
   only when it lies inside it. `~` is not expanded.
 - A link is followed only when it leads inside the project directory. The
   file tree and the search leave out links that lead elsewhere.
+  A directory that is reached a second time through a link is listed in the
+  tree, but not expanded or searched again.
 - A name that ends with a dot or a space is refused on every system. On
   Windows, device names such as `aux` or `nul`, with or without an
   extension, and names with a colon are refused too, because the system can
