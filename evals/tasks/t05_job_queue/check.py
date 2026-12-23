@@ -7,16 +7,18 @@ POST. A slow machine can only write fewer.
 """
 
 import json
-import statistics
 import time
 
 from evals.harness.api import Expect, HttpResult, http_call, load_jsonl
 
-START_LIMIT = 20.0  # seconds the service may need until it listens
+START_LIMIT = 30.0  # seconds the service may need until it listens
 REPLY_LIMIT = 3.0  # seconds for each answer
 PATIENCE = 3  # requests without an answer in time before no more are sent
 STALL_LIMIT = 3.0  # seconds without a finished job after which waiting ends
-ANSWER_LIMIT = 0.25  # seconds for the median answer; one job takes 0.3
+ANSWER_LIMIT = 0.25  # seconds; one job takes 0.3, so an answer that waits is slower
+SLOW_ANSWERS = 2  # answers of each kind that may take longer, on a busy machine
+AVERAGE_LIMIT = 0.7  # seconds per job, over all jobs of the first group
+IDLE_SECONDS = 1.5  # seconds without any job before the second group
 WORK_SECONDS = 0.3
 CLOCK_SLACK = 0.1  # seconds, for the resolution of clocks
 POLL = 0.05  # seconds between two looks at the counters
@@ -29,13 +31,18 @@ BURST = [
     ({"id": "0042", "n": "7"}, INVALID),
     ({"id": "A 52/\u00e9", "n": 2.5}, 6.25),
     ({"id": "k-19", "n": 1203}, 1447209),
+    ({"id": 'q"7\\x', "n": 40}, 1600),
+    ({"id": "", "n": -0.5}, 0.25),
+    ({"id": "e-90", "n": [3]}, INVALID),
+    ({"id": "w-11", "n": None}, INVALID),
+    ({"id": "f-66", "n": 9}, 81),
+    ({"id": "p-05", "n": 12.0}, 144),
     ({"id": "b-40", "n": 1}, 1),
 ]
 # Posted when the worker has been idle: it must still be there.
 LATER = [
     ({"id": "y-02", "n": True}, INVALID),
     ({"id": "d-64"}, INVALID),
-    ({"id": "n-23", "n": None}, INVALID),
     ({"id": "h-15", "n": 0}, 0),
 ]
 
@@ -61,7 +68,7 @@ class Client:
         self.started = time.monotonic()  # just before the current group of jobs
         self.earlier = 0  # jobs that were finished before this group
         self.reported = set()  # what was already found wrong with /stats
-        # Seconds until each answer, by request.
+        # Seconds until each answer to a request about the current group.
         self.seconds = {"POST /jobs": [], "GET /stats": []}
 
     def call(self, method, path, body=None):
@@ -151,6 +158,8 @@ class Client:
 
     def new_group(self):
         """Start the clock for a group of jobs, with the worker idle."""
+        for seconds in self.seconds.values():
+            seconds.clear()
         self.started = time.monotonic()
         self.earlier = self.done
 
@@ -207,14 +216,21 @@ def check(sol):
         )
         # A program that keeps a lock while it works makes one of the two wait.
         for request, seconds in client.seconds.items():
-            median = statistics.median(seconds)
+            slow = [round(value, 2) for value in seconds if value >= ANSWER_LIMIT]
             expect.that(
-                median < ANSWER_LIMIT,
-                "answers wait for the background work: the median answer to "
-                f"{request} took {median:.2f} seconds, the limit is {ANSWER_LIMIT}",
+                len(slow) <= SLOW_ANSWERS,
+                f"answers wait for the background work: {len(slow)} answers to "
+                f"{request} took {ANSWER_LIMIT} seconds or more: {slow}",
             )
         client.wait_until_done(len(BURST))
+        average = (time.monotonic() - client.started) / len(BURST)
+        expect.that(
+            client.done < len(BURST) or average <= AVERAGE_LIMIT,
+            f"the jobs took {average:.2f} seconds each on average, the limit is "
+            f"{AVERAGE_LIMIT}",
+        )
 
+        time.sleep(IDLE_SECONDS)
         client.new_group()
         for job, _outcome in LATER:
             client.post(job)

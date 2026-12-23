@@ -51,6 +51,37 @@ VARIANTS = {
         "    done += 1\n    time.sleep(WORK_SECONDS)\n    done -= 1\n",
         "results.jsonl",
     ),
+    "queue_of_two_makes_requests_wait": (
+        "queue.Queue()",
+        "queue.Queue(maxsize=2)",
+        "0.25 seconds or more",
+    ),
+    "queue_of_three_makes_requests_wait": (
+        "queue.Queue()",
+        "queue.Queue(maxsize=3)",
+        "0.25 seconds or more",
+    ),
+    "writes_the_id_without_escapes": (
+        "json.dumps(line)",
+        """json.dumps(line).replace(json.dumps(job["id"]), '"' + job["id"] + '"')""",
+        "results.jsonl",
+    ),
+    "stops_at_an_array": (
+        "isinstance(n, (int, float)) and not isinstance(n, bool)",
+        "not isinstance(n, (str, bool, type(None)))",
+        "jobs were ever done",
+    ),
+    "stops_after_a_second_without_jobs": (
+        "jobs.get()",
+        "jobs.get(timeout=1)",
+        "jobs were ever done",
+    ),
+    "refuses_the_empty_id": (
+        'not isinstance(job.get("id"), str)',
+        'not job.get("id")',
+        "202",
+    ),
+    "one_second_per_job": ("WORK_SECONDS = 0.3", "WORK_SECONDS = 1.0", "0.7"),
     "answers_200": ("self.reply(202,", "self.reply(200,", "202"),
 }
 

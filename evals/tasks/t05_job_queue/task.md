@@ -17,9 +17,10 @@ and without `results.jsonl`, and nothing has to survive a restart.
   accepted so far.
 
 Every body sent to `/jobs` is a JSON object with an `id`, any string, different
-for every job, and usually an `n`. Only `n` can be missing or wrong. Every
-answer has the `Content-Type` `application/json` (parameters such as a charset
-are allowed).
+for every job, and usually an `n`. The `id` can be empty or hold any characters,
+quotes and backslashes too. Only `n` can be missing or wrong. Every answer has
+the `Content-Type` `application/json` (parameters such as a charset are
+allowed).
 
 ## Work
 
@@ -31,11 +32,11 @@ are allowed).
   current directory, and then the job counts as done:
   - `{"id": "a1", "result": 144}`, where `result` is `n` multiplied by itself;
   - `{"id": "a1", "error": "invalid n"}` when `n` is missing or is not a JSON
-    number (`"7"`, `true` and `null` are not numbers). `n` can be negative or
-    have decimals. Results are compared with a tolerance of 0.005, and `4` and
-    `4.0` are the same number.
+    number (`"7"`, `true`, `null` and `[3]` are not numbers). `n` can be
+    negative or have decimals. Results are compared with a tolerance of 0.005,
+    and `4` and `4.0` are the same number.
 - Work goes on after an invalid job, and starts again when a job arrives after
-  the queue was empty.
+  the queue was empty for a while.
 - `results.jsonl` holds one JSON object per line, and every line ends with a
   line feed. The file is read while your program runs, and your program is
   stopped without warning: each line must be on disk before its job is
@@ -43,11 +44,14 @@ are allowed).
 
 ## What is measured
 
-- The service listens within 20 seconds of its start. Every answer arrives
+- The service listens within 30 seconds of its start. Every answer arrives
   within 3 seconds of its request.
-- Several jobs are posted one right after the other, with a `GET /stats` after
-  each. The median time from request to answer is below 0.25 seconds for each
-  of the two kinds of request, and the counters show jobs still queued.
+- Twelve jobs are posted one right after the other, with a `GET /stats` after
+  each. Of the 12 answers to `POST` at most 2 take 0.25 seconds or more, and
+  the same holds for the 12 answers to `GET /stats`. The counters show jobs
+  still queued.
+- Those 12 jobs are finished in at most 0.7 seconds each on average, counted
+  from the first `POST`.
 - Counted from the moment a job is posted while nothing is queued, the next `k`
   jobs are finished no sooner than after `k` times 0.3 seconds.
 - While jobs are queued, one is finished at least every 3 seconds.
