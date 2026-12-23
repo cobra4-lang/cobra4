@@ -75,6 +75,17 @@ VARIANTS = {
     ),
     "accepts_a_plus_sign": ("-?[0-9]+", "[+-]?[0-9]+", "set to '+5"),
     "accepts_digits_of_other_scripts": ("-?[0-9]+", r"-?\d+", "set to '\u0664\u0662"),
+    "stops_when_the_file_is_not_utf8": (
+        "except (OSError, ValueError):",
+        "except UnicodeDecodeError:\n        raise SystemExit(1)\n"
+        "    except (OSError, ValueError):",
+        "set to b'\\xff7",
+    ),
+    "drops_bytes_that_are_not_utf8": (
+        'read_text(encoding="utf-8")',
+        'read_text(encoding="utf-8", errors="ignore")',
+        "set to b'\\xff7",
+    ),
     "joins_two_numbers": (
         '.strip(" \\r\\n")',
         '.replace(" ", "").strip()',

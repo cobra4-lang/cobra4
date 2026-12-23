@@ -32,7 +32,8 @@ DIRECTORY = "a directory"
 class Step:
     """A content of sensor.txt and what the program must make of it."""
 
-    text: str | None  # None: the file is missing; DIRECTORY: it is a directory
+    # None: the file is missing; DIRECTORY: it is a directory; bytes: not UTF-8.
+    text: str | bytes | None
     wanted: int | str  # the value of the line, or ERROR
     counted: tuple = ()  # wait for a summary that counts such lines, in this order
 
@@ -52,6 +53,7 @@ STEPS = [
     Step("0\n", 0),
     Step("1 2\n", ERROR),
     Step("\u0664\u0662\n", ERROR),
+    Step(b"\xff7\n", ERROR),
     Step(DIRECTORY, ERROR),
     Step(None, ERROR, (0, ERROR)),
 ]
@@ -123,7 +125,7 @@ def change_sensor(workdir, text):
     if text == DIRECTORY:
         return insist(remove, path) and insist(path.mkdir)
     fresh = workdir / "sensor.new"
-    fresh.write_bytes(text.encode("utf-8"))
+    fresh.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
     return insist(os.replace, fresh, path)
 
 
