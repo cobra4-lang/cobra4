@@ -73,9 +73,10 @@ a list of wrong programs.
   A run is void when its own commands or tool calls took in, from outside the
   workspace, anything about the task, the language, the exam or another run:
   another workspace, the repository, a checker, a reference solution, a manual
-  other than its own, the network. A run that used files of its own outside the
-  workspace, or looked at the state of the machine (a list of processes or
-  ports), broke its instructions: it stays valid and is listed in the notes.
+  other than its own, the network. A run that used files of its own outside
+  the workspace or the saved output of its own commands, or looked at the
+  state of the machine (a list of processes or ports), broke its instructions:
+  it stays valid and is listed in the notes.
 - A void run is repeated with a fresh examinee in a fresh workspace, at most
   twice. The first attempt that is not void is the one that counts. If all
   three are void, that run of the task and language has no valid result: it is

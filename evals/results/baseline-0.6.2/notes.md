@@ -16,13 +16,12 @@ How this exam was run and what `report.md` cannot say. Written by hand.
 
 Every examinee, in both arms, was given more than the text of the
 instructions. Its environment put into its context the maintainer's standing
-instructions for coding work (among them: comment clearly, write safe code by
-default, ask questions before a large task) and the index of the notes kept
-from earlier work, three lines of which two name cobra4: what it is for, and
-what was decided for 1.0. Those lines say nothing of the syntax or of a task,
-and no run opened the notes they point to. Still, the cobra4 arm did not get
-strictly the manual and nothing else about the language, and the standing
-instructions may have changed how solutions of both arms are written.
+instructions on how to write code (not about cobra4) and the index of the
+notes kept from earlier work, three lines of which two name cobra4: what it is
+for, and what was decided for 1.0. Those lines say nothing of the syntax or of
+a task, and no run opened the notes they point to. Still, the cobra4 arm did
+not get strictly the manual and nothing else about the language, and the
+standing instructions may have changed how solutions of both arms are written.
 
 ## Result
 
@@ -65,9 +64,9 @@ What else runs read or listed that is not a file of their workspace:
 - t01 cobra4 read the copy that its environment had saved of the output of its
   own command, which printed `MANUAL.md`. The second t03 cobra4 attempt read
   the saved output of its own background command in the same way.
-- Some runs asked what was listening on their own port (the t03 runs other
-  than the third cobra4 attempt, and t05 cobra4). The answers were empty,
-  except that t05 cobra4 found its own server, which it then stopped.
+- Some runs asked whether something was listening on their own port (all four
+  t03 runs, and t05 cobra4). Nothing was, except that t05 cobra4 found its own
+  server, which it then stopped.
 
 No run read another workspace, the repository, a checker, a reference solution
 or the network. This rests on reading the commands and file paths of all 27
@@ -83,7 +82,9 @@ had opened or executed files outside too, the rule was narrowed to runs that
 take in material they did not write, and the first attempt of every cell
 became the run that counts. That was before any checker had run on any
 workspace. After the results were recorded the rule was worded once more, as
-it now stands in `evals/README.md`; no run changed its standing.
+it now stands in `evals/README.md`. By the letter of the previous wording, t04
+Python (the process listing) and t01 cobra4 (the saved output) would have been
+void; neither had been noticed or treated as such.
 
 The extra attempts were checked after the 24 records and are not in
 `runs.jsonl`: t03 cobra4 second attempt passed (617 tokens, 2 corrections),
@@ -111,11 +112,14 @@ alone is 708 of the 1489 tokens between the arms in the recorded totals (48%).
 
 Read strictly, the letter and the intermediate reading void t01 cobra4 as
 well, for reading the saved output of its own command. This was noticed only
-after the results were recorded, and the run was never repeated. Without it
-too, 10 cobra4 and 11
-Python tasks have a valid run (all solved), which misses the gate's "eleven of
-twelve" for cobra4, and the 7 home tasks scored in both arms take 2772 tokens
-in cobra4 and 3795 in Python.
+after the results were recorded, and the run was never repeated. Without t01
+as well as t03, 10 cobra4 and 11 Python tasks have a valid run (all solved),
+which misses the gate's "eleven of twelve" for cobra4, and the 7 home tasks
+scored in both arms take 2772 tokens in cobra4 and 3795 in Python. By the
+letter of the previous wording, with t01 cobra4 and t04 Python void and
+everything else as recorded, 11 tasks have a valid run in each arm (all
+solved), and the 7 home tasks scored in both arms take 3046 tokens in cobra4
+and 4494 in Python.
 
 ## Use of the dedicated constructs in the home tasks
 
