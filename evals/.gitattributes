@@ -1,0 +1,3 @@
+# Inputs of the exam are compared byte for byte: git never converts line endings.
+tasks/*/fixtures/** -text
+tasks/*/check_data/** -text
