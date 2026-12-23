@@ -1,0 +1,20 @@
+# Code blocks of the documentation that fail today: PATH#N SHA1-OF-BLOCK-TEXT.
+# This list only gets shorter: correct a block and delete its line.
+AI_HELPER.md#5 fcb49ad3c090e6519f3e4d45a095cb1a64ecef0f
+AI_HELPER.md#6 a235a13fdf623cb1e64ebf43803cabc990e195d3
+AI_HELPER.md#12 7a0d5ef9d324bcfcb6d87d20a79410c2f7f727d4
+AI_HELPER.md#16 8c6091e080560aedbe118ff21a95c45dab82ce25
+AI_HELPER.md#28 09895378d976e36b3223efebbbd8a98c90be53be
+AI_HELPER.md#31 cc6aa3018fea5e851ad69375c2614c8f8b6492f8
+AI_HELPER.md#32 7e9acd1fcb8c8b2c6cce6f8f5286baf4413557b3
+AI_HELPER.md#33 d52a29b613d4ca0b0413e6047e862e70e863bee9
+AI_HELPER.md#34 500aa2df90695e39baf26ae74e27471b59c24f0f
+AI_HELPER.md#47 306c06c06ec0b47bd08579af290a467bdf5072a7
+README.md#4 b0e7aa67bb75999cab39533b0afc2fa66d598057
+docs/cloud/io.md#1 5572e18e724676608db775a419c9a2c6d0d067d7
+docs/language/functions.md#2 09895378d976e36b3223efebbbd8a98c90be53be
+docs/language/functions.md#4 483b80150a1207009681000346e48e951340cde2
+docs/language/match.md#1 8822866b1b77d1e2c19dacf4d73b0ed77c1668a5
+docs/language/smart-dispatch.md#1 a8ce05d0b1d9993d9883fb0cc7a36a826577a508
+docs/language/smart-dispatch.md#2 d52a29b613d4ca0b0413e6047e862e70e863bee9
+docs/plugins/authoring.md#1 6d02fb3a0d1fb6859b882d4132dcc45a960500fd
