@@ -153,7 +153,7 @@ VARIANTS = {
     ),
     "reads_too_seldom": (
         "READING_PERIOD = 1.0",
-        "READING_PERIOD = 2.0",
+        "READING_PERIOD = 2.2",
         "median interval is 2.",
     ),
 }
