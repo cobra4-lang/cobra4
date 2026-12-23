@@ -1,0 +1,6 @@
+# Exam task: a pipeline over unreliable endpoints, with a fallback for one.
+id = "t07_pipeline_retries"
+title = "Invoice from unreliable endpoints"
+kind = "home"
+mode = "batch"
+needs_port = false
