@@ -17,10 +17,12 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import webbrowser
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -28,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import ParseResult, parse_qs, quote, urlparse
 
 from cobra4 import __version__
 from cobra4 import ast_nodes as N
@@ -1152,7 +1154,8 @@ def _diagnostics_text(diagnostics: list[IdleDiagnostic]) -> str:
     return "\n".join(d.message for d in diagnostics)
 
 
-# Query parameter that carries the per-launch token.
+# Request header and query parameter that carry the per-launch token.
+_TOKEN_HEADER = "X-C4-Studio-Token"
 _TOKEN_PARAM = "token"
 
 # Marks in the page returned by `_html()`, filled in when the page is served:
@@ -1160,11 +1163,25 @@ _TOKEN_PARAM = "token"
 _TOKEN_SCRIPT_MARK = '"__C4_STUDIO_TOKEN__"'
 _TOKEN_URL_MARK = "__C4_STUDIO_TOKEN_URL__"
 
+# How much of an unread request body is discarded after a refusal, and for
+# how many seconds, before the connection is closed.
+_DISCARD_LIMIT = 1024 * 1024
+_DISCARD_SECONDS = 1.0
+
 
 class _IdleHandler(BaseHTTPRequestHandler):
-    """Serve the Studio page and its JSON API."""
+    """Serve the Studio page and its JSON API.
+
+    Every request must pass `_gate` before a route sees it. Only GET and POST
+    have a handler; `send_error` answers 405 for any other method.
+    """
 
     server_version = "Cobra4IDLE/1.0"
+
+    # Set by `_gate` for the routes: the parsed request target, and for POST
+    # the JSON object from the body.
+    _target: ParseResult
+    _payload: dict[str, Any]
 
     @property
     def idle_server(self) -> "IdleServer":
@@ -1180,9 +1197,113 @@ class _IdleHandler(BaseHTTPRequestHandler):
             text = (fmt % args).replace(self.idle_server.token, "[redacted]")
             super().log_message("%s", re.sub(r"\?\S*", "?[redacted]", text))
 
+    def send_error(
+        self, code: int, message: str | None = None, explain: str | None = None
+    ) -> None:
+        """Answer an error as JSON that never repeats any part of the request.
+
+        The base class calls this for malformed requests, and with 501 for a
+        method that has no handler; Studio answers 405 for the latter.
+        """
+        if code == HTTPStatus.NOT_IMPLEMENTED:
+            code = HTTPStatus.METHOD_NOT_ALLOWED
+        self.log_error("code %d, message %s", code, message or "")
+        self._refuse(code, HTTPStatus(code).phrase.lower())
+
+    def _refuse(self, status: int, error: str) -> None:
+        """Send a refusal, then close the connection."""
+        self._send_json({"ok": False, "error": error}, status=status)
+        self.close_connection = True
+        # Closing a socket with unread input resets the connection, and the
+        # client may then lose the answer. Discard a bounded amount first.
+        deadline = time.monotonic() + _DISCARD_SECONDS
+        remaining = _DISCARD_LIMIT
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while remaining > 0 and (left := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(left)
+                chunk = self.rfile.read1(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            # The client is slow or already gone: nothing left to protect.
+            pass
+
+    def _gate(self) -> bool:
+        """Return True when the request may reach a route, else refuse it.
+
+        A refusal always has the same body, so it does not tell which check
+        failed. The request body is read only after every other check.
+        """
+        status = self._gate_status()
+        if status == HTTPStatus.OK:
+            return True
+        self._refuse(status, "forbidden")
+        return False
+
+    def _gate_status(self) -> HTTPStatus:
+        """Check the request; OK, or the status of the first failed check."""
+        allowed = self.idle_server.allowed_hosts
+        # A header that appears more than once is ambiguous and never valid.
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1 or hosts[0].lower() not in allowed:
+            return HTTPStatus.FORBIDDEN
+        origins = self.headers.get_all("Origin") or []
+        if origins and (
+            len(origins) != 1 or origins[0] not in {f"http://{h}" for h in allowed}
+        ):
+            return HTTPStatus.FORBIDDEN
+        try:
+            self._target = urlparse(self.path)
+        except ValueError:
+            return HTTPStatus.FORBIDDEN
+        if not self._token_matches():
+            return HTTPStatus.FORBIDDEN
+        if self.command == "POST":
+            types = self.headers.get_all("Content-Type") or []
+            if (
+                len(types) != 1
+                or types[0].partition(";")[0].strip().lower() != "application/json"
+            ):
+                return HTTPStatus.UNSUPPORTED_MEDIA_TYPE
+            payload = self._read_json_object()
+            if payload is None:
+                return HTTPStatus.BAD_REQUEST
+            self._payload = payload
+        return HTTPStatus.OK
+
+    def _token_matches(self) -> bool:
+        """Compare the token of the request, header first, with the server's."""
+        values = self.headers.get_all(_TOKEN_HEADER)
+        if values is None:
+            query = parse_qs(self._target.query, keep_blank_values=True)
+            values = query.get(_TOKEN_PARAM, [])
+        if len(values) != 1:
+            return False
+        # Bytes, because compare_digest raises on non-ASCII strings.
+        return secrets.compare_digest(
+            values[0].encode("utf-8", "replace"),
+            self.idle_server.token.encode("utf-8"),
+        )
+
+    def _read_json_object(self) -> dict[str, Any] | None:
+        """Read the request body; None when it is not one JSON object."""
+        lengths = self.headers.get_all("Content-Length") or []
+        # Only plain digits: int() would also take signs and underscores.
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]+", lengths[0]):
+            return None
+        try:
+            payload = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"))
+        except (ValueError, OverflowError, MemoryError, RecursionError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
     def do_GET(self) -> None:  # noqa: N802
         """Serve the page, its logo and the read-only API routes."""
-        parsed = urlparse(self.path)
+        if not self._gate():
+            return
+        parsed = self._target
         if parsed.path == "/":
             self._send_html(_page_with_token(self.idle_server.token))
             return
@@ -1212,9 +1333,11 @@ class _IdleHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         """Serve the API routes that take a JSON object."""
-        parsed = urlparse(self.path)
+        if not self._gate():
+            return
+        parsed = self._target
+        payload = self._payload
         if parsed.path == "/api/compile":
-            payload = self._read_json()
             result = inspect_source(
                 payload.get("source", ""),
                 source_path=payload.get("path") or "idle_scratch.c4",
@@ -1222,7 +1345,6 @@ class _IdleHandler(BaseHTTPRequestHandler):
             self._send_json(result.to_json())
             return
         if parsed.path == "/api/run":
-            payload = self._read_json()
             result = run_source(
                 payload.get("source", ""),
                 source_path=payload.get("path") or "idle_scratch.c4",
@@ -1233,7 +1355,6 @@ class _IdleHandler(BaseHTTPRequestHandler):
             self._send_json(result)
             return
         if parsed.path == "/api/complete":
-            payload = self._read_json()
             self._send_json(
                 complete_source(
                     payload.get("source", ""),
@@ -1243,7 +1364,6 @@ class _IdleHandler(BaseHTTPRequestHandler):
             )
             return
         if parsed.path == "/api/signature":
-            payload = self._read_json()
             self._send_json(
                 signature_source(
                     payload.get("source", ""),
@@ -1253,7 +1373,6 @@ class _IdleHandler(BaseHTTPRequestHandler):
             )
             return
         if parsed.path == "/api/hover":
-            payload = self._read_json()
             self._send_json(
                 hover_source(
                     payload.get("source", ""),
@@ -1263,7 +1382,6 @@ class _IdleHandler(BaseHTTPRequestHandler):
             )
             return
         if parsed.path == "/api/format":
-            payload = self._read_json()
             self._send_json(
                 format_source(
                     payload.get("source", ""),
@@ -1272,16 +1390,13 @@ class _IdleHandler(BaseHTTPRequestHandler):
             )
             return
         if parsed.path == "/api/save":
-            payload = self._read_json()
             self._handle_save(payload)
             return
         if parsed.path == "/api/file-action":
-            payload = self._read_json()
             result = file_action(self.idle_server.cwd, payload)
             self._send_json(result, status=200 if result.get("ok") else 400)
             return
         if parsed.path == "/api/snippets":
-            payload = self._read_json()
             try:
                 self._send_json(
                     save_custom_snippets(
@@ -1293,7 +1408,6 @@ class _IdleHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(e)}, status=400)
             return
         if parsed.path == "/api/terminal":
-            payload = self._read_json()
             self._send_json(
                 run_terminal_command(
                     payload.get("command", ""),
@@ -1303,11 +1417,6 @@ class _IdleHandler(BaseHTTPRequestHandler):
             )
             return
         self.send_error(HTTPStatus.NOT_FOUND)
-
-    def _read_json(self) -> dict[str, Any]:
-        length = int(self.headers.get("content-length", "0") or "0")
-        raw = self.rfile.read(length).decode("utf-8") if length else "{}"
-        return json.loads(raw or "{}")
 
     def _handle_open(self, path: str) -> None:
         try:
@@ -1336,8 +1445,12 @@ class _IdleHandler(BaseHTTPRequestHandler):
     def _send_json(self, payload: dict[str, Any], *, status: int = 200) -> None:
         self.send_response(status)
         self.send_header("content-type", "application/json; charset=utf-8")
+        if status == HTTPStatus.METHOD_NOT_ALLOWED:
+            self.send_header("allow", "GET, POST")
         self.end_headers()
-        self.wfile.write(json.dumps(payload).encode("utf-8"))
+        # A HEAD answer has headers only.
+        if self.command != "HEAD":
+            self.wfile.write(json.dumps(payload).encode("utf-8"))
 
     def _send_bytes(self, payload: bytes, content_type: str) -> None:
         """Send the page or the logo, whose URLs carry the token.
@@ -1364,7 +1477,11 @@ def _is_loopback(host: str) -> bool:
 
 
 class IdleServer(ThreadingHTTPServer):
-    """HTTP server for one Studio launch, with the secret `token` of it."""
+    """HTTP server for one Studio launch.
+
+    `token` is the secret every request must carry. `allowed_hosts` holds the
+    lower-case `Host` values a browser may send for this server.
+    """
 
     def __init__(
         self,
@@ -1385,6 +1502,19 @@ class IdleServer(ThreadingHTTPServer):
         self.cwd = cwd
         self.verbose = verbose
         self.token = token
+        self.allowed_hosts = self._host_values(server_address[0])
+
+    def _host_values(self, host: str) -> frozenset[str]:
+        """Return the `Host` values that name this server, with its real port."""
+        names = {host.lower()}
+        if _is_loopback(host):
+            names |= {"127.0.0.1", "localhost", "[::1]"}
+        port = self.server_address[1]
+        values = {f"{name}:{port}" for name in names}
+        if port == 80:
+            # Browsers leave out the default port of the scheme.
+            values |= names
+        return frozenset(values)
 
 
 def serve(

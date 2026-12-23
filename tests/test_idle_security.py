@@ -1,12 +1,17 @@
-"""Tests for the per-launch token of Cobra4 Studio."""
+"""Tests for the gate that every Cobra4 Studio request must pass.
+
+Each test talks to a real server on a free loopback port, because the gate
+works on raw request data (method, headers, query string and body).
+"""
 
 from __future__ import annotations
 
 import http.client
 import json
 import re
+import socket
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +21,7 @@ from cobra4 import cli, idle
 from cobra4.idle import IdleServer, _html, _IdleHandler
 
 TOKEN = "t0k3n"
+FORBIDDEN = {"ok": False, "error": "forbidden"}
 
 
 def _start(cwd: Path, **options: Any) -> tuple[IdleServer, threading.Thread]:
@@ -87,6 +93,139 @@ def studio(tmp_path: Path) -> Iterator[tuple[str, str]]:
         _stop(server, thread)
 
 
+@pytest.fixture
+def call(studio: tuple[str, str]) -> Callable[..., tuple[int, bytes]]:
+    """Return a function that sends a request and gives (status, body)."""
+
+    def send(method: str, path: str, **options: Any) -> tuple[int, bytes]:
+        """Send one request to the running server."""
+        status, _, body = _request(studio[1], method, path, **options)
+        return status, body
+
+    return send
+
+
+def test_request_without_token_is_refused(call) -> None:
+    for method, path in [("GET", "/"), ("GET", "/api/tree"), ("POST", "/api/terminal")]:
+        status, body = call(method, path, token=False, body={"command": "echo hi"})
+        assert status == 403
+        assert json.loads(body) == FORBIDDEN
+
+
+@pytest.mark.parametrize(
+    "path", ["/", "/assets/logo-128.png", "/api/sample", "/api/none", "//", "//["]
+)
+def test_every_path_is_behind_the_gate(call, path: str) -> None:
+    status, body = call("GET", path, token=False)
+    assert status == 403
+    assert json.loads(body) == FORBIDDEN
+
+
+@pytest.mark.parametrize("value", ["", "wrong", "t0k3n0", "t0k3", "\u00e9t\u00e9"])
+def test_wrong_token_looks_like_a_missing_one(call, value: str) -> None:
+    missing = call("GET", "/api/tree", token=False)
+    assert call("GET", "/api/tree", token=value) == missing
+    assert missing[0] == 403
+
+
+def test_token_may_come_from_the_query(call) -> None:
+    assert call("GET", "/api/tree?token=t0k3n", token=False)[0] == 200
+    assert call("GET", "/api/tree?token=wrong", token=False)[0] == 403
+    assert call("GET", "/api/tree?token=%C3%A9", token=False)[0] == 403
+    # The header decides when both are present.
+    assert call("GET", "/api/tree?token=t0k3n", token="wrong")[0] == 403
+
+
+def test_foreign_host_is_refused(studio, call) -> None:
+    port = studio[1].rpartition(":")[2]
+    for host in [
+        "evil.example",
+        f"evil.example:{port}",
+        "127.0.0.1",
+        "127.0.0.1:1",
+        f"127.0.0.1:{port}.evil.example",
+        "",
+    ]:
+        assert call("GET", "/api/tree", host=host)[0] == 403
+
+
+def test_loopback_host_names_are_accepted(studio, call) -> None:
+    port = studio[1].rpartition(":")[2]
+    for name in ["127.0.0.1", "localhost", "LocalHost", "[::1]"]:
+        assert call("GET", "/api/tree", host=f"{name}:{port}")[0] == 200
+
+
+def test_foreign_origin_is_refused(studio, call) -> None:
+    body = {"source": ""}
+    for origin in [
+        "https://evil.example",
+        "null",
+        "",
+        f"https://{studio[1]}",
+        f"{studio[0]}/",
+        "http://127.0.0.1",
+    ]:
+        assert call("POST", "/api/compile", origin=origin, body=body)[0] == 403
+    assert call("POST", "/api/compile", origin=studio[0], body=body)[0] == 200
+
+
+def test_repeated_headers_are_refused(call) -> None:
+    for name in ["Host", "Origin", "X-C4-Studio-Token"]:
+        extra = [(name, "other")]
+        if name == "Origin":
+            extra = extra * 2
+        assert call("GET", "/api/tree", extra=extra)[0] == 403
+
+
+def test_plain_text_post_never_runs_a_command(call, tmp_path: Path) -> None:
+    marker = tmp_path / "ran.txt"
+    cmd = f"python -c \"open(r'{marker}', 'w').close()\""
+    status, _ = call(
+        "POST",
+        "/api/terminal",
+        token=False,
+        origin="https://evil.example",
+        content_type="text/plain",
+        body={"command": cmd},
+    )
+    assert status == 403 and not marker.exists()
+    for content_type in ["text/plain", None, "application/jsonp"]:
+        status, _ = call(
+            "POST", "/api/terminal", content_type=content_type, body={"command": cmd}
+        )
+        assert status == 415
+    assert not marker.exists()
+
+
+def test_content_type_parameters_and_case_are_accepted(call) -> None:
+    for content_type in ["application/json; charset=utf-8", "Application/JSON ;x=y"]:
+        status, _ = call(
+            "POST", "/api/compile", content_type=content_type, body={"source": ""}
+        )
+        assert status == 200
+
+
+@pytest.mark.parametrize(
+    "body", [b"", b"[]", b'"x"', b"null", b"{", b"\xff\xfe", b"[" * 200_000]
+)
+def test_body_must_be_a_json_object(call, body: bytes) -> None:
+    status, answer = call("POST", "/api/compile", body=body)
+    assert status == 400
+    assert json.loads(answer) == FORBIDDEN
+
+
+@pytest.mark.parametrize("length", ["-1", "abc", "+2", "9" * 5000, "9" * 30])
+def test_malformed_content_length_is_refused(call, length: str) -> None:
+    headers = [("Content-Type", "application/json"), ("Content-Length", length)]
+    assert call("POST", "/api/compile", extra=headers)[0] == 400
+
+
+def test_valid_request_is_served(call) -> None:
+    assert call("GET", "/api/tree")[0] == 200
+    status, body = call("POST", "/api/compile", body={"source": "x = 1\n"})
+    assert status == 200 and json.loads(body)["ok"] is True
+
+
 def test_page_is_served_with_the_token_and_safe_headers(studio) -> None:
     status, headers, body = _request(studio[1], "GET", "/?token=t0k3n", token=False)
     page = body.decode("utf-8")
@@ -96,6 +235,7 @@ def test_page_is_served_with_the_token_and_safe_headers(studio) -> None:
     assert "__C4_STUDIO_TOKEN" not in page
     assert headers["Cache-Control"] == "no-store"
     assert headers["Referrer-Policy"] == "no-referrer"
+    assert _request(studio[1], "GET", "/", token=False)[0] == 403
 
 
 def test_page_sends_the_token_with_every_request() -> None:
@@ -136,6 +276,20 @@ def test_default_token_is_new_for_each_server(tmp_path: Path) -> None:
     assert all(len(token) >= 43 for token in tokens)
 
 
+def test_default_http_port_may_be_left_out_of_host(tmp_path: Path) -> None:
+    with IdleServer(("127.0.0.1", 0), _IdleHandler, cwd=str(tmp_path)) as server:
+        assert "localhost" not in server.allowed_hosts
+        # Binding port 80 needs privileges on some systems, so only pretend.
+        server.server_address = ("127.0.0.1", 80)
+        assert {"localhost", "localhost:80"} <= server._host_values("127.0.0.1")
+
+
+def test_other_methods_are_rejected(call) -> None:
+    for method in ["PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE", "ODD"]:
+        for token in [True, False]:
+            assert call(method, "/api/tree", token=token)[0] == 405
+
+
 def test_token_stays_out_of_logs_and_error_bodies(tmp_path: Path, capsys) -> None:
     server, thread = _start(tmp_path, token=TOKEN, verbose=True)
     port = server.server_address[1]
@@ -147,10 +301,15 @@ def test_token_stays_out_of_logs_and_error_bodies(tmp_path: Path, capsys) -> Non
         assert _request(host_header, "GET", encoded, token=False)[0] == 200
         status, _, body = _request(host_header, "GET", "/none?token=t0k3n")
         assert status == 404 and b"t0k3n" not in body
+        # A malformed request line is refused by the HTTP layer itself.
+        with socket.create_connection(("127.0.0.1", port), timeout=20) as raw:
+            raw.sendall(b"GET /?token=t0k3n HTTP/1.1 extra\r\n\r\n")
+            answer = b"".join(iter(lambda: raw.recv(4096), b""))
+        assert b"bad request" in answer and b"t0k3n" not in answer
     finally:
         _stop(server, thread)
     log = capsys.readouterr().err
-    assert "GET /" in log and " 200 " in log
+    assert "GET /" in log and " 200 " in log and "Bad request" in log
     assert "t0k3" not in log
 
 
