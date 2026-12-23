@@ -5,6 +5,7 @@ The task "t00_upper" asks for ``out.txt`` to hold the upper-cased content of
 """
 
 import json
+import shutil
 import socket
 import time
 from collections.abc import Callable
@@ -115,6 +116,22 @@ def tmp_tasks(tmp_path: Path) -> Path:
     reference.mkdir(parents=True)
     (reference / "solution.py").write_text(UPPER, encoding="utf-8")
     return root
+
+
+@pytest.fixture(scope="session")
+def cobra4_export(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A directory that holds only the cobra4 package of this repository."""
+    home = tmp_path_factory.mktemp("export")
+    ignored = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(REPO / "cobra4", home / "cobra4", ignore=ignored)
+    return home
+
+
+@pytest.fixture
+def cobra4_home(cobra4_export: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The same directory, set as the cobra4 under test."""
+    monkeypatch.setenv("EXAM_C4_HOME", str(cobra4_export))
+    return cobra4_export
 
 
 def wait_until(condition: Callable[[], bool], timeout: float = 30.0) -> bool:

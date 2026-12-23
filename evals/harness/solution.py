@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from evals.harness.config import SOLUTION_ENV, c4_home, python_exe
+from evals.harness.config import SOLUTION_ENV, python_exe, tested_home
 from evals.harness.process_tree import ProcessTree, RunOutcome
 from evals.harness.tasks import SOLUTION_FILE
 
@@ -132,16 +132,14 @@ class Solution:
         name = SOLUTION_FILE[self.lang]
         env = {**os.environ, **SOLUTION_ENV}
         # Only what this solution is given may reach it.
-        inherited = env.pop("PYTHONPATH", None)
+        env.pop("PYTHONPATH", None)
         env.pop("PORT", None)
         if self.lang == "cobra4":
             command = [python_exe(), "-m", "cobra4.cli", verb, name]
             if args:
                 # What follows the separator belongs to the program, not to c4.
                 command += ["--", *args]
-            paths = [str(path) for path in (c4_home(), inherited) if path]
-            if paths:
-                env["PYTHONPATH"] = os.pathsep.join(paths)
+            env["PYTHONPATH"] = str(tested_home())
         else:
             command = [python_exe(), name, *args]
         if self.port is not None:

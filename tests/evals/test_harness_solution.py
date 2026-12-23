@@ -94,8 +94,7 @@ def test_start_refuses_a_port_that_is_already_served(tmp_path):
             python_solution(tmp_path / "s", SERVER, port).start()
 
 
-def test_cobra4_solution_runs_and_serves(tmp_path, monkeypatch):
-    monkeypatch.setenv("EXAM_C4_HOME", str(REPO))
+def test_cobra4_solution_runs_and_serves(tmp_path, cobra4_home):
     solution = Solution("cobra4", tmp_path, None)
     path = tmp_path / SOLUTION_FILE["cobra4"]
     path.write_text('print("hello")\n', encoding="utf-8")
@@ -109,15 +108,16 @@ def test_cobra4_solution_runs_and_serves(tmp_path, monkeypatch):
         assert daemon.alive()
 
 
-def test_cobra4_arguments_follow_a_separator(tmp_path, monkeypatch):
-    commands = []
+def test_cobra4_command_line_and_path(tmp_path, monkeypatch, cobra4_home):
+    commands, paths = [], []
 
     class Recorder:
         """Stands in for a started program and keeps its command line."""
 
-        def __init__(self, command, _cwd, _env):
-            """Record the command."""
+        def __init__(self, command, _cwd, env):
+            """Record the command and where it looks for modules."""
             commands.append(command[1:])
+            paths.append(env["PYTHONPATH"])
 
         def wait(self, _timeout):
             """End at once."""
@@ -128,16 +128,21 @@ def test_cobra4_arguments_follow_a_separator(tmp_path, monkeypatch):
             return RunOutcome(0, "", "", 0.0)
 
     monkeypatch.setattr("evals.harness.solution.ProcessTree", Recorder)
+    # A cobra4 found through the environment of the caller must not be used.
+    monkeypatch.setenv("PYTHONPATH", str(REPO))
     solution = Solution("cobra4", tmp_path, None)
     (tmp_path / "solution.c4").write_text("", encoding="utf-8")
     solution.run()
     solution.run("in.txt", "--top", "3")
     run = ["-m", "cobra4.cli", "run", "solution.c4"]
     assert commands == [run, [*run, "--", "in.txt", "--top", "3"]]
+    assert paths == [str(cobra4_home)] * 2
+    monkeypatch.delenv("EXAM_C4_HOME")
+    with pytest.raises(ValueError, match="EXAM_C4_HOME"):
+        solution.run()
 
 
-def test_cobra4_program_receives_its_arguments(tmp_path, monkeypatch):
-    monkeypatch.setenv("EXAM_C4_HOME", str(REPO))
+def test_cobra4_program_receives_its_arguments(tmp_path, cobra4_home):
     source = "use sys\nprint(sys.argv[1:])\n"
     (tmp_path / "solution.c4").write_text(source, encoding="utf-8")
     outcome = Solution("cobra4", tmp_path, None).run("in.txt", "--top", "3")

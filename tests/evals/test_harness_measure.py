@@ -3,7 +3,6 @@
 import pytest
 
 from evals.harness.measure import Size, measure
-from tests.evals.conftest import REPO
 
 
 def test_measure_python_ignores_comments_and_blank_lines(tmp_path):
@@ -18,12 +17,14 @@ def test_measure_python_ignores_comments_and_blank_lines(tmp_path):
     assert measure(tmp_path / "missing.py", "python") == Size(tokens=None, lines=0)
 
 
-def test_measure_cobra4_uses_the_lexer_of_the_checkout(tmp_path, monkeypatch):
+def test_measure_cobra4_uses_the_lexer_of_the_checkout(
+    tmp_path, monkeypatch, cobra4_export
+):
     f = tmp_path / "solution.c4"
     f.write_text("# c\n\nx = 1  # t\nprint(x)\n", encoding="utf-8")
     monkeypatch.delenv("EXAM_C4_HOME", raising=False)
     assert measure(f, "cobra4") == Size(tokens=None, lines=2)
-    monkeypatch.setenv("EXAM_C4_HOME", str(REPO))
+    monkeypatch.setenv("EXAM_C4_HOME", str(cobra4_export))
     assert measure(f, "cobra4") == Size(tokens=7, lines=2)
     f.write_text("x = `\n", encoding="utf-8")
     assert measure(f, "cobra4") == Size(tokens=None, lines=1)

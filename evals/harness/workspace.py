@@ -8,7 +8,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from evals.harness.config import SOLUTION_ENV, c4_home, python_exe
+from evals.harness.config import SOLUTION_ENV, python_exe, tested_home
 from evals.harness.expect import CheckResult
 from evals.harness.solution import Solution
 from evals.harness.tasks import SOLUTION_FILE, Task, load_checker
@@ -82,8 +82,8 @@ def _write_wrapper(
 ) -> None:
     """Write the command ``name`` for POSIX shells and for Windows ones.
 
-    It runs ``module``, or the bare interpreter, with the interpreter and the
-    checkout known now, whatever the environment of the examinee is.
+    It runs ``module``, or the bare interpreter, whatever the environment of
+    the examinee is. ``home`` is the only place it adds to look for modules.
     """
     env = dict(SOLUTION_ENV)
     if home is not None:
@@ -131,11 +131,7 @@ def prepare_workspace(
         raise ValueError(f"{dest} exists and is not empty")
     home = None
     if lang == "cobra4":
-        home = c4_home()
-        if home is None:
-            raise ValueError("set EXAM_C4_HOME to the cobra4 checkout under test")
-        if not (home / "cobra4").is_dir():
-            raise ValueError(f"EXAM_C4_HOME: there is no cobra4 package in {home}")
+        home = tested_home()
         if manual is not None and not manual.is_file():
             raise ValueError(f"there is no manual at {manual}")
     statement = (task.directory / "task.md").read_text(encoding="utf-8")
@@ -159,8 +155,10 @@ def prepare_workspace(
     (dest / "TASK.md").write_text(statement, encoding="utf-8")
     (dest / "HOWTO.md").write_text(howto, encoding="utf-8")
     facts = {"task": task.id, "lang": lang, "port": port}
+    if home is not None:
+        facts["c4_home"] = str(home)
     (dest / "run.json").write_text(json.dumps(facts) + "\n", encoding="utf-8")
-    _write_wrapper(dest, "py", None, home)
+    _write_wrapper(dest, "py", None, None)
     if lang == "cobra4":
         _write_wrapper(dest, "c4", "cobra4.cli", home)
         if manual is not None:
@@ -168,7 +166,7 @@ def prepare_workspace(
 
 
 def _read_port(task: Task, workspace: Path, lang: str) -> int | None:
-    """Return the port of a workspace, after checking whose workspace it is."""
+    """Return the port of a workspace, after checking what it was made for."""
     try:
         facts = json.loads((workspace / "run.json").read_text(encoding="utf-8"))
         found = (facts["task"], facts["lang"])
@@ -177,6 +175,13 @@ def _read_port(task: Task, workspace: Path, lang: str) -> int | None:
         raise ValueError(f"{workspace} is not an exam workspace: {exc!r}") from exc
     if found != (task.id, lang):
         raise ValueError(f"{workspace} was prepared for {found[0]} in {found[1]}")
+    if lang == "cobra4":
+        home, prepared = tested_home(), facts.get("c4_home")
+        if not isinstance(prepared, str) or Path(prepared).resolve() != home:
+            raise ValueError(
+                f"{workspace} was prepared for the cobra4 in {prepared}, "
+                f"but EXAM_C4_HOME is {home}"
+            )
     _check_port(task, port)
     return port
 

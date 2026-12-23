@@ -18,6 +18,26 @@ def python_exe() -> str:
 
 
 def c4_home() -> Path | None:
-    """Return the checkout whose cobra4 is tested (``EXAM_C4_HOME``)."""
+    """Return the directory of the cobra4 under test (``EXAM_C4_HOME``)."""
     value = os.environ.get("EXAM_C4_HOME")
     return Path(value).resolve() if value else None
+
+
+def tested_home() -> Path:
+    """Return ``c4_home()`` after making sure that it can be used.
+
+    Without this check a program could run on another cobra4, or on none, and
+    get a verdict that says nothing about it. The directory is visible to
+    examinees, so it must not lead them to the checkers.
+    """
+    home = c4_home()
+    if home is None:
+        raise ValueError("set EXAM_C4_HOME to the directory of the cobra4 under test")
+    if not (home / "cobra4" / "cli.py").is_file():
+        raise ValueError(f"EXAM_C4_HOME: there is no cobra4 package in {home}")
+    if (home / "evals").exists():
+        raise ValueError(
+            f"EXAM_C4_HOME: {home} also contains the exam; point it at a directory "
+            "that holds only the cobra4 package, such as an export of a checkout"
+        )
+    return home

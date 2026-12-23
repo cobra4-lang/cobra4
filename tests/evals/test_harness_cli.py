@@ -53,3 +53,17 @@ def test_command_line_from_prepare_to_report(tmp_tasks, tmp_path):
     assert run_main(tmp_tasks, "report", exam)[0] == 0
     report = (exam / "report.md").read_text(encoding="utf-8")
     assert "t00_upper" in report and "model error" in report
+
+
+def test_no_verdict_without_the_cobra4_under_test(
+    tmp_tasks, tmp_path, cobra4_home, monkeypatch
+):
+    ws, exam = tmp_path / "ws", tmp_path / "exam"
+    where = ("t00_upper", ws, "--lang", "cobra4")
+    assert run_main(tmp_tasks, "prepare", *where, "--port", 1)[0] == 0
+    (ws / "solution.c4").write_text('print("hello")\n', encoding="utf-8")
+    monkeypatch.delenv("EXAM_C4_HOME")
+    assert run_main(tmp_tasks, "check", *where) == (2, "")
+    record = ("record", exam, *where, "--model", "m", "--run", 1)
+    assert run_main(tmp_tasks, *record)[0] == 2
+    assert not exam.exists()

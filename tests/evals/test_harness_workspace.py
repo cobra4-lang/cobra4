@@ -32,15 +32,10 @@ def test_prepare_workspace_renders_placeholders_and_wrappers(tmp_tasks, tmp_path
     assert (ws / "out.txt").read_text(encoding="utf-8") == "CAF\u00c9\n"
 
 
-def test_prepare_cobra4_workspace(tmp_tasks, tmp_path, monkeypatch):
+def test_prepare_cobra4_workspace(tmp_tasks, tmp_path, cobra4_home):
     task = load_task("t99_echo", tmp_tasks)
     manual = tmp_path / "manual.md"
     manual.write_text("the manual", encoding="utf-8")
-    monkeypatch.delenv("EXAM_C4_HOME", raising=False)
-    with pytest.raises(ValueError, match="EXAM_C4_HOME"):
-        prepare_workspace(task, tmp_path / "no", lang="cobra4", port=1, manual=manual)
-    assert not (tmp_path / "no").exists()
-    monkeypatch.setenv("EXAM_C4_HOME", str(REPO))
     ws = tmp_path / "ws"
     prepare_workspace(task, ws, lang="cobra4", port=18124, manual=manual)
     statement = (ws / "TASK.md").read_text(encoding="utf-8")
@@ -60,6 +55,59 @@ def test_prepare_cobra4_workspace(tmp_tasks, tmp_path, monkeypatch):
         timeout=60,
     )
     assert done.returncode == 0 and b"cobra4" in done.stdout
+    # The interpreter is for looking at data: it does not lead to cobra4.
+    assert cobra4_home.name in (ws / "c4").read_text(encoding="utf-8")
+    assert cobra4_home.name not in (ws / "py").read_text(encoding="utf-8")
+    assert cobra4_home.name not in (ws / "py.cmd").read_text(encoding="utf-8")
+
+
+@pytest.fixture(params=["unset", "missing", "empty", "repository"])
+def bad_home(request, tmp_path, monkeypatch):
+    """Every kind of EXAM_C4_HOME that must be refused."""
+    (tmp_path / "empty").mkdir()
+    homes = {"missing": tmp_path / "nowhere", "empty": tmp_path / "empty"}
+
+    def apply():
+        """Set the variable, or remove it."""
+        if request.param == "unset":
+            monkeypatch.delenv("EXAM_C4_HOME", raising=False)
+        else:
+            home = homes.get(request.param, REPO)
+            monkeypatch.setenv("EXAM_C4_HOME", str(home))
+        # The cobra4 of the repository is within reach and must not be used.
+        monkeypatch.setenv("PYTHONPATH", str(REPO))
+
+    return apply
+
+
+def test_unusable_cobra4_home_is_refused(tmp_tasks, tmp_path, cobra4_home, bad_home):
+    task, ws = load_task("t00_upper", tmp_tasks), tmp_path / "ws"
+    prepare_workspace(task, ws, lang="cobra4", port=1)
+    (ws / "solution.c4").write_text('print("hello")\n', encoding="utf-8")
+    bad_home()
+    with pytest.raises(ValueError, match="EXAM_C4_HOME"):
+        prepare_workspace(task, tmp_path / "no", lang="cobra4", port=1)
+    assert not (tmp_path / "no").exists()
+    with pytest.raises(ValueError, match="EXAM_C4_HOME"):
+        check_workspace(task, ws, lang="cobra4")
+
+
+def test_check_refuses_another_cobra4_than_the_prepared_one(
+    tmp_tasks, tmp_path, cobra4_home, monkeypatch
+):
+    task, ws = load_task("t00_upper", tmp_tasks), tmp_path / "ws"
+    prepare_workspace(task, ws, lang="cobra4", port=1)
+    (ws / "solution.c4").write_text('print("hello")\n', encoding="utf-8")
+    # The same directory under another spelling is still the same.
+    spelling = cobra4_home / "cobra4" / ".."
+    monkeypatch.setenv("EXAM_C4_HOME", str(spelling))
+    assert not check_workspace(task, ws, lang="cobra4").passed
+    other = tmp_path / "other"
+    (other / "cobra4").mkdir(parents=True)
+    (other / "cobra4" / "cli.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv("EXAM_C4_HOME", str(other))
+    with pytest.raises(ValueError, match="prepared for the cobra4 in"):
+        check_workspace(task, ws, lang="cobra4")
 
 
 @pytest.mark.parametrize(
@@ -70,9 +118,8 @@ def test_prepare_cobra4_workspace(tmp_tasks, tmp_path, monkeypatch):
     ],
 )
 def test_prepare_renders_the_command_for_arguments(
-    tmp_tasks, tmp_path, monkeypatch, lang, expected
+    tmp_tasks, tmp_path, cobra4_home, lang, expected
 ):
-    monkeypatch.setenv("EXAM_C4_HOME", str(REPO))
     task = load_task("t00_upper", tmp_tasks)
     (task.directory / "task.md").write_text(
         "{{RUN_ARGS}} FILE; {{RUN}}", encoding="utf-8"
