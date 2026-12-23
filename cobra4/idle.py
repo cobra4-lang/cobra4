@@ -1468,6 +1468,9 @@ class _IdleHandler(BaseHTTPRequestHandler):
 
     def _source_allowed(self) -> bool:
         """Check Host and Origin, and parse the request target."""
+        # A request of this version has no headers, so it names no host.
+        if self.request_version == "HTTP/0.9":
+            return False
         allowed = self.idle_server.allowed_hosts
         # A header that appears more than once is ambiguous and never valid.
         hosts = self.headers.get_all("Host") or []

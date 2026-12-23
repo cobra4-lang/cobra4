@@ -396,6 +396,19 @@ def test_token_stays_out_of_logs_and_error_bodies(tmp_path: Path, capsys) -> Non
     assert "t0k3" not in log
 
 
+@pytest.mark.parametrize("line", [b"GET /", b"GET /?token=t0k3n"])
+def test_request_without_headers_is_refused(studio, call, capsys, line: bytes) -> None:
+    """A request of HTTP/0.9 names no host, so it is never served."""
+    port = urlparse(studio[0]).port
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
+        raw.sendall(line + b"\r\n")
+        # That version has no status line; the answer ends with the connection.
+        answer = b"".join(iter(lambda: raw.recv(4096), b""))
+    assert json.loads(answer) == FORBIDDEN
+    assert call("GET", "/api/tree")[0] == 200
+    assert "Traceback" not in capsys.readouterr().err
+
+
 class _LoopbackOnlyServer(IdleServer):
     """Stand-in for `serve` tests: binds to loopback and returns at once.
 
