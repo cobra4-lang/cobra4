@@ -17,11 +17,13 @@ import io
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
 from cobra4 import cli
 from cobra4.idle import inspect_source
+from cobra4.lexer import get_parser
 from cobra4.parser import ParseError, parse
 from cobra4.plugins import preprocess
 from cobra4.resolver import Diagnostic, resolve
@@ -475,6 +477,47 @@ def test_directive_after_a_continued_line_is_found() -> None:
         end = "}\n" if "{" in start else ""
         error = _syntax_error("lang = 1\n" + start + "lang use prom\n" + end)
         assert "'prom'" in error.message
+
+
+def test_directive_after_a_backslash_is_found_where_no_name_can_stand(c4) -> None:
+    """The lexer refuses the word there before it is a token."""
+    source = 'match 1 { \\\nlang use prom\n    case 1 { pass }\n}\nprint("ran")\n'
+    for command in ("check", "run"):
+        status, printed = c4(command, source)
+        assert status == 2
+        assert SYNTAX["plugin"][2] in printed
+    error = _syntax_error(source)
+    assert (error.line, error.column) == (2, 1)
+
+
+def _outcome(source: str) -> Optional[str]:
+    """Return the message of the syntax error in ``source``, if it has one."""
+    try:
+        parse(preprocess(source).source)
+    except ParseError as error:
+        return error.message
+    return None
+
+
+# The last one is left alone only in text that does not come from a file: reading a
+# file turns it into a new line.
+@pytest.mark.parametrize(
+    "line_end", ["\n", " \\\n", "\r"], ids=["new-line", "backslash", "return"]
+)
+@_places
+def test_no_directive_between_two_tokens_is_silent(place: str, line_end: str) -> None:
+    """Where the program is correct without the line, the line is the error."""
+    # Above the first statement the loader itself refuses the plugin.
+    program = "x = 1\n" + place.replace("LINE\n", "")
+    starts = [token.start_pos for token in get_parser().lex(program)][1:]
+    checked = 0
+    for at in (*starts, len(program)):
+        before, after = program[:at] + line_end, "\n" + program[at:]
+        if _outcome(before + after) is None:
+            checked += 1
+            message = _outcome(before + "lang use prom" + after)
+            assert message == SYNTAX["plugin"][2], before
+    assert checked
 
 
 def test_lang_as_a_value_before_a_use_is_legal() -> None:

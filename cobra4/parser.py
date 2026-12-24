@@ -1208,15 +1208,18 @@ def _removed_forms(source: str) -> Iterator[tuple[Token, removed.Removal]]:
                 form.word.start_pos,
                 form.second.start_pos,
             )
-            if stopped_in_it and form.starts_line:
+            # After a backslash a directive has its own line for the loader, while
+            # for the grammar the line goes on.
+            if stopped_in_it and (form.starts_line or form.is_directive):
                 yield form.word, form.removal
 
 
 def uses_removed_plugin(source: str) -> bool:
     """Tell whether the code of ``source`` has a ``lang use`` of a removed plugin.
 
-    The loader blanks the line after a "no". So a "no" must mean that the line is
-    text in a string, or that the parser stops at a mistake above it.
+    The loader blanks its directives after a "no". So for each of them a "no" must
+    mean that the line is text in a string, or that the parser stops before it: at
+    a mistake, or at another removed form, which is then the error.
     """
     plugins = removed.PLUGINS.values()
     return any(removal in plugins for _token, removal in _removed_forms(source))

@@ -72,6 +72,9 @@ def _expand(
         if directive is None:
             cleaned.append(line)
         elif directive.group(1) in keep:
+            # A lone carriage return ends a line here, but not for the lexer.
+            if cleaned and cleaned[-1].endswith("\r"):
+                cleaned[-1] = cleaned[-1][:-1] + "\n"
             cleaned.append(re.sub(r"\s", " ", directive.group()) + "\n")
         else:
             cleaned.append("\n")
