@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import socketserver
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -83,7 +84,18 @@ class Service(BaseHTTPRequestHandler):
         """Keep the console quiet."""
 
 
+class Server(ThreadingHTTPServer):
+    """A threaded server that listens without asking for its own name."""
+
+    def server_bind(self):
+        """Bind the socket and note its address."""
+        # The plain server also looks up the name of the address before it
+        # listens; a slow resolver would keep clients out all that time.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 if __name__ == "__main__":
     threading.Thread(target=worker, daemon=True).start()
     address = ("127.0.0.1", int(os.environ["PORT"]))
-    ThreadingHTTPServer(address, Service).serve_forever()
+    Server(address, Service).serve_forever()

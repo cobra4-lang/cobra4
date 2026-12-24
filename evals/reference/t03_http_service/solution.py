@@ -3,6 +3,7 @@
 import itertools
 import json
 import os
+import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -94,6 +95,17 @@ class Notes(BaseHTTPRequestHandler):
         """Keep the console quiet."""
 
 
+class Server(ThreadingHTTPServer):
+    """A threaded server that listens without asking for its own name."""
+
+    def server_bind(self):
+        """Bind the socket and note its address."""
+        # The plain server also looks up the name of the address before it
+        # listens; a slow resolver would keep clients out all that time.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 if __name__ == "__main__":
     address = ("127.0.0.1", int(os.environ["PORT"]))
-    ThreadingHTTPServer(address, Notes).serve_forever()
+    Server(address, Notes).serve_forever()

@@ -49,6 +49,7 @@ def check(sol):
 
 SERVER = """\
 import os
+import socketserver
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 class Handler(BaseHTTPRequestHandler):
@@ -58,8 +59,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"ok")
 
+class Server(HTTPServer):
+    # The plain server looks up its own name before it listens, which can
+    # take long: a test would then give up on a server that is fine.
+    def server_bind(self):
+        '''Bind without that lookup.'''
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
 print("listening")
-server = HTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler)
+server = Server(("127.0.0.1", int(os.environ["PORT"])), Handler)
 open("ready", "w", encoding="utf-8").close()
 server.serve_forever()
 """
