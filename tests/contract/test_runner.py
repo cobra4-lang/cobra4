@@ -5,6 +5,7 @@ needs it. The deliberately wrong ones prove that the runner notices: a suite
 that cannot fail proves nothing.
 """
 
+import subprocess
 import time
 from pathlib import Path
 
@@ -513,11 +514,34 @@ def test_wrong_text_and_wrong_identifier(tmp_path):
     assert_one_sentence(sentences_for(second, text), "[E999]", "[E002]")
 
 
-def test_timeout_stops_the_program_and_what_it_started(tmp_path):
-    """A program that does not end is stopped, children included."""
+def test_timeout_stops_the_program_and_what_it_started(tmp_path, monkeypatch):
+    """A program that does not end is stopped, children included.
+
+    The time limit starts to run when the child has written something. So it can
+    be short, and a busy machine may take as long as it needs to start both.
+    """
+    beat = tmp_path / "work" / "beat.txt"
+    began = []
+
+    class LimitedFromFirstBeat(subprocess.Popen):
+        """A process whose time limit starts with the first beat of its child."""
+
+        def wait(self, timeout=None):
+            """Wait for the beat before a wait that has a limit."""
+            if timeout is not None:
+                # This limit only matters when the program is broken.
+                give_up = time.monotonic() + 60
+                while time.monotonic() < give_up and self.poll() is None:
+                    if beat.exists() and beat.stat().st_size > 0:
+                        break
+                    time.sleep(0.02)
+                began.append(time.monotonic())
+            return super().wait(timeout)
+
+    monkeypatch.setattr(subprocess, "Popen", LimitedFromFirstBeat)
     text = """\
 #: row CMD:run
-#: timeout 6
+#: timeout 0.5
 #: file beat.py
 #| import time
 #| while True:
@@ -528,11 +552,9 @@ use subprocess
 use sys
 subprocess.run([sys.executable, "beat.py"])
 """
-    started = time.monotonic()
-    assert_one_sentence(sentences_for(tmp_path, text), "6 seconds", "stopped")
-    assert time.monotonic() - started < 30
+    assert_one_sentence(sentences_for(tmp_path, text), "0.5 seconds", "stopped")
+    assert len(began) == 1 and time.monotonic() - began[0] < 30
     # The child wrote while it lived; a stopped child no longer does.
-    beat = tmp_path / "work" / "beat.txt"
     size = beat.stat().st_size
     assert size > 0
     time.sleep(0.5)
