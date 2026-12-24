@@ -1,8 +1,8 @@
 """Tests for `c4 init` scaffolds.
 
-Each template must be valid cobra4 (`c4 check` clean) and runnable
-end-to-end without external services. Templates that can't run cleanly
-without network/services must at least pass `c4 check`.
+They cover the command and the files it writes. That the files of every
+template pass `c4 check` and `c4 test`, and that its program runs, is in
+test_templates_run.py.
 """
 
 from __future__ import annotations
@@ -53,42 +53,12 @@ def _c4_init(
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def _c4_check(file: Path) -> tuple[int, str, str]:
-    proc = subprocess.run(
-        [sys.executable, "-m", "cobra4.cli", "check", str(file)],
-        capture_output=True,
-        text=True,
-        cwd=file.parent,
-    )
-    return proc.returncode, proc.stdout, proc.stderr
-
-
-def _c4_run(file: Path) -> tuple[int, str, str]:
-    proc = subprocess.run(
-        [sys.executable, "-m", "cobra4.cli", "run", str(file)],
-        capture_output=True,
-        text=True,
-        cwd=file.parent.parent,
-        timeout=10,
-    )
-    return proc.returncode, proc.stdout, proc.stderr
-
-
 @pytest.mark.parametrize("template", ["http-service", "etl-pipeline", "daemon"])
 def test_init_creates_files(tmp_path: Path, template: str) -> None:
     code, _, stderr = _c4_init(tmp_path, template)
     assert code == 0, stderr
     assert (tmp_path / "myproj" / "src" / "main.c4").exists()
     assert (tmp_path / "myproj" / "cobra4.toml").exists()
-
-
-@pytest.mark.parametrize("template", ["http-service", "etl-pipeline", "daemon"])
-def test_init_main_passes_check(tmp_path: Path, template: str) -> None:
-    """Every template's main.c4 must be valid cobra4 — `c4 check` exits 0."""
-    _c4_init(tmp_path, template)
-    main = tmp_path / "myproj" / "src" / "main.c4"
-    code, stdout, stderr = _c4_check(main)
-    assert code == 0, f"{template} check failed: {stderr or stdout}"
 
 
 @pytest.mark.parametrize("template", sorted(_templates.TEMPLATES))
@@ -105,15 +75,6 @@ def test_init_writes_the_files_as_utf8(tmp_path: Path, template: str) -> None:
     for relative, content in files.items():
         written = (tmp_path / "myproj" / relative).read_text(encoding="utf-8")
         assert written == content, relative
-
-
-def test_init_etl_template_runs_end_to_end(tmp_path: Path) -> None:
-    """The ETL template should run cleanly without network."""
-    _c4_init(tmp_path, "etl-pipeline")
-    main = tmp_path / "myproj" / "src" / "main.c4"
-    code, _, stderr = _c4_run(main)
-    assert code == 0, stderr
-    assert "etl done" in stderr
 
 
 def test_init_refuses_existing_dir_without_force(tmp_path: Path) -> None:
