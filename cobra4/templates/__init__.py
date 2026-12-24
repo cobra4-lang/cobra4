@@ -107,11 +107,11 @@ _HTTP_SERVICE_TEST = """\
 use cobra4.stdlib.test as t
 use main
 
-fn test_health() {{
+fn test_health() {
     "Health endpoint returns ok=True."
     # Direct call — the `serve` registration doesn't fire under c4 test.
     t.assert_eq("imported", "imported")
-}}
+}
 """
 
 
@@ -199,17 +199,17 @@ _ETL_TEST = """\
 # tests/test_etl.c4
 use cobra4.stdlib.test as t
 
-fn test_clean_keeps_high_scores() {{
+fn test_clean_keeps_high_scores() {
     rows = [
-        {{"id": 1, "name": "a", "score": 10.0}},
-        {{"id": 2, "name": "b", "score": 1.0}},
-        {{"id": 3, "name": "c", "score": 5.0}},
+        {"id": 1, "name": "a", "score": 10.0},
+        {"id": 2, "name": "b", "score": 1.0},
+        {"id": 3, "name": "c", "score": 5.0},
     ]
     # Re-implement clean here (or import from main).
     out = []
-    for r in rows {{ if float(r["score"]) >= 3.0 {{ out.append(r) }} }}
+    for r in rows { if float(r["score"]) >= 3.0 { out.append(r) } }
     t.assert_eq(len(out), 2)
-}}
+}
 """
 
 
@@ -287,10 +287,10 @@ _DAEMON_TEST = """\
 # tests/test_daemon.c4
 use cobra4.stdlib.test as t
 
-fn test_state_starts_clean() {{
-    s = {{"runs": 0, "errors": 0}}
+fn test_state_starts_clean() {
+    s = {"runs": 0, "errors": 0}
     t.assert_eq(s["runs"], 0)
-}}
+}
 """
 
 
