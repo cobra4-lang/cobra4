@@ -345,6 +345,12 @@ def _in_a_word_list(name: str) -> str:
     )
 
 
+# The words that make a list one of keywords, and what may stand between one of
+# them and ``to``: more words of the alternation, or more strings of the list.
+_REMOVED_KEYWORD = r"(?:deploy|resource|agent|inventory|fan_out|fleet)\b"
+_MORE_WORDS = r"(?:[\w?]+\|)*"
+_MORE_STRINGS = r"""(?:["'][^"'\n]*["']\s*,\s*)*["']"""
+
 PRODUCT_FORMS = {
     **{
         f"`{name}` in a list of words": Word(
@@ -355,11 +361,13 @@ PRODUCT_FORMS = {
         )
         for name in ("deploy", "resource", "agent", "inventory", "fan_out", "fleet")
     },
-    # An ordinary word, unless it stands beside one that only the language had.
+    # An ordinary word, unless its list has one that only the language had. When
+    # that one comes first, the line reported is that of the other word.
     "`to` in a list of words": Word(
-        r"\bto\|(?:deploy|resource|agent)\b|\b(?:deploy|resource|agent)\|to\b"
-        r"""|["']to\s*["']\s*,\s*["'](?:deploy|resource|agent)\b"""
-        r"""|["'](?:deploy|resource|agent)\s*["']\s*,\s*["']to\b""",
+        rf"\bto\|{_MORE_WORDS}{_REMOVED_KEYWORD}"
+        rf"|\b{_REMOVED_KEYWORD}\|{_MORE_WORDS}to\b"
+        rf"""|["']to\s*["']\s*,\s*{_MORE_STRINGS}{_REMOVED_KEYWORD}"""
+        rf"""|["']{_REMOVED_KEYWORD}\s*["']\s*,\s*{_MORE_STRINGS}to\b""",
         'names = ["from", "to", "deploy"]',
         'copy("from", "to")\nmessage = ["from", "to", "subject"]',
     ),
@@ -668,6 +676,8 @@ def test_product_pattern_finds_the_word_and_nothing_else(name: str) -> None:
             ["`deploy`", "`resource`", "`agent`", "`to`"],
         ),
         ("/^(inventory|on|agent)$/", ["`agent`", "`inventory`"]),
+        ("(from|to|parallel|serve|deploy)", ["`deploy`", "`to`"]),
+        ('["deploy ", "in ", "to "]', ["`deploy`", "`to`"]),
         ("'resource|on'", ["`resource`"]),
         ('"resource ${1:name} = ${2:kind} {"', ["snippet"]),
         ('"deploy $1 to $2"', ["snippet"]),
