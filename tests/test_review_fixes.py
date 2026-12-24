@@ -299,10 +299,12 @@ def test_review_10_http_default_bind_loopback():
 # ---------- #12: stdlib import hook caches by mtime ----------
 
 
-def test_review_12_stdlib_import_hook_caches():
+def test_review_12_stdlib_import_hook_caches(monkeypatch):
     """Second import doesn't re-parse the .c4 source."""
     import cobra4.stdlib  # installs finder
 
+    # A caller's PYTHONDONTWRITEBYTECODE would turn the cache off.
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
     cobra4.stdlib.clear_cache()
     # First import compiles + caches.
     import cobra4.stdlib.json as cj  # noqa: F401

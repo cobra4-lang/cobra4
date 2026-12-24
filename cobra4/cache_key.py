@@ -5,7 +5,8 @@ modules (:mod:`cobra4.import_hook`) keep compiled code in ``__pycache__`` next
 to the source. Generated code imports names from ``cobra4.runtime``, so it is
 only valid together with the compiler and runtime that produced it. Every
 cached file therefore carries a fingerprint of them, and a file written by any
-other cobra4 or Python is ignored and rebuilt.
+other cobra4 or Python, or at another optimisation level, is ignored and
+rebuilt.
 
 Cache file layout, the same for both loaders (little endian):
 
@@ -28,6 +29,7 @@ import marshal
 import os
 import secrets
 import struct
+import sys
 import types
 from collections.abc import Iterable
 from pathlib import Path
@@ -60,7 +62,10 @@ def compiler_files() -> list[tuple[str, Path]]:
 
 
 def build_fingerprint(files: Iterable[tuple[str, Path]]) -> bytes:
-    """Hash the Python bytecode version, the cobra4 version and ``files``.
+    """Hash what decides the bytecode of a module.
+
+    These are the bytecode version and optimisation level of Python, the version
+    of cobra4 and the contents of ``files``.
 
     ``files`` has the shape :func:`compiler_files` returns. The result has 32
     bytes and does not depend on the order of the files.
@@ -73,6 +78,8 @@ def build_fingerprint(files: Iterable[tuple[str, Path]]) -> bytes:
         digest.update(part)
 
     add(importlib.util.MAGIC_NUMBER)
+    # Under -O the same source compiles to code without its assertions.
+    add(str(sys.flags.optimize).encode("ascii"))
     add(cobra4.__version__.encode("utf-8"))
     for name, path in sorted(files):
         add(name.encode("utf-8"))
@@ -129,7 +136,10 @@ def store_code(
 
     ``info`` is the status of ``source`` from before it was read. An edit made
     during the compilation then invalidates the cache instead of being missed.
+    Nothing is written when Python is told not to write bytecode, as by ``-B``.
     """
+    if sys.dont_write_bytecode:
+        return
     target = cache_path(source)
     # The unpredictable name keeps processes that compile the same module at
     # the same time out of each other's way.

@@ -74,6 +74,8 @@ def hook_probe(tmp_path, monkeypatch):
 
 def _make_probe(kind: str, tmp_path: Path, monkeypatch):
     """Write the probe source where the loader ``kind`` looks for modules."""
+    # Without this a caller's PYTHONDONTWRITEBYTECODE would turn the caches off.
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
     name = "cache_key_probe"
     source = tmp_path / f"{name}.c4"
     source.write_text("fn answer() {\n    return 42\n}\n", encoding="utf-8")
@@ -160,6 +162,31 @@ def test_fingerprint_changes_with_version(monkeypatch):
     assert cache_key.build_fingerprint(files) != before
 
 
+def test_fingerprint_changes_with_the_optimisation_level():
+    """`-O` leaves out assertions and `-OO` docstrings, so each has its own code."""
+    values = set()
+    for options in ([], ["-O"], ["-OO"]):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                *options,
+                "-c",
+                "from cobra4 import cache_key;"
+                "print(cache_key.compiler_fingerprint().hex())",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=_REPO_ROOT,
+            # The variable would give all three processes the same level.
+            env={k: v for k, v in os.environ.items() if k != "PYTHONOPTIMIZE"},
+            timeout=50,
+        )
+        assert proc.returncode == 0, proc.stderr
+        values.add(proc.stdout.strip())
+    assert len(values) == 3
+
+
 def test_fingerprint_covers_the_compiler_and_nothing_else():
     """The list has the whole compiler and runtime, not library or templates."""
     names = [name for name, _ in cache_key.compiler_files()]
@@ -230,7 +257,7 @@ def test_compiler_replaced_while_a_process_runs(tmp_path):
     def run(code: str, *args: str) -> str:
         """Run ``code`` with the installed copy and return what it prints."""
         proc = subprocess.run(
-            [sys.executable, "-B", "-c", code, *args],
+            [sys.executable, "-c", code, *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -238,6 +265,8 @@ def test_compiler_replaced_while_a_process_runs(tmp_path):
             env={
                 **os.environ,
                 "PYTHONPATH": os.pathsep.join([str(installed.parent), str(app)]),
+                # Empty is the same as not set: the process must write a cache.
+                "PYTHONDONTWRITEBYTECODE": "",
             },
             timeout=50,
         )
@@ -307,6 +336,35 @@ def test_changed_source_is_recompiled(probe):
     assert probe.load() == 42
     probe.source.write_text("fn answer() {\n    return 1234\n}\n", encoding="utf-8")
     assert probe.load() == 1234
+
+
+def test_no_cache_is_written_when_python_writes_no_bytecode(probe, monkeypatch):
+    """`python -B` and PYTHONDONTWRITEBYTECODE hold for `.c4` modules too."""
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    assert probe.load() == 42
+    assert not probe.cache.parent.exists()
+
+    # An outdated cache is neither used nor replaced.
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    assert probe.load() == 42
+    old = probe.cache.read_bytes()
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    probe.source.write_text("fn answer() {\n    return 1234\n}\n", encoding="utf-8")
+    assert probe.load() == 1234
+    assert probe.cache.read_bytes() == old
+
+
+def test_existing_cache_is_read_when_python_writes_no_bytecode(probe, monkeypatch):
+    """The setting is about writing: as in Python, a valid cache is still used."""
+    assert probe.load() == 42
+
+    def fail(*args, **kwargs):
+        """Stand in for the parser and prove that nobody calls it."""
+        raise AssertionError("parsed again despite a valid cache")
+
+    monkeypatch.setattr("cobra4.parser.parse", fail)
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    assert probe.load() == 42
 
 
 # ---------- a bad cache never stops a program ----------
