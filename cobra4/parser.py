@@ -7,6 +7,7 @@ its own method via the ``-> name`` annotations in the grammar.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -1026,15 +1027,15 @@ def _has_interpolation(s: str) -> bool:
 
 # ---------- Removed forms ----------
 
-# A statement can begin at the start of the text, on a new line, beside a brace,
-# and, because nothing has to separate two statements, after a finished value.
-_BEFORE_STATEMENT = frozenset(
-    {"_NL", "LBRACE", "RBRACE", "RPAR", "RSQB", "NAME", "NUMBER", "STRING"}
-)
 # Words that continue an expression, so what stands before them is a value.
 _INFIX_WORDS = frozenset({"if", "in", "is", "and", "or", "not"})
 _OPENING = frozenset({"LPAR", "LSQB", "LBRACE"})
 _CLOSING = frozenset({"RPAR", "RSQB", "RBRACE"})
+# Statements that may take a value or none: a word after them is that value.
+_OPTIONAL_VALUE = frozenset({"RETURN", "RAISE"})
+# What stands between two tokens and does not end the line: a comment has no line
+# end of its own, and a backslash before a line end takes it away.
+_SAME_LINE = re.compile(r"#[^\n]*|\\\r?\n")
 
 
 def _readable_tokens(source: str) -> list[Token]:
@@ -1048,6 +1049,16 @@ def _readable_tokens(source: str) -> list[Token]:
     return tokens
 
 
+def _on_one_line(source: str, left: Token, right: Token) -> bool:
+    """Tell whether no line ends between two neighbouring tokens.
+
+    The text between them is read because the lexer drops the line ends inside
+    brackets and inside every brace it does not know for a block. That text is
+    only blanks, comments and line ends, never a string.
+    """
+    return "\n" not in _SAME_LINE.sub("", source[left.end_pos : right.start_pos])
+
+
 def _is_name(token: Token) -> bool:
     """Tell whether ``token`` can be the name after the word of a statement.
 
@@ -1058,12 +1069,19 @@ def _is_name(token: Token) -> bool:
 
 
 def _has_follower(
-    tokens: list[Token], start: int, statement: removed.RemovedStatement
+    source: str, tokens: list[Token], start: int, statement: removed.RemovedStatement
 ) -> bool:
-    """Tell whether a name at ``start`` and then the statement's follower come."""
-    if start >= len(tokens) or not _is_name(tokens[start]):
-        return False
+    """Tell whether a name and the statement's follower come after its word.
+
+    The word is the token at ``start``. All three share a line, except that an
+    expression in brackets may be longer.
+    """
     at = start + 1
+    if at >= len(tokens) or not _is_name(tokens[at]):
+        return False
+    if not _on_one_line(source, tokens[start], tokens[at]):
+        return False
+    at += 1
     while statement.any_target and at < len(tokens):
         if tokens[at].type == "DOT":
             at += 2  # The dot and the attribute.
@@ -1077,7 +1095,37 @@ def _has_follower(
                     break
         else:
             break
-    return at < len(tokens) and tokens[at] == statement.follower
+    return (
+        at < len(tokens)
+        and tokens[at] == statement.follower
+        and _on_one_line(source, tokens[at - 1], tokens[at])
+    )
+
+
+def _candidates(source: str) -> dict[int, removed.Removal]:
+    """Return what looks like a removed form, by the position it starts at.
+
+    Only the tokens of the form itself are looked at. Whether a statement can
+    begin there is for the grammar to say.
+    """
+    found: dict[int, removed.Removal] = {}
+    tokens = _readable_tokens(source)
+    for at, token in enumerate(tokens):
+        removal: Optional[removed.Removal] = None
+        if token in removed.STATEMENTS:
+            statement = removed.STATEMENTS[token]
+            if _has_follower(source, tokens, at, statement):
+                removal = statement.removal
+        elif at + 1 < len(tokens) and _on_one_line(source, token, tokens[at + 1]):
+            after = tokens[at + 1]
+            if token.type == "USE" and after.type == "STRING":
+                removal = removed.USE_PATH
+            elif token == "lang" and after.type == "USE" and at + 2 < len(tokens):
+                if _on_one_line(source, after, tokens[at + 2]):
+                    removal = removed.PLUGINS.get(tokens[at + 2])
+        if removal is not None:
+            found[token.start_pos] = removal
+    return found
 
 
 def _removed_forms(source: str) -> Iterator[tuple[Token, removed.Removal]]:
@@ -1085,24 +1133,34 @@ def _removed_forms(source: str) -> Iterator[tuple[Token, removed.Removal]]:
 
     Each comes with the token it starts at, in the order of the text. Working on
     tokens means that strings and comments never count.
+
+    The program is parsed again, token by token, up to the last candidate. A
+    statement can begin exactly where the grammar accepts ``pass``, so nothing
+    here depends on what the statement before it ends with. A candidate behind a
+    syntax error is never reached: the mistake above it is reported first.
     """
-    tokens = _readable_tokens(source)
-    for at, token in enumerate(tokens):
-        before = tokens[at - 1].type if at else "_NL"
-        after = tokens[at + 1] if at + 1 < len(tokens) else None
-        if token.type == "USE":
-            if after is not None and after.type == "STRING" and before != "DOT":
-                yield token, removed.USE_PATH
-        elif before not in _BEFORE_STATEMENT:
-            continue
-        elif token in removed.STATEMENTS:
-            statement = removed.STATEMENTS[token]
-            if _has_follower(tokens, at + 1, statement):
-                yield token, statement.removal
-        elif token == "lang" and after is not None and after.type == "USE":
-            plugin = tokens[at + 2] if at + 2 < len(tokens) else None
-            if plugin in removed.PLUGINS:
-                yield token, removed.PLUGINS[plugin]
+    candidates = _candidates(source)
+    if not candidates:
+        return
+    parsing = get_parser().parse_interactive(source)
+    before: Optional[Token] = None
+    try:
+        # Each token comes before the parser has taken it.
+        for token in parsing.iter_parse():
+            removal = candidates.pop(token.start_pos, None)
+            if removal is not None and "PASS" in parsing.accepts():
+                is_value = (
+                    before is not None
+                    and before.type in _OPTIONAL_VALUE
+                    and _on_one_line(source, before, token)
+                )
+                if not is_value:
+                    yield token, removal
+            if not candidates:
+                return
+            before = token
+    except UnexpectedInput:
+        return
 
 
 def uses_removed_plugin(source: str) -> bool:
@@ -1112,25 +1170,20 @@ def uses_removed_plugin(source: str) -> bool:
 
 
 def _removal_error(
-    source: str, source_path: Optional[str], failure: Optional[UnexpectedInput]
+    source: str, source_path: Optional[str], *, failed: bool
 ) -> Optional[ParseError]:
     """Return the error for the first removed form in ``source``, if any.
 
-    ``failure`` is what stopped the parser. A removed form explains a failure at
-    or after it; a mistake that stands before it is reported first.
+    ``failed`` says that the parser refused the text. A removed form it had
+    reached by then explains the failure better than its own message.
     """
     # The tokens are read a second time only for a program that failed or that
     # has one of the words somewhere, be it in a string.
     words = (*removed.STATEMENTS, "lang")
-    if failure is None and not any(word in source for word in words):
+    if not failed and not any(word in source for word in words):
         return None
     token, removal = next(_removed_forms(source), (None, None))
     if token is None or removal is None:
-        return None
-    # The parser gives no position, or a negative one, for the end of the text.
-    line = getattr(failure, "line", None) or 0
-    column = getattr(failure, "column", None) or 0
-    if line > 0 and (line, column) < (token.line, token.column):
         return None
     return ParseError(
         message=removal.sentence,
@@ -1155,7 +1208,7 @@ def parse(source: str, source_path: Optional[str] = None) -> N.Module:
     try:
         tree = parser.parse(source)
     except UnexpectedInput as e:
-        if removal := _removal_error(source, source_path, e):
+        if removal := _removal_error(source, source_path, failed=True):
             raise removal from None
         line = getattr(e, "line", 0) or 0
         col = getattr(e, "column", 0) or 0
@@ -1174,7 +1227,7 @@ def parse(source: str, source_path: Optional[str] = None) -> N.Module:
             snippet=snippet_line,
             hint=hint,
         ) from None
-    if removal := _removal_error(source, source_path, None):
+    if removal := _removal_error(source, source_path, failed=False):
         raise removal
     return _Transformer().transform(tree)
 

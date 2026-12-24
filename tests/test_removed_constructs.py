@@ -236,6 +236,111 @@ def test_resource_block_is_found(source: str) -> None:
     assert message == "the `resource` block was removed in cobra4 1.0"
 
 
+# Where the lexer keeps the line ends and where it drops them, so that nothing but
+# the last value of a line stands before the statement on the next one. ``BODY``
+# is replaced with two lines.
+BLOCKS = {
+    "module": "BODY\n",
+    "if": "if ready {\nBODY\n}\n",
+    "try": "try {\nBODY\n} catch ValueError {\nBODY\n}\n",
+    "match": "match x {\n  case 1 {\nBODY\n}\n}\n",
+    "match-on-a-dict": 'match x {\n  case {"a": y} {\nBODY\n}\n}\n',
+    "sandbox": "sandbox [log] {\nBODY\n}\n",
+    "sandbox-one-line": "sandbox [log] { BODY }\n",
+    "if-in-a-sandbox": "sandbox [log] {\nif ready {\nBODY\n}\n}\n",
+    "function-with-a-dict": "fn go(options={}) {\nBODY\n}\n",
+    "loop-over-a-set": "for x in {1, 2} {\nBODY\n}\n",
+    "lambda": "go = fn() {\nBODY\n}\n",
+    "lambda-as-an-argument": "call(fn() {\nBODY\n})\n",
+    "each-in-a-list": "r = [each x in xs {\nBODY\n}]\n",
+    "class": "class A {\nBODY\n}\n",
+}
+# Everything a statement can end with, one for each kind of last token.
+LINE_ENDS = [
+    "done = None",
+    "ready = True",
+    "ready = False",
+    "pass",
+    "break",
+    "continue",
+    "return",
+    "raise",
+    "x = f()?",
+    "x = y",
+    "x = 1",
+    'x = "text"',
+    "x = f(1)",
+    "x = xs[0]",
+    "x = {}",
+    "x = y.name",
+    "x = event",
+]
+
+
+@pytest.mark.parametrize("statement", ["deploy api to target", "resource x = y { }"])
+@pytest.mark.parametrize("block", BLOCKS.values(), ids=BLOCKS)
+def test_statement_is_found_after_any_line(block: str, statement: str) -> None:
+    """What the line above ends with does not hide it, in any kind of block."""
+    missed = []
+    for line in LINE_ENDS:
+        source = block.replace("BODY", f"{line}\n{statement}")
+        try:
+            parse(source)
+        except ParseError as error:
+            if "removed" in error.message:
+                continue
+        missed.append(source)
+    assert missed == []
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["pass", "x = True", "x = None", "x = f()?", "return", "break", "continue"],
+)
+def test_resource_block_is_found_after_a_statement_on_the_line(before: str) -> None:
+    """Nothing separates two statements, so the first may end with any token."""
+    # An empty `return` and a value look alike: there the word is what is returned.
+    source = f"fn go() {{ while x {{ {before} resource x = y {{ }} }} }}\n"
+    if before == "return":
+        assert resolve(parse(source)).errors == []
+    else:
+        assert "`resource` block" in _syntax_error(source).message
+
+
+def test_removed_forms_in_a_sandbox_are_refused_by_the_command_line(c4) -> None:
+    """Neither program ends with status 0, whatever its names mean."""
+    first = "sandbox [log] {\n    done = None\n    deploy api to target\n}\n"
+    second = (
+        "resource = 1\ny = 2\nsandbox [log] {\n    ready = True\n"
+        '    resource x = y { }\n}\nprint("ran")\n'
+    )
+    for command in ("check", "run"):
+        status, printed = c4(command, first)
+        assert status == 2
+        assert "the `deploy` statement was removed in cobra4 1.0" in printed
+        status, printed = c4(command, second)
+        assert status == 2
+        assert "the `resource` block was removed in cobra4 1.0" in printed
+        assert "ran" not in printed.splitlines()
+
+
+@pytest.mark.parametrize("name", ["use-path", "plugin"])
+def test_use_in_a_sandbox_is_found(name: str) -> None:
+    """The forms that start with other words follow the same rule."""
+    line = {"use-path": 'use "a.c4"', "plugin": "lang use prom"}[name]
+    error = _syntax_error(f"sandbox [log] {{\n  x = None\n  {line}\n}}\n")
+    assert "removed" in error.message
+    assert (error.line, error.column) == (3, 3)
+
+
+def test_a_statement_may_continue_on_the_next_line() -> None:
+    """A backslash and an open bracket keep the line going; a comment does not."""
+    for source in ("deploy api \\\n  to target\n", "deploy make(\n1\n) to target\n"):
+        assert "`deploy` statement" in _syntax_error(source).message
+    source = "sandbox [log] {\nresource  # not continued \\\nx = 1\n}\n"
+    assert resolve(parse(source)).errors == []
+
+
 def test_an_earlier_syntax_error_comes_first() -> None:
     """A removed form further down does not hide a mistake above it."""
     error = _syntax_error("x = )\ndeploy api to target\n")
@@ -427,6 +532,15 @@ def test_a_name_the_program_defines_is_no_finding() -> None:
         # A line break ends the statement.
         "deploy\napi\nto\nresource\nx = 1\n",
         "lang\nuse prom\n",
+        "resource\nx = 3\n",
+        # Also where the lexer drops the line breaks.
+        "sandbox [log] {\n    resource\n    x = 2\n}\n",
+        "sandbox [log] {\n    deploy\n    api\n    to\n}\n",
+        "sandbox [log] {\n    deploy api\n    to = 1\n}\n",
+        "sandbox [log] {\n    lang\n    use prom\n}\n",
+        "f(fn() {\n    x = 1\n    resource\n    x = 2\n})\n",
+        # The end of a statement, before another one on the same line.
+        "y = resource x = 1\ny = not resource x = 1\nuse a as resource x = 1\n",
         "use resource\nuse deploy as to\nuse yaml\nuse regex\n",
         # Text is not code.
         'print("deploy api to target")\n# resource x = y { }\n',
