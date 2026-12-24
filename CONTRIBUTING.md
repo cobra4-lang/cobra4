@@ -80,7 +80,10 @@ npm install
   leaves the others unchanged, including every file with a comment, and exits
   with status 1 (see "Formatting" in `docs/tooling/cli.md`); format those by
   hand.
-- **Tests**: pytest, no class wrappers unless fixtures demand it.
+- **Tests**: pytest, no class wrappers unless fixtures demand it. No test is
+  skipped: `pytest --forbid-skips` fails if one is. A test for some systems only
+  carries `@pytest.mark.only_on("windows", reason="...")`; elsewhere it is
+  deselected, and the last lines of the run count such tests.
 - **Comments**: explain *why*, not *what*. If the code needs a comment
   to be readable, it probably needs renaming first.
 

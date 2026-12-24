@@ -48,13 +48,11 @@ def home_version(home: Path) -> str:
 
 
 def check_cobra4_sizes(exam: Path) -> None:
-    """Measure the cobra4 solutions of an exam again, if that can be done.
+    """Measure the cobra4 solutions of an exam again with ``EXAM_C4_HOME``.
 
     Another version of cobra4 may split a program into other tokens, so only
     the version that the name of the exam ends with can confirm its sizes.
     """
-    if c4_home() is None:
-        pytest.skip("EXAM_C4_HOME is not set: no lexer to count cobra4 tokens with")
     version = home_version(c4_home())
     if not exam.name.endswith(f"-{version}"):
         pytest.skip(f"{exam.name} was not recorded on the cobra4 under test, {version}")
@@ -87,6 +85,7 @@ def test_cobra4_sizes_of_another_version_are_skipped(tmp_path, monkeypatch):
         check_cobra4_sizes(tmp_path / "exam-0.6.2")
 
 
+@pytest.mark.recorded_cobra4
 @pytest.mark.parametrize("exam", EXAMS, ids=lambda path: path.name)
 def test_recorded_cobra4_sizes_are_measured_again(exam):
     check_cobra4_sizes(exam)

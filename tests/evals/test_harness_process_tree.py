@@ -80,7 +80,7 @@ class EarlyCount:
         return 1
 
 
-@pytest.mark.skipif(os.name != "nt", reason="tests the use of Windows jobs")
+@pytest.mark.only_on("windows", reason="only Windows has job objects")
 def test_ending_waits_for_the_processes_not_only_for_their_count(tmp_path):
     command = [sys.executable, "-c", "import time; time.sleep(90)"]
     tree = ProcessTree(command, tmp_path, dict(os.environ))

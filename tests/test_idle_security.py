@@ -884,7 +884,7 @@ def test_ambiguous_and_empty_names_are_refused(
     _assert_refused(call, tmp_path, path, outside)
 
 
-@pytest.mark.skipif(os.name != "nt", reason="ordinary file names elsewhere")
+@pytest.mark.only_on("windows", reason="ordinary file names elsewhere")
 def test_windows_streams_and_devices_are_refused(
     call, tmp_path: Path, outside: Path
 ) -> None:
@@ -892,7 +892,7 @@ def test_windows_streams_and_devices_are_refused(
         _assert_refused(call, tmp_path, path, outside)
 
 
-@pytest.mark.skipif(os.name != "nt", reason="no network paths elsewhere")
+@pytest.mark.only_on("windows", reason="no network paths elsewhere")
 def test_project_on_a_share_accepts_its_own_paths() -> None:
     root = PureWindowsPath("//server/share/project")
     for path in ["//server/share/project/a", "\\\\SERVER\\share\\project\\a", "a"]:
@@ -1505,7 +1505,7 @@ def _requests_to_create(path: str) -> list[tuple[str, str, dict[str, Any]]]:
     ]
 
 
-@pytest.mark.skipif(os.name != "nt", reason="link targets that only Windows has")
+@pytest.mark.only_on("windows", reason="link targets that only Windows has")
 @pytest.mark.parametrize("shape", ["parent steps", "stream type"])
 @pytest.mark.parametrize(
     ("name", "route", "body"),
@@ -1537,7 +1537,7 @@ def test_nothing_is_created_through_a_link_kept_verbatim(
     assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "inside"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="link targets that only Windows has")
+@pytest.mark.only_on("windows", reason="link targets that only Windows has")
 @pytest.mark.parametrize(
     "body",
     [
@@ -1597,7 +1597,7 @@ def _verbatim_names(directory: Path) -> list[str]:
     return sorted(os.listdir(directory))
 
 
-@pytest.mark.skipif(os.name != "nt", reason="names are read as written elsewhere")
+@pytest.mark.only_on("windows", reason="names are read as written elsewhere")
 @pytest.mark.parametrize("kind", ["junction", "symbolic link"])
 @pytest.mark.parametrize("odd", ["J.", "J ", "J.."])
 def test_delete_keeps_files_outside_beside_an_odd_name(
@@ -1620,7 +1620,7 @@ def test_delete_keeps_files_outside_beside_an_odd_name(
     assert (status, json.loads(answer)) == (400, UNSAFE_TREE)
 
 
-@pytest.mark.skipif(os.name != "nt", reason="names are read as written elsewhere")
+@pytest.mark.only_on("windows", reason="names are read as written elsewhere")
 @pytest.mark.parametrize("place", ["sub", "sub/deep"])
 @pytest.mark.parametrize("action", ["delete", "duplicate"])
 def test_tree_with_an_odd_name_is_neither_deleted_nor_copied(
@@ -1637,7 +1637,7 @@ def test_tree_with_an_odd_name_is_neither_deleted_nor_copied(
     assert (status, json.loads(answer)) == (400, UNSAFE_TREE)
 
 
-@pytest.mark.skipif(os.name != "nt", reason="names are read as written elsewhere")
+@pytest.mark.only_on("windows", reason="names are read as written elsewhere")
 def test_copy_never_reaches_names_behind_an_inner_link(
     call, make_verbatim, tmp_path: Path
 ) -> None:
@@ -1656,7 +1656,7 @@ def test_copy_never_reaches_names_behind_an_inner_link(
     assert _verbatim_names(tmp_path / "real") == ["K."]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Windows drops the dot from such a name")
+@pytest.mark.only_on("linux", "macos", reason="Windows drops the dot from such a name")
 def test_odd_name_is_deleted_where_names_are_read_as_written(
     call, make_verbatim, tmp_path: Path
 ) -> None:
@@ -1712,6 +1712,9 @@ def test_tree_with_a_link_of_another_kind_is_refused(
     assert (root / "sub" / "x").is_dir() and not (root / "copy").exists()
 
 
+@pytest.mark.only_on(
+    "linux", "windows", reason="the usual file system of macOS ignores case"
+)
 def test_copy_tells_apart_names_that_differ_in_case_only(
     call, tmp_path: Path, outside: Path
 ) -> None:
