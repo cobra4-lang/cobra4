@@ -219,10 +219,15 @@ def parse_contract(path: Path) -> Contract:
     if (
         not check
         and values.get("exit_status")
-        and not {"stdout", "stderr-has"} & set(by_name)
+        and not values.get("stdout")
+        and not values.get("stderr_has")
     ):
-        # Many unrelated failures share a status; it proves nothing alone.
-        reason = "a program that fails must state a '#: stdout' or a '#: stderr-has'"
+        # Many unrelated failures share a status, and most of them print nothing
+        # on standard output, so neither says what failed.
+        reason = (
+            "a program that fails must state a '#: stdout' that is not empty or a "
+            "'#: stderr-has'"
+        )
         raise _mistake(path, by_name["exit"][0], reason)
     return Contract(path=path, source=source, check=check, expected=expected, **values)
 

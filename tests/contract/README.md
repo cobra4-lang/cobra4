@@ -64,8 +64,8 @@ file's own. Directives may stand anywhere in the file.
   finding on any other line fails it.
 - A contract that expects an error states its `#: exit`.
 - A contract that runs its program and expects a status other than 0 also states a
-  `#: stdout` or a `#: stderr-has`, because a status alone does not say what
-  failed.
+  `#: stdout` that is not empty or a `#: stderr-has`. A status alone does not say
+  what failed, and neither does an empty output: a crash at the start gives both.
 - When `c4 check` fails without a finding at a line, as for an unknown `lang use`,
   the contract states the reason with `#: stderr-has`.
 - A check contract runs no program, so it has no `args`, `stdin` or `stdout`.

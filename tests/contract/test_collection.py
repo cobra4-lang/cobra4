@@ -120,6 +120,44 @@ def test_a_malformed_contract_stops_the_collection(tmp_path):
     assert "Traceback" not in text
 
 
+def write_cobra4(site: Path, cli: str) -> str:
+    """Write a cobra4 at ``site`` whose command line is ``cli``.
+
+    First on the path, it is found also where a real cobra4 is installed. The
+    result is the value of ``PYTHONPATH`` that does so.
+    """
+    package = site / "cobra4"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "cli.py").write_text(cli, encoding="utf-8")
+    return str(site)
+
+
+def test_a_failing_exit_needs_evidence_that_is_not_empty(tmp_path):
+    """A crash at the start prints nothing, so an empty output is no evidence."""
+    # Collecting runs no contract: a cobra4 that can be imported is enough.
+    settings = {"PYTHONPATH": write_cobra4(tmp_path / "site", "")}
+    fails = "#: row C6\nraise ValueError('boom')\n#: exit 1\n"
+    project = tmp_path / "refused"
+    copy_suite(project, {"core/empty.c4": f"{fails}#: stdout\n"})
+    status, text = run_pytest(project, "--collect-only", **settings)
+    assert status == 2, text
+    assert "empty.c4:3: " in text
+    assert "that is not empty" in text
+
+    project = tmp_path / "accepted"
+    accepted = {
+        "core/printed.c4": f"{fails}#: stdout\n#| out\n",
+        "core/explained.c4": f"{fails}#: stderr-has boom\n",
+        # The empty output is still compared; it is only no evidence alone.
+        "core/both.c4": f"{fails}#: stdout\n#: stderr-has boom\n",
+    }
+    copy_suite(project, accepted)
+    status, text = run_pytest(project, "--collect-only", **settings)
+    assert status == 0, text
+    assert all(f"{name}::{name}" in text for name in accepted), text
+
+
 @pytest.mark.parametrize(
     "name",
     [
