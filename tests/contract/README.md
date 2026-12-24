@@ -69,6 +69,9 @@ file's own. Directives may stand anywhere in the file.
   what failed, and neither does an empty output: a crash at the start gives both.
 - When `c4 check` fails without a finding at a line, as for an unknown `lang use`,
   the contract states the reason with `#: stderr-has`.
+- When `c4 check` accepts the program, its summary line must be there and must count
+  the findings that were read. Otherwise the contract fails: the command may have
+  printed something in a layout that `runner.py` does not know.
 - A check contract runs no program, so it has no `args`, `stdin` or `stdout`.
 - Every line of a block ends with a line end, the last one included. Windows line
   ends in the output count as ordinary ones.
@@ -99,8 +102,8 @@ Rows that have no identifier in the design get one: `CMD:run` for a command, and
 
 ## Files
 
-- `runner.py` reads a contract, runs it and compares. `parse_diagnostics` is the
-  only place that knows what `c4 check` prints.
+- `runner.py` reads a contract, runs it and compares. `parse_diagnostics` and
+  `parse_counts` are the only places that know what `c4 check` prints.
 - `conftest.py` turns every `.c4` file into a pytest test.
 - `rows.py` reads the rows of the design and maintains the list.
 - `test_runner.py`, `test_collection.py` and `test_rows.py` test the three.

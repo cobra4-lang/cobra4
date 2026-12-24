@@ -478,6 +478,19 @@ def test_findings_in_an_unknown_layout_are_noticed(
     )
 
 
+@pytest.mark.parametrize("stdout", ["", "a.c4 was accepted, 1 warning\n"])
+def test_a_check_without_a_readable_summary_fails(tmp_path, stdout):
+    """Without the command's own count, a finding could go unread unnoticed."""
+    path = write_contract(tmp_path, "#: row C5\n#: check\n")
+    outcome = Outcome(0, stdout, "")
+    assert_one_sentence(
+        failed_expectations(parse_contract(path), outcome),
+        "status 0",
+        "the summary of `c4 check` could not be read",
+        stdout.strip(),
+    )
+
+
 def test_wrong_line(tmp_path):
     """The right error at another line is one missing and one unexpected."""
     text = "#: row C1\n#: exit 2\n#: error 5 invalid assignment\nf() = 1\nprint(1)\n"

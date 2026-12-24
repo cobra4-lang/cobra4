@@ -580,15 +580,28 @@ def _unread_findings(contract: Contract, outcome: Outcome) -> list[str]:
     """Say where ``c4 check`` found something that could not be read.
 
     Without this, a contract would hold when the command fails for a reason
-    nobody stated, or prints findings in a layout ``parse_diagnostics`` does not
-    know.
+    nobody stated, or prints findings or its summary in a layout this module does
+    not know.
     """
     failed: list[str] = []
     read = {
         severity: sum(got.severity == severity for got in outcome.diagnostics)
         for severity in ("error", "warning")
     }
-    counts = parse_counts(outcome.stdout, outcome.stderr) or {}
+    counts = parse_counts(outcome.stdout, outcome.stderr)
+    if counts is None:
+        counts = {}
+        # Only a refused program may lack the summary: a syntax error comes before
+        # it. An accepted one without it may have findings nobody can count.
+        if outcome.exit_status == 0:
+            printed = outcome.stdout + outcome.stderr
+            shown = (
+                f"; it was:\n{_indented(printed)}" if printed else ", which was empty"
+            )
+            failed.append(
+                "the checker ended with status 0, but the summary of `c4 check` could "
+                f"not be read from its output{shown}"
+            )
     for severity, count in counts.items():
         if count != read[severity]:
             failed.append(
