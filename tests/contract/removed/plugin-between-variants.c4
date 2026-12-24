@@ -1,0 +1,12 @@
+# A line that names a removed plugin is an error also where no statement can stand.
+#: row C1
+#: check
+data Event {
+    Started(name: str)
+    lang use prom
+    Stopped(name: str)
+}
+print("ran")
+#: exit 2
+#: error 6 the `prom` plugin was removed in cobra4 1.0
+#: stderr-has help: See docs/migration-1.0.md.

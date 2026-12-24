@@ -63,15 +63,18 @@ def _expand(
     """Blank the ``lang use`` lines and let each plugin rewrite the source.
 
     A blank line takes the place of a directive, to preserve line numbers. The
-    directives of the plugins named in ``keep`` stay as they are.
+    directives of the plugins named in ``keep`` stay, with plain spaces: this
+    module accepts more kinds of blanks than the language does.
     """
     cleaned = []
     for line in lines:
         directive = _LANG_USE_RE.match(line.rstrip("\n"))
-        if directive and directive.group(1) not in keep:
-            cleaned.append("\n")
-        else:
+        if directive is None:
             cleaned.append(line)
+        elif directive.group(1) in keep:
+            cleaned.append(re.sub(r"\s", " ", directive.group()) + "\n")
+        else:
+            cleaned.append("\n")
     text = "".join(cleaned)
     for plugin in plugins:
         text = plugin.transform_source(text)
@@ -105,7 +108,8 @@ def preprocess(source: str) -> PreprocessResult:
     transformed = _expand(lines, plugins)
     # Below the first statement a directive is blanked without a look at its name.
     # One for a removed plugin stays, and the parser reports it at its line. It is
-    # still blanked where the line is only a part of a string.
+    # still blanked where the line is only a part of a string, and where the parser
+    # stops at a mistake above it, which is then the error.
     if any(name in source for name in removed.PLUGINS):
         kept = _expand(lines, plugins, keep=removed.PLUGINS)
         if kept != transformed and uses_removed_plugin(kept):

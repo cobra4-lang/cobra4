@@ -1102,29 +1102,62 @@ def _has_follower(
     )
 
 
-def _candidates(source: str) -> dict[int, removed.Removal]:
+@dataclass(frozen=True)
+class _Candidate:
+    """Tokens that look like a removed form."""
+
+    word: Token  # The token the form starts at.
+    second: Token  # The one after it.
+    removal: removed.Removal
+    starts_line: bool  # No other token stands before it on its line.
+    is_directive: bool  # A `lang use NAME` with a line of its own.
+
+
+def _is_directive(source: str, lang: Token, name: str) -> bool:
+    """Tell whether ``lang use name`` has a line of its own.
+
+    The plugin loader blanks exactly these lines, whatever stands around them.
+    """
+    start = source.rfind("\n", 0, lang.start_pos) + 1
+    end = source.find("\n", start)
+    line = source[start:] if end < 0 else source[start:end]
+    return line.split() == ["lang", "use", name]
+
+
+def _candidates(source: str) -> dict[int, _Candidate]:
     """Return what looks like a removed form, by the position it starts at.
 
-    Only the tokens of the form itself are looked at. Whether a statement can
-    begin there is for the grammar to say.
+    Only the tokens of the form itself are looked at. Whether they are that form
+    in the place where they stand is for ``_removed_forms`` to say.
     """
-    found: dict[int, removed.Removal] = {}
+    found: dict[int, _Candidate] = {}
     tokens = _readable_tokens(source)
-    for at, token in enumerate(tokens):
+    for at, token in enumerate(tokens[:-1]):
+        after = tokens[at + 1]
         removal: Optional[removed.Removal] = None
+        is_directive = False
         if token in removed.STATEMENTS:
             statement = removed.STATEMENTS[token]
             if _has_follower(source, tokens, at, statement):
                 removal = statement.removal
-        elif at + 1 < len(tokens) and _on_one_line(source, token, tokens[at + 1]):
-            after = tokens[at + 1]
+        elif _on_one_line(source, token, after):
             if token.type == "USE" and after.type == "STRING":
                 removal = removed.USE_PATH
             elif token == "lang" and after.type == "USE" and at + 2 < len(tokens):
-                if _on_one_line(source, after, tokens[at + 2]):
-                    removal = removed.PLUGINS.get(tokens[at + 2])
+                name = tokens[at + 2]
+                if _on_one_line(source, after, name):
+                    removal = removed.PLUGINS.get(name)
+                    is_directive = _is_directive(source, token, name)
         if removal is not None:
-            found[token.start_pos] = removal
+            # Outside brackets the line end before the word is a token of its own.
+            starts_line = (
+                at == 0
+                or tokens[at - 1].type == "_NL"
+                or not _on_one_line(source, tokens[at - 1], token)
+            )
+            found[token.start_pos] = _Candidate(
+                token, after, removal, starts_line, is_directive
+            )
     return found
 
 
@@ -1134,37 +1167,57 @@ def _removed_forms(source: str) -> Iterator[tuple[Token, removed.Removal]]:
     Each comes with the token it starts at, in the order of the text. Working on
     tokens means that strings and comments never count.
 
-    The program is parsed again, token by token, up to the last candidate. A
-    statement can begin exactly where the grammar accepts ``pass``, so nothing
-    here depends on what the statement before it ends with. A candidate behind a
-    syntax error is never reached: the mistake above it is reported first.
+    The program is parsed again, token by token, up to the last candidate:
+
+    - A directive counts wherever it stands. The loader would blank it also in the
+      middle of a list or of a ``data`` body, and then nobody would report it.
+    - Any other form counts where a statement can begin, which is where the
+      grammar accepts ``pass``.
+    - A form at the start of a line also counts when the parser stops in it,
+      because it explains the failure.
+
+    A candidate behind a syntax error is never reached: the mistake above it is
+    reported first.
     """
     candidates = _candidates(source)
     if not candidates:
         return
+    last = max(candidates.values(), key=lambda form: form.second.start_pos)
     parsing = get_parser().parse_interactive(source)
     before: Optional[Token] = None
     try:
         # Each token comes before the parser has taken it.
         for token in parsing.iter_parse():
-            removal = candidates.pop(token.start_pos, None)
-            if removal is not None and "PASS" in parsing.accepts():
+            if token.start_pos > last.second.start_pos:
+                return
+            form = candidates.get(token.start_pos)
+            if form is not None:
                 is_value = (
                     before is not None
                     and before.type in _OPTIONAL_VALUE
                     and _on_one_line(source, before, token)
                 )
-                if not is_value:
-                    yield token, removal
-            if not candidates:
-                return
+                if form.is_directive or ("PASS" in parsing.accepts() and not is_value):
+                    del candidates[token.start_pos]
+                    yield token, form.removal
             before = token
-    except UnexpectedInput:
-        return
+    except UnexpectedInput as error:
+        # The lexer may refuse the first word itself, before it becomes a token.
+        for form in candidates.values():
+            stopped_in_it = error.pos_in_stream in (
+                form.word.start_pos,
+                form.second.start_pos,
+            )
+            if stopped_in_it and form.starts_line:
+                yield form.word, form.removal
 
 
 def uses_removed_plugin(source: str) -> bool:
-    """Tell whether the code of ``source`` has a ``lang use`` of a removed plugin."""
+    """Tell whether the code of ``source`` has a ``lang use`` of a removed plugin.
+
+    The loader blanks the line after a "no". So a "no" must mean that the line is
+    text in a string, or that the parser stops at a mistake above it.
+    """
     plugins = removed.PLUGINS.values()
     return any(removal in plugins for _token, removal in _removed_forms(source))
 

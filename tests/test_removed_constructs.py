@@ -341,6 +341,24 @@ def test_a_statement_may_continue_on_the_next_line() -> None:
     assert resolve(parse(source)).errors == []
 
 
+@pytest.mark.parametrize("statement", ["deploy api to target", "resource x = y { }"])
+@pytest.mark.parametrize(
+    "place",
+    ["data", "workflow", "match-before-a-case", "match-after-a-case"]
+    + ["after-a-decorator"],
+)
+def test_statement_is_named_where_none_can_stand(place: str, statement: str) -> None:
+    """The parser stops in the statement, which explains it best."""
+    error = _syntax_error(LINES[place].replace("LINE", statement))
+    assert f"the `{statement.split()[0]}` " in error.message
+    assert error.column == 1
+
+
+def test_a_missing_comma_is_not_called_a_removed_block() -> None:
+    """In the middle of a line the words are more likely ordinary names."""
+    assert "removed" not in _syntax_error("connect(resource port = 1)\n").message
+
+
 def test_an_earlier_syntax_error_comes_first() -> None:
     """A removed form further down does not hide a mistake above it."""
     error = _syntax_error("x = )\ndeploy api to target\n")
@@ -376,6 +394,93 @@ def test_removed_plugin_is_named_above_and_below_the_first_statement(name: str) 
     assert last.startswith("help: ") and last.endswith(GUIDE)
     error = _syntax_error(f"x = 1\nlang use {name}\n")
     assert (error.message, error.line) == (sentence, 2)
+
+
+# Places for a line of its own in a program that is correct without the line. The
+# loader blanks a directive in all of them, so nobody else would notice it.
+LINES = {
+    "data": "data E {\n    A(x: int)\nLINE\n    B(y: int)\n}\n",
+    "data-first": "data E {\nLINE\n    A(x: int)\n}\n",
+    "workflow": "workflow w {\nLINE\n    a = task print(1)\n}\n",
+    "workflow-last": "workflow w {\n    a = task print(1)\nLINE\n}\n",
+    "match-before-a-case": "match 1 {\nLINE\n    case 1 { pass }\n}\n",
+    "match-after-a-case": "match 1 {\n    case 1 { pass }\nLINE\n}\n",
+    "dict-first": 'd = {\nLINE\n    "a": 1,\n}\n',
+    "dict-later": 'd = {\n    "a": 1,\nLINE\n    "b": 2\n}\n',
+    "list-after-a-comma": "xs = [\n    1,\nLINE\n    2\n]\n",
+    "list-after-a-value": "xs = [\n    1\nLINE\n]\n",
+    "arguments": "print(\nLINE\n    1\n)\n",
+    "parameters": "fn f(\nLINE\n    a\n) = a\n",
+    "after-a-decorator": "@smart\nLINE\nfn f(x) = x\n",
+    "after-an-operator": "x = (1 +\nLINE\n    2)\n",
+    "after-an-attribute-dot": "use sys\nx = (sys.\nLINE\n    argv)\n",
+    "between-branches": "if True { pass }\nLINE\nprint(1)\n",
+    "sandbox": "sandbox [log] {\n    x = None\nLINE\n}\n",
+    "after-return": "fn f() {\n    return\nLINE\n}\n",
+    "class": "class A {\nLINE\n    x = 1\n}\n",
+}
+_places = pytest.mark.parametrize("place", LINES.values(), ids=LINES)
+
+
+@_places
+def test_directive_of_a_removed_plugin_is_never_blanked(c4, place: str) -> None:
+    """Every line the loader takes for a directive is looked at first."""
+    source = place.replace("LINE", "    lang use prom")
+    for command in ("check", "run"):
+        status, printed = c4(command, source)
+        assert status == 2
+        assert SYNTAX["plugin"][2] in printed
+        assert GUIDE in printed
+    error = _syntax_error(source)
+    line = source[: source.index("lang use")].count("\n") + 1
+    assert (error.line, error.column) == (line, 5)
+
+
+@_places
+def test_directive_of_a_kept_plugin_works_in_every_place(c4, place: str) -> None:
+    """`lang use sql` is allowed wherever it was: the line is only blanked."""
+    for line in ("    lang use sql", "", "    # lang use prom"):
+        status, printed = c4("check", "x = 1\n" + place.replace("LINE", line))
+        assert (status, "removed" in printed) == (0, False), printed
+
+
+@_places
+def test_directive_inside_a_string_is_text(place: str) -> None:
+    """A string over several lines may hold such a line next to any place."""
+    text = '\ns = """\nlang use prom\n"""\n'
+    source = place.replace("LINE", "") + text
+    assert _errors(preprocess(source).source) == []
+
+
+def test_directive_in_a_string_does_not_hide_a_real_one() -> None:
+    """Only the line that is code is reported."""
+    source = 's = """\nlang use yaml\n"""\nxs = [\nlang use prom\n]\n'
+    error = _syntax_error(source)
+    assert "'prom'" in error.message
+    assert error.line == 5
+
+
+@pytest.mark.parametrize("blank", ["\t", "\u00a0", "\u3000"])
+def test_directive_may_have_any_kind_of_blank(blank: str) -> None:
+    """The loader takes these lines for directives, so they are looked at too."""
+    source = f"x = 1\n{blank}lang{blank}use{blank}prom{blank}\n"
+    error = _syntax_error(source)
+    assert "'prom'" in error.message
+    assert (error.line, error.column) == (2, 2)
+
+
+def test_directive_after_a_continued_line_is_found() -> None:
+    """A backslash joins the lines for the grammar, but not for the loader."""
+    for start in ("y = \\\n", "fn f() {\n    return \\\n"):
+        end = "}\n" if "{" in start else ""
+        error = _syntax_error("lang = 1\n" + start + "lang use prom\n" + end)
+        assert "'prom'" in error.message
+
+
+def test_lang_as_a_value_before_a_use_is_legal() -> None:
+    """On a line with other code this is no directive, but two statements."""
+    source = "lang = 1\ny = lang use yaml\nprint(y)\n"
+    assert _errors(preprocess(source).source) == []
 
 
 def test_removed_plugin_is_found_below_a_block_of_sql() -> None:
