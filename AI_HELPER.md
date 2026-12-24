@@ -1250,7 +1250,8 @@ batte ogni documento. Mappa:
 Esegui il test suite per validare ogni cambiamento:
 
 ```bash
-python -m pytest                           # 513 passing (+ 2 skipped)
+pip install -e ".[dev,yaml,sql]"           # i test usano anche pyyaml e sqlalchemy
+python -m pytest                           # tutti i test devono passare
 python -m pytest tests/test_review_fixes.py  # regression sui fix critici
 ```
 

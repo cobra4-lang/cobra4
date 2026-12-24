@@ -35,7 +35,7 @@ AI_HELPER.md           # spec for AI assistants writing cobra4 — keep accurate
 git clone https://github.com/cobra4-lang/cobra4.git
 cd cobra4
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,yaml]"
+pip install -e ".[dev,yaml,sql]"
 pytest -q                       # must be green
 ```
 

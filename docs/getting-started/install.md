@@ -78,6 +78,6 @@ diagnostics / hover / completion / signature help, and registers
 ```bash
 git clone https://github.com/cobra4-lang/cobra4.git
 cd cobra4
-pip install -e ".[dev]"
+pip install -e ".[dev,yaml,sql]"
 pytest -q          # run the test suite
 ```
