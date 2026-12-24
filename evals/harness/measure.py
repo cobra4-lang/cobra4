@@ -21,17 +21,33 @@ _LAYOUT = {
     tokenize.ENDMARKER,
 }
 
-# Counts the tokens of the file named by its argument with the lexer of the
-# checkout. Exit status 3 means that the file does not lex; any other failure,
-# such as a grammar that cannot be loaded, is a problem of the checkout.
+# Counts the tokens of the file named by its first argument with the lexer of the
+# checkout named by its second one. Exit status 3 means that the file does not
+# lex; any other failure, such as a grammar that cannot be loaded, is a problem
+# of the checkout. Status 4 is one of these: a module of cobra4 came from outside
+# the checkout. The order of the module search does not rule that out, because
+# the search goes on to an installed cobra4 for a module the checkout lacks. So
+# the files are compared, and before either answer, since both are the lexer's.
 _COUNT_COBRA4 = """\
 import sys
+from pathlib import Path
 from cobra4.lexer import tokenize
 from lark.exceptions import UnexpectedCharacters
 source = open(sys.argv[1], encoding="utf-8").read()
 try:
-    tokens = tokenize(source)
+    tokens = list(tokenize(source))
 except UnexpectedCharacters:
+    tokens = None
+home = Path(sys.argv[2]).resolve()
+for name, module in sorted(sys.modules.items()):
+    file = getattr(module, "__file__", None)
+    if file is None or name.partition(".")[0] != "cobra4":
+        continue
+    file = Path(file).resolve()
+    if not file.is_relative_to(home):
+        print(f"{name} comes from {file}, outside the checkout {home}", file=sys.stderr)
+        sys.exit(4)
+if tokens is None:
     sys.exit(3)
 print(sum(token.type not in ("_NL", "NEWLINE") for token in tokens))
 """
@@ -68,15 +84,20 @@ def _python_tokens(source: str) -> int | None:
 
 
 def _cobra4_tokens(path: Path) -> int | None:
-    """Count the tokens of cobra4 source with the checkout under test."""
+    """Count the tokens of cobra4 source with the checkout under test.
+
+    ``None`` means that the lexer of the checkout refuses the source. Raise
+    ``RuntimeError`` when that lexer cannot be used, or another one answered.
+    """
     home = c4_home()
     if home is None:
         return None
     done = subprocess.run(
-        [python_exe(), "-c", _COUNT_COBRA4, str(path.resolve())],
+        [python_exe(), "-c", _COUNT_COBRA4, str(path.resolve()), str(home)],
         # With -c the current directory is searched first for modules.
         cwd=home,
-        env={**os.environ, "PYTHONPATH": str(home)},
+        # The paths in an error message are read back as UTF-8 below.
+        env={**os.environ, "PYTHONPATH": str(home), "PYTHONIOENCODING": "utf-8"},
         capture_output=True,
         encoding="utf-8",
         errors="replace",

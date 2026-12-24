@@ -41,6 +41,41 @@ def test_measure_cobra4_uses_the_lexer_of_the_checkout(
         measure(f, "cobra4")
 
 
+@pytest.mark.parametrize(
+    "body",
+    ["return []", 'raise UnexpectedCharacters("`", 0, 1, 1)'],
+    ids=["counts", "does not lex"],
+)
+def test_lexer_from_outside_the_checkout_is_refused(tmp_path, monkeypatch, body):
+    """Neither a count nor a refusal by another lexer is an answer.
+
+    The package of the checkout itself leads outside, so this does not depend
+    on whether another cobra4 is installed.
+    """
+    checkout, outside = tmp_path / "checkout", tmp_path / "outside"
+    (checkout / "cobra4").mkdir(parents=True)
+    outside.mkdir()
+    (checkout / "cobra4" / "__init__.py").write_text(
+        f"__path__.append({str(outside)!r})\n", encoding="utf-8"
+    )
+    lexer = outside / "lexer.py"
+    lexer.write_text(
+        "from lark.exceptions import UnexpectedCharacters\n\n\n"
+        f"def tokenize(source):\n    {body}\n",
+        encoding="utf-8",
+    )
+    f = tmp_path / "solution.c4"
+    f.write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setenv("EXAM_C4_HOME", str(checkout))
+    with pytest.raises(RuntimeError, match="EXAM_C4_HOME") as caught:
+        measure(f, "cobra4")
+    # The message is that line alone: the module, its file and the checkout.
+    assert str(caught.value).splitlines() == [
+        "cannot use the lexer of EXAM_C4_HOME: cobra4.lexer comes from "
+        f"{lexer.resolve()}, outside the checkout {checkout.resolve()}"
+    ]
+
+
 def test_broken_lexer_is_not_a_bad_solution(tmp_path, monkeypatch, cobra4_export):
     home = tmp_path / "home"
     shutil.copytree(cobra4_export, home)
