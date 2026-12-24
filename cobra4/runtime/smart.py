@@ -216,10 +216,10 @@ class SmartFn:
 
         Examples::
 
-            read.register(scheme="s3", ext="csv", fn=load_s3_csv)
+            read.register(type=str, scheme="ftp", ext="csv", fn=load_ftp_csv)
 
-            @save.register(type=DataFrame)
-            def _(df, target): ...
+            @read.register(type=str, scheme="file", ext="toml")
+            def _(target): ...
         """
 
         def _do_register(handler_fn: Callable[..., Any]) -> Callable[..., Any]:

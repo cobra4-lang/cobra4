@@ -2,7 +2,7 @@
 
 The static effect system (``fn f() with [http]``) catches mistakes at
 ``c4 check`` time. The runtime sandbox catches them at runtime — useful
-when the call chain crosses untrusted plugin code, or when a third
+when the call chain crosses code you do not trust, or when a third
 party can inject code through ``use`` / dynamic dispatch that the
 static checker can't see.
 

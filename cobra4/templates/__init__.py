@@ -13,9 +13,10 @@ from __future__ import annotations
 
 
 def _common(project_name: str) -> dict[str, str]:
-    """Files shared across every template — `cobra4.toml`, `.gitignore`,
-    a basic README. The only difference between templates is the
-    `[project]` name."""
+    """Return the files that are the same in every template: `.gitignore`.
+
+    Each template adds its own `cobra4.toml` and README.
+    """
     return {
         ".gitignore": (
             "# Python\n"

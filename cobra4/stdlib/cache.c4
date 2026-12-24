@@ -108,7 +108,7 @@ fn ttl(seconds, maxsize=1024) {
 
     Best for HTTP responses, DNS lookups, slow API calls. Concurrent calls
     with the same key may both execute (no single-flight) — keep the
-    simplicity, add Redis if you need it.
+    simplicity, use a cache server if you need it.
 
     Usage:
         @cache.ttl(seconds=60)

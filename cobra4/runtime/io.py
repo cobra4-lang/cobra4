@@ -1,8 +1,8 @@
 """IO runtime: ``read`` and ``save`` as smart-dispatch functions.
 
 Format and source are inferred from URI scheme + extension. Handlers are
-registered at import time; libraries (or user cobra4 code) can register
-more by calling ``read.register(...)`` / ``save.register(...)``.
+registered at import time; libraries (or user cobra4 code) can teach ``read``
+more sources and formats with ``read.register(...)``.
 
 Supported targets:
 

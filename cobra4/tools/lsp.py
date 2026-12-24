@@ -958,7 +958,7 @@ class _Server:
         "queue": (
             "queue(name: str) -> EventSource",
             [{"label": "name"}],
-            "Backend via `COBRA4_QUEUE_BACKEND` (memory/file/sqs/redis).",
+            "Backend via `COBRA4_QUEUE_BACKEND` (memory/file).",
         ),
     }
 
