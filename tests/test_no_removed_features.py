@@ -356,6 +356,8 @@ MORE_FORMS = (
     "`[deps]` in the project file",
     "the `Host` class",
     "fn check(h: Host) = h",
+    "fn first(names) -> Host { }",
+    "the [lang] table of the project file",
     "from cobra4.runtime import Host",
     "the `deploy` statement",
     "`deploy` is a dry run by default",
