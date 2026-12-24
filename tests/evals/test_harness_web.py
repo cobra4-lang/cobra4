@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import random
 import socket
 import threading
 import time
@@ -197,14 +198,16 @@ def test_handler_that_does_not_return_is_a_defect(monkeypatch):
         release.set()
 
 
-def stand_in_binds(monkeypatch, failures=0):
+def stand_in_binds(monkeypatch, failures=0, served=0):
     """Replace the sockets of the module; return the addresses asked for.
 
-    The first ``failures`` binds raise ``OSError``, every later one works. For
+    The first ``failures`` binds raise ``OSError``, every later one works. The
+    first ``served`` connection tests find a server, every later one none. For
     port 0 the stand-in answers as a system that offers closed numbers again:
     400 numbers, over and over. The module starts with no port given.
     """
     asked = []
+    tried = []
     offers = itertools.cycle(range(40000, 40400))
 
     def create_server(address):
@@ -220,7 +223,13 @@ def stand_in_binds(monkeypatch, failures=0):
         )
         return server
 
-    # Only the module under test sees the stand-in.
+    def listening(port):
+        """Stand in for the test that connects to the port."""
+        tried.append(port)
+        return len(tried) <= served
+
+    # Only the module under test sees the stand-ins.
+    monkeypatch.setattr(web, "_listening", listening, raising=False)
     stand_in = SimpleNamespace(create_server=create_server)
     monkeypatch.setattr(web, "socket", stand_in)
     monkeypatch.setattr(web, "_given_ports", set())
@@ -242,6 +251,38 @@ def test_free_port_skips_a_candidate_that_cannot_be_bound(monkeypatch):
     asked = stand_in_binds(monkeypatch, failures=3)
     port = free_port()
     assert len(asked) == 4 and port == asked[3][1]
+
+
+def test_free_port_skips_a_candidate_that_is_already_served(monkeypatch):
+    """A bind can work beside a server, so an answered port is not returned."""
+    asked = stand_in_binds(monkeypatch, served=1)
+    port = free_port()
+    assert len(asked) == 2 and port == asked[1][1] != asked[0][1]
+
+
+def test_free_port_gives_up_when_every_candidate_is_served(monkeypatch):
+    """Served ports count towards the limit, and the error says what failed."""
+    asked = stand_in_binds(monkeypatch, served=10**6)
+    with pytest.raises(RuntimeError, match="accepts connections") as raised:
+        free_port()
+    assert len(asked) == web._PORT_ATTEMPTS
+    assert isinstance(raised.value.__cause__, OSError)
+
+
+def test_free_port_passes_over_a_port_with_a_real_listener(monkeypatch):
+    """A number that a real server holds is not returned, even when first."""
+    taken = free_port()
+
+    def choose(unused):
+        """Choose the taken number as long as it is a candidate."""
+        return taken if taken in unused else random.choice(unused)
+
+    # The number has to be a candidate again, and then the first one.
+    monkeypatch.setattr(web, "_given_ports", set())
+    monkeypatch.setattr(web, "_port_order", SimpleNamespace(choice=choose))
+    with socket.create_server(("127.0.0.1", taken)):
+        assert free_port() != taken
+    assert taken in web._given_ports
 
 
 def test_free_port_never_returns_a_port_twice(monkeypatch):

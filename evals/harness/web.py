@@ -18,8 +18,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, BinaryIO
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
+from evals.harness.solution import _listening
+
 # The range that free_port chooses from, both ends included. It lies below the
-# ranges from which systems make their own choices (from 32768 or from 49152).
+# default ranges from which systems make their own choices (from 32768 or from
+# 49152). A machine can be configured otherwise; the system may then give the
+# number to another socket in the moment before the program binds it.
 _FIRST_PORT = 20000
 _LAST_PORT = 32767
 
@@ -62,22 +66,30 @@ def free_port() -> int:
     choose: it may offer again a number it gave a moment ago, or one it gave
     long ago that is free since, and this function cannot tell these apart.
 
-    Raise ``RuntimeError`` when no candidate can be bound or the range is used
-    up.
+    A port is returned when it can be bound and nothing accepts a connection to
+    it. The second test is needed because a bind on loopback can work beside a
+    server that listens on all addresses.
+
+    Raise ``RuntimeError`` when no candidate is usable or the range is used up.
     """
     last_error = None
     for _ in range(_PORT_ATTEMPTS):
         port = _take_candidate()
-        # Bound outside the lock: no other caller can test the same number.
+        # Tested outside the lock: no other caller can test the same number.
         try:
             with socket.create_server(("127.0.0.1", port)):
-                return port
+                pass
         except OSError as error:
             # Taken by someone else or reserved by the system: try another.
             last_error = error
+            continue
+        # Asked after the socket above is closed, or it would answer itself.
+        if not _listening(port):
+            return port
+        last_error = OSError(f"something already accepts connections on port {port}")
     raise RuntimeError(
         f"no usable port from {_FIRST_PORT} to {_LAST_PORT}: {_PORT_ATTEMPTS} "
-        f"candidates could not be bound, the last one with: {last_error}"
+        f"candidates could not be used, the last one with: {last_error}"
     ) from last_error
 
 
