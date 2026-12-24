@@ -32,6 +32,9 @@ its command line cannot be loaded, as when a dependency is missing. With
 outside the repository. pytest knows this option only when `tests/contract` is
 named on the command line.
 
+The program does not see the caller's `COBRA4_*` variables, and its requests to
+other machines fail. A setting it needs is stated with `#: env`.
+
 ## Format
 
 A contract is a UTF-8 file `<area>/<name>.c4` and a complete cobra4 program.

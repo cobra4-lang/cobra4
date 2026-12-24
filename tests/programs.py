@@ -60,19 +60,27 @@ class Ended:
     output: str
 
 
-def _environment(extra: dict[str, str]) -> dict[str, str]:
+def clean_environment() -> dict[str, str]:
     """Return the caller's environment, without what would change a program.
 
     A setting for cobra4, such as a database, belongs to the developer's own
-    programs. Only the ones in ``extra`` count here.
+    programs. Requests to another machine go to a proxy that is not there.
     """
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("COBRA4_")}
     # Port 1 of this machine: a connection to it is refused.
     nowhere = f"http://{LOOPBACK}:1"
-    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
-        env[name] = env[name.lower()] = nowhere
-    env["NO_PROXY"] = env["no_proxy"] = LOOPBACK
-    return {**env, "COBRA4_HTTP_BIND": LOOPBACK, **extra}
+    proxies = dict.fromkeys(("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"), nowhere)
+    for name, value in {**proxies, "NO_PROXY": LOOPBACK}.items():
+        env[name] = value
+        if os.name != "nt":
+            # Windows ignores the case: there, both would be one variable.
+            env[name.lower()] = value
+    return env
+
+
+def _environment(extra: dict[str, str]) -> dict[str, str]:
+    """Return a clean environment with the settings of ``extra``."""
+    return {**clean_environment(), "COBRA4_HTTP_BIND": LOOPBACK, **extra}
 
 
 def _python(arguments: tuple[str, ...], cwd: Path, env: dict[str, str]) -> Ended:

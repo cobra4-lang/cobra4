@@ -21,6 +21,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from tests.programs import clean_environment
+
 DEFAULT_TIMEOUT = 20.0
 
 # A directive is "#:", one space, its name and, after one more space, its value.
@@ -433,8 +435,11 @@ def _command(contract: Contract) -> list[str]:
 
 
 def _environment(extra: dict[str, str]) -> dict[str, str]:
-    """Return the caller's environment with fixed output settings and ``extra``."""
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1"}
+    """Return a clean environment with fixed output settings and ``extra``.
+
+    PYTHONPATH is the caller's: it decides which cobra4 the contracts test.
+    """
+    env = {**clean_environment(), "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1"}
     for name, value in extra.items():
         # Windows ignores the case of these names and os.environ holds them in
         # capitals; a second spelling would leave it open which one wins.

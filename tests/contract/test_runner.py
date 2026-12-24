@@ -23,6 +23,8 @@ from tests.contract.runner import (
     run_contract,
 )
 
+CONTRACTS = Path(__file__).resolve().parent
+
 
 def write_contract(folder: Path, text: str, name: str = "sample.c4") -> Path:
     """Write a contract file below ``folder`` and return its path."""
@@ -365,6 +367,28 @@ use os
 use sys
 print("però")
 print(os.environ["WORD"], sys.stdin.read().strip(), read("città.txt").strip())
+"""
+    assert sentences_for(tmp_path, text) == []
+
+
+def test_the_settings_of_the_caller_do_not_reach_the_program(tmp_path, monkeypatch):
+    """A developer's own backend for secrets must not fail a contract."""
+    monkeypatch.setenv("COBRA4_SECRETS_BACKEND", "file")
+    contract = parse_contract(CONTRACTS / "core" / "secret-from-environment.c4")
+    assert run_contract(contract, tmp_path) == []
+
+
+def test_the_program_cannot_reach_another_machine(tmp_path, monkeypatch):
+    """Requests go to a local port where nobody answers, not to the network."""
+    for name in ("HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(name, "*")
+    # ".invalid" exists nowhere, so the test is offline even when this breaks.
+    text = """\
+#: row O1
+#: exit 1
+#: stderr-has 127.0.0.1
+#: stderr-has port=1)
+read("http://cobra4.invalid/x.json")
 """
     assert sentences_for(tmp_path, text) == []
 

@@ -77,8 +77,9 @@ def copy_suite(root: Path, contracts: dict[str, str]) -> Path:
         encoding="utf-8",
     )
     (suite.parent / "__init__.py").write_text("", encoding="utf-8")
-    for name in ("__init__.py", "conftest.py", "runner.py"):
-        source = Path(__file__).with_name(name).read_text(encoding="utf-8")
+    # The runner takes the environment of a program from tests/programs.py.
+    for name in ("__init__.py", "conftest.py", "runner.py", "../programs.py"):
+        source = (Path(__file__).parent / name).read_text(encoding="utf-8")
         (suite / name).write_text(source, encoding="utf-8")
     for name, text in contracts.items():
         (suite / name).parent.mkdir(parents=True, exist_ok=True)
