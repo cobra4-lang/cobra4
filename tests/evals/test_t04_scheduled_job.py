@@ -1,5 +1,6 @@
 """The checker of t04_scheduled_job accepts the reference, rejects wrong ones."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -7,6 +8,16 @@ import pytest
 from evals.harness.testing import check_python_source, reference_source
 
 ID = "t04_scheduled_job"
+
+# What the checker says of a program that opens the sensor file once and keeps
+# it. Windows does not let anyone replace an open file, so there the change
+# itself is refused. Elsewhere it succeeds, and the program never sees it: what
+# it holds open is the old file.
+KEPT_OPEN = (
+    "the program keeps it open"
+    if os.name == "nt"
+    else "no line with -4 within 4 seconds after sensor.txt was set to '-4'"
+)
 
 # name: (fragment of the reference, wrong replacement, word in the failures)
 VARIANTS = {
@@ -144,7 +155,7 @@ VARIANTS = {
     "keeps_the_sensor_file_open": (
         'Path("sensor.txt").read_text(encoding="utf-8")',
         'globals().setdefault("kept", open("sensor.txt")).read()',
-        "the program keeps it open",
+        KEPT_OPEN,
     ),
     "reads_too_often": (
         "READING_PERIOD = 1.0",
