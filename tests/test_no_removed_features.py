@@ -83,9 +83,9 @@ VOCABULARY = {
         "to = 1\nresource = 2\ndeploy = 3\nprint(to + resource + deploy)",
     ),
     "deploy in a list of features": Word(
-        # Side by side on one line, or after a comma: a line of code that begins
-        # with a variable of this name is not a list.
-        r"\b(?:secrets|serve|time)`?(?:,\s*|[^\S\n]+)`?deploy\b(?!\s*=)(?! \w+ to)",
+        # Without a comma, an assignment to a variable of this name is no list.
+        r"\b(?:secrets|serve|time)`?(?:,\s*`?deploy\b|\s+`?deploy\b(?!\s*=))"
+        r"(?! \w+ to)",
         "runtime/  # smart, io, concurrency, secrets, deploy, http, queues",
         "uses: actions/deploy-pages@v4",
     ),
@@ -180,9 +180,9 @@ VOCABULARY = {
         "a prompt, a promise and a metric",
     ),
     "removed plugin": Word(
-        # ``yaml`` is also an extra, so beside ``sql`` it counts only in a list
-        # of plugins.
-        r"(?m)\blang use (?:regex|yaml)\b|\bsql`?(?:,| /) `?regex\b"
+        # ``yaml`` is also an extra: "`sql`, `yaml` and `dev`" lists the extras.
+        r"(?m)\blang use (?:regex|yaml)\b"
+        r"|\bsql`?(?:,| /) `?(?:regex|yaml)\b(?!`?,? and `?dev\b)"
         r"|\b[Pp]lugins?`?\s*[:(][^\n]*\byaml\b"
         r'''|"sql", "regex"|^\| `(?:regex|yaml)`|[=`]\s*re"''',
         "Language plugin (sql / regex / yaml / new)",
@@ -217,7 +217,7 @@ VOCABULARY = {
         "Lambda: an inline function, `N.Lambda` in the syntax tree",
     ),
     "queue service": Word(
-        r"(?i)\bsqs\w*|\bredis(?:queue)?\b|\bcobra4_redis_url\b",
+        r"(?i)\bsqs\w*|\bredis(?!play|trib)\w*|\bcobra4_redis_url\b",
         "Backend via `COBRA4_QUEUE_BACKEND` (memory/file/sqs/redis).",
         "Backend via `COBRA4_QUEUE_BACKEND` (memory/file).",
     ),
@@ -263,11 +263,10 @@ VOCABULARY = {
         "c4 studio --no-browser shows the source-map view",
     ),
     "removed project setting": Word(
-        # A table header stands alone on its line; in prose it is quoted or
-        # called a table. Elsewhere ``[lang]`` is a list or an index.
-        r"(?m)^\[(?:deps|groups|hosts|lang)\]\s*(?:#.*)?$|\[hosts\."
-        r"""|["'`]\[(?:deps|groups|hosts|lang)\]["'`]"""
-        r"|(?<!\w)\[(?:deps|groups|hosts|lang)\] (?:table|section)\b",
+        # After a name the brackets are an index. After "=" the two words that
+        # are common names of variables stand in a list.
+        r"(?<!\w)\[(?:deps|groups)\]|\[hosts\."
+        r"|(?<!\w)(?<!=)(?<!=\s)\[(?:hosts|lang)\]",
         '[deps]\nrequests = "2.31.0"',
         '[secrets]\nbackend = "file"\n# and in a program: names[lang]',
     ),
@@ -373,6 +372,21 @@ MORE_FORMS = (
     "from cobra4.plugins.builtin import sql, prom",
     "plugins: `sql`, `yaml`",
     "redis-server",
+    # A table of the project file: in a string of a program, indented, commented
+    # out, and without quotes in a sentence.
+    *(
+        form.format(table)
+        for table in ("[deps]", "[groups]", "[hosts]", "[lang]")
+        for form in (
+            "write_text('{}\\nsix = \"1.17.0\"\\n')",
+            "    {}",
+            "# {}",
+            "Manage runtime dependencies (cobra4.toml {})",
+        )
+    ),
+    "the `sql`, `yaml` plugins",
+    "RedisBackend(redis_url)",
+    "secrets\ndeploy",
 )
 
 # Text about kept things, or ordinary code, that shares words with the removed
