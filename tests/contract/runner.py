@@ -266,6 +266,10 @@ def _read_directives(path: Path, source: str) -> list[_Directive]:
             if line != "#|" and not line.startswith("#| "):
                 raise ContractError(f"{where}: '#|' needs one space before its text")
             current.block.append(line[3:])
+        elif line.lstrip().startswith(("#:", "#|")):
+            # Read as a comment, it would take back an expectation in silence.
+            reason = "a '#:' or '#|' line must start in column one"
+            raise ContractError(f"{where}: {reason}")
         else:
             current = None
     return found

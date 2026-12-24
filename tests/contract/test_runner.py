@@ -135,8 +135,8 @@ def test_windows_line_ends_and_byte_order_mark(tmp_path):
 
 
 def test_only_column_one_starts_a_directive(tmp_path):
-    """An indented or ordinary comment stays a comment."""
-    text = "#: row S3\n  #: nonsense\n# plain\nprint(1)  #: nonsense\n"
+    """An ordinary comment, indented or behind code, stays a comment."""
+    text = "#: row S3\n  # plain\n# plain\nprint(1)  #: nonsense\n"
     assert parse_contract(write_contract(tmp_path, text)).rows == ("S3",)
 
 
@@ -152,6 +152,9 @@ def test_only_column_one_starts_a_directive(tmp_path):
         ("#: row S3\n#| text\n", "does not follow"),
         ("#: row S3\n#: stdout\nprint(1)\n#| late\n", "does not follow"),
         ("#: row S3\n#: stdout\n#|text\n", "one space"),
+        ("#: row S3\nif True {\n    #: stdout\n}\n", "sample.c4:3: "),
+        ("#: row S3\n#: stdout\n\t#| 999\nprint(2)\n", "sample.c4:3: "),
+        ("#: row S3\n #:exit 1\n", "must start in column one"),
         ("#: row S3\n#: stdout text\n", "'#| '"),
         ("#: row S3\n#: stdin text\n", "'#| '"),
         ("#: row S3\n#: check now\n", "check"),

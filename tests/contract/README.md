@@ -41,8 +41,8 @@ The area is not `build`, `dist`, `node_modules` or `venv`, which pytest skips. A
 
 A line that starts with `#:` in column one is a directive. A line that starts
 with `#|` continues the directive right above it: `#|`, one space, the text; `#|`
-alone is an empty line. For cobra4 both are comments, so line numbers are the
-file's own. Directives may stand anywhere in the file.
+alone is an empty line. Indented, either of them is a mistake and not a comment. For
+cobra4 both are comments, so line numbers are the file's own. Directives may stand anywhere in the file.
 
 | Directive | Meaning |
 |---|---|
