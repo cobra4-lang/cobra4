@@ -1,4 +1,4 @@
-# Built-in language plugins
+# SQL blocks
 
 ## `sql`
 

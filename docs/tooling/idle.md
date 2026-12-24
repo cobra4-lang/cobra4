@@ -1,7 +1,6 @@
 # Cobra4 Studio
 
-`c4 studio` starts a local browser-based editor for Cobra4. `c4 idle`
-is kept as a compatibility alias.
+`c4 studio` starts a local browser-based editor for Cobra4.
 
 ```bash
 c4 studio
@@ -62,9 +61,8 @@ only on a network you trust.
 
 Studio uses the same compiler path as `c4 build` and `c4 run`. Its
 Python tab shows the generated Python for the current source, and the
-graph tab visualizes imports, functions, IO calls, HTTP handlers,
-schedules, events, workflow tasks, resources, and deploy targets found in
-the Cobra4 AST.
+graph tab visualizes imports, functions, IO calls, local commands, HTTP
+handlers, schedules, events, and workflow tasks found in the Cobra4 AST.
 
 The editor also provides Cobra4 syntax highlighting, LSP-powered
 completions, live lint diagnostics, signature help, hover metadata,

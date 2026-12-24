@@ -57,7 +57,7 @@ urls = read("./targets.txt")
 
 every 5 minutes {
     results = each url in urls in parallel(workers=10) { fetch(url) }
-    save(results, "s3://bucket/snapshots/{now()}.jsonl")
+    save(results, "./results.jsonl")
 }
 ```
 
@@ -78,5 +78,5 @@ program's runtime intent.
 1. **Readability first** — no esoteric operators (no `|>`), English keywords.
 2. **One line = one program** — cloud / distributed patterns are syntax.
 3. **General-purpose** — anything Python does, cobra4 does.
-4. **Extensible on two axes** — *libraries* extend the runtime,
-   *language plugins* (`lang use sql`) extend the parser/AST.
+4. **Extensible** — *libraries* extend the runtime, and `lang use sql`
+   adds SQL blocks to the syntax.

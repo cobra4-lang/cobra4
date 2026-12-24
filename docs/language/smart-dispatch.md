@@ -9,9 +9,9 @@ at the same priority raise `AmbiguousDispatch` (no silent fallback).
 
 | `SmartFn`                    | Dispatches on               | Example                            |
 |------------------------------|-----------------------------|------------------------------------|
-| `read(target)`               | URI scheme + ext + MIME     | `read("./x.json")`, `read("s3://b/k.csv")` |
-| `save(value, target)`        | target URI + ext            | `save(rows, "out.parquet")`        |
-| `run(cmd, host=h)`           | host (local vs remote)      | `run("uptime", host=h)`            |
+| `read(target)`               | URI scheme + ext + MIME     | `read("./x.json")`, `read("https://...")` |
+| `save(value, target)`        | target URI + ext            | `save(rows, "out.csv")`            |
+| `run(cmd)`                   | nothing: always local       | `run("uptime")`                    |
 
 ## Marking a user function smart
 
@@ -20,8 +20,8 @@ at the same priority raise `AmbiguousDispatch` (no silent fallback).
 fn process(target) { return target }   # default fallback
 
 # Add handlers
-process.register(fn=fn(x) = ... , type=str, scheme="s3")
-process.register(fn=fn(df) = ... , type=DataFrame)
+process.register(fn(t) = "feed {t}", type=str, scheme="ftp")
+process.register(fn(n) = n + 1, type=int)
 ```
 
 ## Extending a built-in

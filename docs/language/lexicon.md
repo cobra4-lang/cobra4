@@ -15,8 +15,8 @@ NAME: [A-Za-z_][A-Za-z0-9_]*
 if elif else while for each in not and or is True False None
 fn class return raise break continue pass
 match case try catch finally
-use as where every on event from to parallel
-serve deploy lang
+use as where every on event from parallel
+serve lang
 ```
 
 ## Comments

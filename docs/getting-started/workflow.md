@@ -19,7 +19,6 @@ Useful templates:
 | `http-service` | API handlers and `serve` workflows. |
 | `etl-pipeline` | `read` / transform / `save` data jobs. |
 | `daemon` | `every`, `on event from`, scheduler, and queue work. |
-| `agent` | LLM agent examples with a mock provider. |
 
 List templates with:
 
@@ -47,26 +46,23 @@ and generated Python/source-map view in one place.
 ## Inspect generated Python
 
 ```bash
-c4 build src/main.c4 -o build/main.py --source-map
+c4 build src/main.c4 -o build/main.py
 ```
 
 Studio shows the same generated Python interactively and highlights the
 mapping between Cobra4 source lines and generated Python lines.
 
-## Dependencies and plugins
+## Project file
 
-`cobra4.toml` is the project root signal. It can declare runtime
-dependencies, language plugins, secrets backend, and host inventory.
+`cobra4.toml` in the root of the project holds the name and the version of
+the project and can select the [secrets backend](../cloud/secrets.md).
 
 ```bash
-c4 deps add requests --version 2.31.0
-c4 deps install --venv
-c4 plugin list
 c4 doctor
 ```
 
-`c4 doctor` checks declared dependencies and configured language plugins,
-then reports missing optional extras as informational warnings.
+`c4 doctor` checks that the file can be read, names the tables in it that
+cobra4 ignores, and lists the optional extras that are installed or missing.
 
 ## Daemons and services
 
@@ -94,8 +90,8 @@ c4 check src/main.c4 --strict
 c4 test
 ```
 
-For libraries or deployment scripts, also build the generated Python:
+For libraries, also build the generated Python:
 
 ```bash
-c4 build src/main.c4 -o build/main.py --source-map
+c4 build src/main.c4 -o build/main.py
 ```

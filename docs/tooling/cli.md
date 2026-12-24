@@ -5,16 +5,13 @@ c4 run    FILE                # transpile + execute
 c4 build  FILE -o OUT.py      # transpile only
 c4 fmt    FILE [-w]           # canonical re-format from AST (-w writes)
 c4 check  FILE [--strict]     # lint + types + dispatch overlap (no exec)
-c4 doctor [--json] [--online] # local install + project health checks
+c4 doctor [--json]            # local install + project health checks
 c4 repl                       # multi-line REPL with completion + history
 c4 studio                     # Cobra4 Studio with generated Python + graph
-c4 idle                       # compatibility alias for c4 studio
 c4 lsp                        # language server on stdio
 c4 serve  FILE                # daemon: every / on event from / serve
 c4 test                       # discover & run tests/test_*.c4
 c4 doc    FILE [--html]       # extract docstrings + signatures
-c4 deps   add|list|remove|install [--venv]
-c4 plugin list|add NAME
 ```
 
 ## Studio
@@ -25,8 +22,7 @@ c4 studio [--host HOST] [--port PORT] [--no-browser] [--verbose] [--allow-remote
 
 `c4 studio` starts Cobra4 Studio in the current directory. If `--port` is
 omitted, Cobra4 asks the operating system for a free random local port to
-avoid conflicts with other development servers. Use `c4 idle` only as a
-compatibility alias.
+avoid conflicts with other development servers.
 
 The command prints a link with a secret that is new at every start; open
 that link, because Studio refuses requests without the secret.
@@ -67,18 +63,16 @@ problem. The language server returns no edits in that case.
 ```bash
 c4 doctor
 c4 doctor --json
-c4 doctor --online
 ```
 
 `c4 doctor` checks the local Python version, cobra4 version, CLI
 availability, compiler smoke path, stdlib import hook, nearby
-`cobra4.toml`, declared project dependencies, configured language
-plugins, and optional extras. Missing optional extras are informational;
-compiler, stdlib, or invalid project/plugin checks fail the command.
+`cobra4.toml`, and optional extras. A table of `cobra4.toml` that cobra4
+ignores is a warning, and missing optional extras are informational; a
+compiler or stdlib problem, or a `cobra4.toml` that is not valid TOML, fails
+the command.
 
-`--json` prints machine-readable output for CI or bug reports. `--online`
-also queries PyPI and warns when the local version is behind the latest
-published release.
+`--json` prints machine-readable output for CI or bug reports.
 
 ## `--watch`
 
@@ -94,6 +88,7 @@ published release.
 
 ## Configuration
 
-A project's `cobra4.toml` (top of repo) configures dependencies,
-language plugins, and the secrets backend. See
-[Secrets](../cloud/secrets.md) for the backends.
+A project's `cobra4.toml` (top of repo) holds the project's name and version
+in `[project]`, and `[secrets] backend` selects the secrets backend; see
+[Secrets](../cloud/secrets.md). Other tables are ignored, and `c4 doctor` names
+them.

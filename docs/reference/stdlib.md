@@ -28,5 +28,6 @@ way to learn cobra4 conventions.
 ## Caching
 
 First import transpiles `<mod>.c4` to Python and writes
-`__pycache__/<mod>.cobra4.pyc` keyed on source mtime + size. Edits
-trigger a single re-transpile; otherwise it's a single file read.
+`__pycache__/<mod>.cobra4.pyc`, keyed on the source's mtime + size and on a
+fingerprint of the compiler. An edit, or another version of cobra4 or Python,
+triggers a single re-transpile; otherwise it's a single file read.
