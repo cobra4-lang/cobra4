@@ -2,7 +2,8 @@
 
 The cobra4 stdlib is **written in cobra4 itself** under
 [`cobra4/stdlib/*.c4`](https://github.com/cobra4-lang/cobra4/tree/main/cobra4/stdlib)
-and loaded via an mtime-cached import hook.
+and loaded via an import hook that [caches the compiled code](#caching), keyed on
+the source's mtime + size and on a fingerprint of the compiler.
 
 ```cobra4
 use cobra4.stdlib.http as http

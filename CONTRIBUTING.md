@@ -17,7 +17,7 @@ cobra4/                # the package
   lowering.py          # Surface AST → core AST
   codegen.py           # Core AST → Python source
   source_map.py        # line:col mapping
-  import_hook.py       # `.c4` import + mtime-keyed bytecode cache
+  import_hook.py       # `.c4` import + bytecode cache (source mtime + size, compiler)
   runtime/             # smart, io, concurrency, process, secrets, schedule, workflow, effects, observe
   stdlib/              # cobra4-written stdlib (.c4 files)
   plugins/             # SQL blocks (`lang use sql`)

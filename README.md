@@ -161,7 +161,7 @@ the runtime hardens itself against the obvious foot-guns (atomic `save`,
 | Daemon mode (`c4 serve`): scheduler + event poller + ThreadingHTTPServer | ✅ |
 | Secrets: `secret` with the backends `env` and `file`                     | ✅ |
 | SQL blocks: `lang use sql`                                               | ✅ |
-| Stdlib written in cobra4 itself (`http`, `json`, `fs`, `data`, `time`, `strings`, `cli`, `test`) with mtime-cached import hook | ✅ |
+| Stdlib written in cobra4 itself (`http`, `json`, `fs`, `data`, `time`, `strings`, `cli`, `test`) with an import hook that caches the compiled code by source mtime + size and compiler | ✅ |
 | LSP (`c4 lsp`): diagnostics, hover, go-to-def, references, completion, format | ✅ |
 | Cobra4 Studio (`c4 studio`): project tree, snippets, terminal, generated Python + source-map view, graph | ✅ |
 | Tooling: REPL with completion + history, formatter, `c4 doctor`, `c4 doc` | ✅ |
@@ -196,7 +196,7 @@ cobra4/
   codegen.py         # Core AST → Python source
   source_map.py      # Line:col → line:col mapping
   idle.py            # Cobra4 Studio HTTP server + browser UI
-  import_hook.py     # `.c4` import + mtime-keyed bytecode cache
+  import_hook.py     # `.c4` import + bytecode cache (source mtime + size, compiler)
   runtime/           # smart, io, concurrency, process, secrets, schedule, workflow, effects, observe
   stdlib/            # http.c4, json.c4, fs.c4, data.c4, time.c4, strings.c4, cli.c4, test.c4
   plugins/           # SQL blocks (`lang use sql`)
