@@ -7,6 +7,7 @@ via Python imports wouldn't validate the cobra4 round-trip.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -139,11 +140,15 @@ def test_math_approx_eq(tmp_path: Path) -> None:
 def test_path_join_split_roundtrip(tmp_path: Path) -> None:
     src = (
         "use cobra4.stdlib.path as p\n"
-        'log("r", j=p.join("a", "b", "c"), st=p.stem("/x/y/file.c4"))\n'
+        'j = p.join("a", "b", "c")\n'
+        "s = p.split(j)\n"
+        'log("r", j=j, back=p.join(s[0], s[1]) == j, st=p.stem("/x/y/file.c4"))\n'
     )
     code, _, stderr = _run_c4(tmp_path, src)
     assert code == 0, stderr
-    assert "j=a/b/c" in stderr
+    # `join` is documented to use the separator of the system.
+    assert f"j={os.sep.join('abc')} " in stderr
+    assert "back=True" in stderr
     assert "st=file" in stderr
 
 
