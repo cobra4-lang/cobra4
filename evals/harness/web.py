@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json as jsonlib
+import random
 import re
 import socket
 import socketserver
@@ -17,36 +18,67 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, BinaryIO
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
-# The ports that free_port has returned in this process, and the lock that
-# makes looking one up and adding it a single step for parallel callers.
+# The range that free_port chooses from, both ends included. It lies below the
+# ranges from which systems make their own choices (from 32768 or from 49152).
+_FIRST_PORT = 20000
+_LAST_PORT = 32767
+
+# How many candidates free_port tries to bind in one call before it gives up.
+_PORT_ATTEMPTS = 100
+
+# The order of the candidates. This is not a security use: a random order only
+# spreads the callers over the range.
+_port_order = random.Random()
+
+# The numbers that free_port has taken in this process, and the lock that makes
+# choosing one and remembering it a single step for parallel callers.
 _given_ports: set[int] = set()
 _given_ports_lock = threading.Lock()
 
-# How often free_port asks the system before it gives up.
-_PORT_ATTEMPTS = 100
+
+def _take_candidate() -> int:
+    """Choose a number of the range that was never taken, and remember it.
+
+    Raise ``RuntimeError`` when every number of the range was taken.
+    """
+    with _given_ports_lock:
+        numbers = range(_FIRST_PORT, _LAST_PORT + 1)
+        unused = [number for number in numbers if number not in _given_ports]
+        if not unused:
+            raise RuntimeError(
+                f"the ports from {_FIRST_PORT} to {_LAST_PORT} are used up: "
+                "this process was given every one of them"
+            )
+        port = _port_order.choice(unused)
+        _given_ports.add(port)
+        return port
 
 
 def free_port() -> int:
     """Return an unused loopback port, never the same one twice in a process.
 
-    A caller starts a program on the port a moment later, and until that
-    program has bound it the system may offer the number again. So "free at
-    this moment" is not enough when several callers ask at the same time.
+    A caller starts a program on the port a moment later, so several callers
+    must not receive the same number. The system is therefore not left to
+    choose: it may offer again a number it gave a moment ago, or one it gave
+    long ago that is free since, and this function cannot tell these apart.
 
-    Raise ``RuntimeError`` when the system offers only ports that were already
-    given.
+    Raise ``RuntimeError`` when no candidate can be bound or the range is used
+    up.
     """
+    last_error = None
     for _ in range(_PORT_ATTEMPTS):
-        with socket.create_server(("127.0.0.1", 0)) as server:
-            port = server.getsockname()[1]
-        with _given_ports_lock:
-            if port not in _given_ports:
-                _given_ports.add(port)
+        port = _take_candidate()
+        # Bound outside the lock: no other caller can test the same number.
+        try:
+            with socket.create_server(("127.0.0.1", port)):
                 return port
+        except OSError as error:
+            # Taken by someone else or reserved by the system: try another.
+            last_error = error
     raise RuntimeError(
-        f"no unused port: {_PORT_ATTEMPTS} times in a row the system offered "
-        "a port that was already given"
-    )
+        f"no usable port from {_FIRST_PORT} to {_LAST_PORT}: {_PORT_ATTEMPTS} "
+        f"candidates could not be bound, the last one with: {last_error}"
+    ) from last_error
 
 
 @dataclass(frozen=True)

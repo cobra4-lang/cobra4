@@ -349,6 +349,7 @@ are in the history and are not listed here.
   change.
 - After the baseline exam: the commands `c4` and `py` of a workspace also set
   `COBRA4_HTTP_BIND` to `127.0.0.1`, as the check does.
-- After the baseline exam: the port chooser of the harness no longer gives the
-  same port twice in one process, so checks that run side by side each get their
-  own. No task, checker or result changes.
+- After the baseline exam: the port chooser of the harness chooses the number
+  itself, from 20000 to 32767, and never returns the same one twice in a process.
+  Before, it let the system choose and closed the socket, so two checks that ran
+  side by side could receive the same port. No task, checker or result changes.

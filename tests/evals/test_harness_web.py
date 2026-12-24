@@ -1,5 +1,6 @@
 """Tests of the fixture server and of the HTTP client."""
 
+import itertools
 import json
 import socket
 import threading
@@ -196,46 +197,92 @@ def test_handler_that_does_not_return_is_a_defect(monkeypatch):
         release.set()
 
 
-def offer_ports(monkeypatch, *ports):
-    """Make the system offer ``ports`` in turn, then the last one for ever.
+def stand_in_binds(monkeypatch, failures=0):
+    """Replace the sockets of the module; return the addresses asked for.
 
-    Return the list of the ports offered so far.
+    The first ``failures`` binds raise ``OSError``, every later one works. For
+    port 0 the stand-in answers as a system that offers closed numbers again:
+    400 numbers, over and over. The module starts with no port given.
     """
-    offered = []
+    asked = []
+    offers = itertools.cycle(range(40000, 40400))
 
     def create_server(address):
-        """Stand in for a listening socket bound to the next port."""
-        port = ports[min(len(offered), len(ports) - 1)]
-        offered.append(port)
+        """Stand in for a listening socket bound to ``address``."""
+        asked.append(address)
+        if len(asked) <= failures:
+            raise OSError("the stand-in refuses this port")
+        host, port = address
         server = MagicMock()
-        server.__enter__.return_value.getsockname.return_value = (address[0], port)
+        server.__enter__.return_value.getsockname.return_value = (
+            host,
+            port or next(offers),
+        )
         return server
 
-    # Only the module under test sees the stand-in, and it starts with no
-    # port given, whatever the tests before this one asked for.
+    # Only the module under test sees the stand-in.
     stand_in = SimpleNamespace(create_server=create_server)
     monkeypatch.setattr(web, "socket", stand_in)
-    monkeypatch.setattr(web, "_given_ports", set(), raising=False)
-    return offered
+    monkeypatch.setattr(web, "_given_ports", set())
+    return asked
 
 
-def test_free_port_skips_a_port_that_was_already_given(monkeypatch):
-    """A port offered a second time is not returned a second time."""
-    offer_ports(monkeypatch, 5001, 5001, 5002)
-    assert [free_port(), free_port()] == [5001, 5002]
-
-
-def test_free_port_gives_up_when_only_given_ports_are_offered(monkeypatch):
-    """The search for an unused number ends, with an error that says why."""
-    offered = offer_ports(monkeypatch, 5001)
-    assert free_port() == 5001
-    with pytest.raises(RuntimeError, match="already given"):
+def test_free_port_never_asks_the_system_to_choose(monkeypatch):
+    """Every bind names a port of the range on loopback, never port 0."""
+    asked = stand_in_binds(monkeypatch)
+    for _ in range(50):
         free_port()
-    assert len(offered) == 1 + web._PORT_ATTEMPTS
+    assert len(asked) == 50
+    assert all(host == "127.0.0.1" for host, _ in asked)
+    assert all(20000 <= port <= 32767 for _, port in asked)
+
+
+def test_free_port_skips_a_candidate_that_cannot_be_bound(monkeypatch):
+    """The first candidate that binds is the one returned."""
+    asked = stand_in_binds(monkeypatch, failures=3)
+    port = free_port()
+    assert len(asked) == 4 and port == asked[3][1]
+
+
+def test_free_port_never_returns_a_port_twice(monkeypatch):
+    """A range of five numbers serves five calls, then it is used up."""
+    stand_in_binds(monkeypatch)
+    monkeypatch.setattr(web, "_FIRST_PORT", 20000)
+    monkeypatch.setattr(web, "_LAST_PORT", 20004)
+    assert sorted(free_port() for _ in range(5)) == list(range(20000, 20005))
+    with pytest.raises(RuntimeError, match="used up"):
+        free_port()
+
+
+def test_free_port_gives_up_when_no_candidate_can_be_bound(monkeypatch):
+    """The search ends after a fixed number of candidates and says where."""
+    asked = stand_in_binds(monkeypatch, failures=10**6)
+    with pytest.raises(RuntimeError, match="20000 to 32767") as raised:
+        free_port()
+    assert len(asked) == web._PORT_ATTEMPTS
+    assert isinstance(raised.value.__cause__, OSError)
+
+
+def test_free_port_still_serves_after_many_ports_were_given(monkeypatch):
+    """Ports of finished callers do not stand in the way of later ones."""
+    stand_in_binds(monkeypatch)
+    given = {free_port() for _ in range(400)}
+    assert free_port() not in given
 
 
 def test_free_port_gives_different_ports_to_parallel_callers():
     """Threads that ask at the same time never receive the same port."""
+    # Few calls: the numbers taken here are lost to the rest of the session.
     with ThreadPoolExecutor(8) as pool:
-        ports = list(pool.map(lambda _: free_port(), range(400)))
+        ports = list(pool.map(lambda _: free_port(), range(64)))
     assert len(set(ports)) == len(ports)
+    assert all(20000 <= port <= 32767 for port in ports)
+
+
+def test_free_port_returns_a_port_that_a_server_can_use():
+    """A real server listens on the port and a client reaches it."""
+    port = free_port()
+    with socket.create_server(("127.0.0.1", port)) as server:
+        with socket.create_connection(("127.0.0.1", port), timeout=30):
+            connection, _ = server.accept()
+            connection.close()
