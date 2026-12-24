@@ -99,11 +99,22 @@ def test_c4_test_failure_traceback_uses_cobra4_source_lines(tmp_path: Path) -> N
 
 # Runs `c4 test -v` after making the header of every generated module longer by
 # the number of lines in its argument. The cache of compiled modules is left out:
-# it must neither hide the longer header nor keep it for other processes.
+# it must neither hide the longer header nor keep it for other processes. A name
+# that does not exist here would make its assignment useless and the test pass for
+# nothing, so every name is checked first.
 _TEST_WITH_LONGER_HEADER = """\
 import sys
 from cobra4 import cache_key, cli, codegen
 
+for module, name in (
+    (cache_key, "load_code"),
+    (cache_key, "store_code"),
+    (codegen, "_RUNTIME_IMPORT"),
+):
+    if not hasattr(module, name):
+        # Not status 1, which is what a failed test gives and the caller expects.
+        sys.stderr.write(f"{module.__name__} has no {name}\\n")
+        sys.exit(3)
 cache_key.load_code = lambda *_args: None
 cache_key.store_code = lambda *_args: None
 codegen._RUNTIME_IMPORT = "# more\\n" * int(sys.argv[1]) + codegen._RUNTIME_IMPORT
