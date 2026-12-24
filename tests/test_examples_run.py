@@ -237,10 +237,25 @@ def test_example_runs(run: Run, project: Path, site: str) -> None:
         assert (project / written).is_file(), written
 
 
-def test_a_built_example_runs_as_a_python_file(project: Path) -> None:
+@pytest.mark.parametrize(
+    ("example", "line", "written"),
+    [
+        ("01_wordcount.c4", 'msg="top words" n=10', "out_wordcount.json"),
+        ("03_etl.c4", 'msg="etl done" input=4 output=3', "_etl_output.json"),
+        # As with `c4 run`, the server is registered and not started.
+        ("04_serve.c4", 'msg="serve registered" count=1 port=8080', None),
+        ("05_schedule.c4", "msg=done final=3", None),
+    ],
+)
+def test_a_built_example_runs_as_a_python_file(
+    project: Path, example: str, line: str, written: str | None
+) -> None:
     """What ``c4 build`` writes needs the cobra4 package but not its command."""
-    done = c4("build", "examples/03_etl.c4", "-o", "etl.py", cwd=project)
+    done = c4("build", f"examples/{example}", "-o", "built.py", cwd=project)
     assert done.status == 0, done.output
-    done = python_file("etl.py", cwd=project)
+    # The examples that write a file have not run yet.
+    assert written is None or not (project / written).exists()
+    done = python_file("built.py", cwd=project)
     assert done.status == 0, done.output
-    assert 'msg="etl done" input=4 output=3' in done.output
+    assert line in done.output
+    assert written is None or (project / written).is_file()
