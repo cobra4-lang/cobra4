@@ -19,7 +19,9 @@ help: See docs/migration-1.0.md.
 - **Errors**, which also stop `c4 run`: `deploy` statements and `resource`
   blocks, `use` with a file path, `lang use` with a removed plugin, the `host`
   argument of `run`, the `mode` option of `parallel`, and the effects `ssh` and
-  `deploy`.
+  `deploy`. The last three stop `c4 run` only in the file given to it: in an
+  imported module, or under `c4 test`, nothing is reported before the call fails,
+  and a removed effect that nothing needs is not reported at all.
 - **Warnings**: a removed built-in name such as `inventory` or `fan_out`.
   `c4 check` accepts the program unless you ask for `--strict`; `c4 run` stops
   with a `NameError` when it reaches the name.
@@ -32,6 +34,10 @@ help: See docs/migration-1.0.md.
 - A removed module or function, such as `cobra4.runtime.stream` or
   `register_plugin`, stops it with Python's own error about a missing module or name.
 - `COBRA4_OTEL_EXPORT` is ignored without a message.
+
+The command line names a removed command as removed. It reports the removed
+switches, such as `--no-types`, `--source-map` and `--online`, and the removed
+template `agent` as unknown, without saying that they were removed.
 
 The words themselves are free again: a variable may be called `deploy`,
 `resource` or `inventory`.
@@ -46,6 +52,7 @@ The reason is one of these:
 - **Never worked:** it did not do what the documentation said.
 - **Duplicate:** it only renamed something that Python or cobra4 already has.
 - **Later:** it leaves 1.0 and is planned for a later 1.x release.
+- **Unused:** it served only features that were removed.
 
 ### In a program
 
@@ -75,8 +82,10 @@ The reason is one of these:
 | `s3://` targets of `read` and `save` | External service | Use `boto3`; for `read` you can also [register a handler](language/smart-dispatch.md) for `s3` |
 | `.parquet` files in `read` and `save` | Never worked as documented | Use `pandas` or `pyarrow`, or save as `.csv` or `.jsonl` |
 | The queue kinds `sqs` and `redis`, also in `COBRA4_QUEUE_BACKEND` | External service | The kinds `memory` and `file`, or an object of yours with a `poll` method |
-| The secret backends `vault`, `aws` and `gcp` | External service | [The backends `env` and `file`](cloud/secrets.md), or `register_backend` from `cobra4.runtime` |
+| The secret backends `vault`, `aws-sm` and `gcp-sm`, in `COBRA4_SECRETS_BACKEND` or `[secrets]` | External service | [The backends `env` and `file`](cloud/secrets.md), or `register_backend` from `cobra4.runtime` |
 | `COBRA4_OTEL_EXPORT` and `enable_otel` | External service | `log` writes to standard error, for a collector to read |
+| The tables `[deps]`, `[lang]`, `[hosts.*]` and `[groups]` of `cobra4.toml` | Unused: they served `c4 deps`, your own language plugins and `inventory` | Delete them: they are ignored, and `c4 doctor` names them |
+| The pip extras `aws`, `data`, `ssh`, `llm`, `graphql`, `prom`, `redis`, `vault`, `gcp` and `otel` | Unused | List the packages your project imports in its own requirements. pip only warns about an extra that a version does not provide, so `cobra4[aws]` still installs and `boto3` simply stops arriving |
 
 ### On the command line
 
@@ -147,7 +156,9 @@ print(squares[3])
 ### Modules
 
 For a file `helpers.c4` in the same directory, `use "helpers.c4"` becomes
-`use helpers`. A Python module is written the same way:
+`use helpers`. This works when the program is started with
+`python -m cobra4.cli run`; the installed `c4` command does not yet look for
+modules in the working directory. A Python module is written the same way:
 
 ```cobra4
 use json
