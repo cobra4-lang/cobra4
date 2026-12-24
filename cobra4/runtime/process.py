@@ -39,30 +39,34 @@ def _run_local(
 ) -> CommandResult:
     """Execute a command locally.
 
-    Default semantics (``shell=False``):
-        - ``cmd`` is a list → exec'd directly with no shell.
-        - ``cmd`` is a string → split with ``shlex`` and exec'd directly.
-        Safe against injection from untrusted ``cmd`` content.
+    Default semantics (``shell=False``), where no shell reads the command:
+        - ``cmd`` is a list → its first element names the program and every
+          other element is one argument, handed over exactly as it is. This is
+          the form for values that come from outside of the program.
+        - ``cmd`` is a string → split into words with ``shlex`` first, so a
+          value pasted into it can become several arguments.
 
     Shell semantics (``shell=True``):
         - ``cmd`` (string) is interpreted by ``/bin/sh`` (or ``cmd.exe`` on
           Windows). Pipes, redirects, glob expansion, env-var substitution
           all work — but the caller is responsible for quoting.
+        - ``cmd`` (list) is first joined into one string with the quotes of a
+          POSIX shell, which ``cmd.exe`` does not understand.
 
     Choose ``shell=True`` deliberately when you need shell features.
     Don't pass user-supplied content through it.
+
+    ``CommandResult.cmd`` is always one string. For a list it is made for people
+    to read and is not what was executed.
     """
-    cmd_str = (
-        cmd if isinstance(cmd, str) else " ".join(shlex.quote(str(c)) for c in cmd)
-    )
-    if shell:
-        argv = cmd_str
+    argv: str | list[str]
+    if isinstance(cmd, str):
+        cmd_str = cmd
+        argv = cmd if shell else shlex.split(cmd, posix=(os.name != "nt"))
     else:
-        argv = (
-            cmd
-            if isinstance(cmd, list)
-            else shlex.split(cmd_str, posix=(os.name != "nt"))
-        )
+        words = [str(word) for word in cmd]
+        cmd_str = shlex.join(words)
+        argv = cmd_str if shell else words
     proc = subprocess.run(
         argv,
         shell=shell,
@@ -81,10 +85,10 @@ def _run_local(
 def _run_default(
     cmd: Any, *, timeout: float = 60.0, shell: bool = False
 ) -> CommandResult:
-    """Default ``run``: takes a string or a list, which is quoted into a string."""
-    if isinstance(cmd, list):
-        cmd = " ".join(shlex.quote(str(c)) for c in cmd)
-    return _run_local(str(cmd), timeout=timeout, shell=shell)
+    """Default ``run``: takes a string or a list, whose elements stay as they are."""
+    if not isinstance(cmd, list):
+        cmd = str(cmd)
+    return _run_local(cmd, timeout=timeout, shell=shell)
 
 
 run: SmartFn = make_smart("run", default=_run_default)
