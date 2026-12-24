@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 import urllib.request
 
@@ -27,16 +28,38 @@ def test_queue_factory_idempotent():
     assert a is b
 
 
-def test_scheduler_runs_and_stops():
+def run_daemon_until(monkeypatch, done):
+    """Run the daemon in a thread until ``done()`` holds, then stop it.
+
+    How fast the daemon gets there depends on the machine, so no fixed run time
+    will do. The limits only matter when the daemon is broken: the caller then
+    finds its condition still unmet.
+    """
+    # The daemon keeps its order to stop in this object.
+    state = schedule._DaemonState()
+    monkeypatch.setattr(schedule, "_DaemonState", lambda: state)
+    t = threading.Thread(target=serve_forever, kwargs={"timeout": 60.0}, daemon=True)
+    t.start()
+    try:
+        deadline = time.monotonic() + 30
+        while not done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    finally:
+        state.stop_event.set()
+        t.join(timeout=30)
+    assert not t.is_alive()
+
+
+def test_scheduler_runs_and_stops(monkeypatch):
     """Verify that `every` callbacks fire when the daemon runs briefly."""
     core_rt.reset_registries()
     counter = {"n": 0}
     core_rt.every(0.05, lambda: counter.update(n=counter["n"] + 1))
-    serve_forever(timeout=0.3)
+    run_daemon_until(monkeypatch, lambda: counter["n"] >= 2)
     assert counter["n"] >= 2
 
 
-def test_event_loop_dispatches_to_handler():
+def test_event_loop_dispatches_to_handler(monkeypatch):
     core_rt.reset_registries()
     q = InMemoryQueue("events-test")
     received = []
@@ -45,7 +68,7 @@ def test_event_loop_dispatches_to_handler():
     q.put("a")
     q.put("b")
     q.put("c")
-    serve_forever(timeout=0.3)
+    run_daemon_until(monkeypatch, lambda: set(received) >= {"a", "b", "c"})
     assert set(received) == {"a", "b", "c"}
 
 
@@ -65,8 +88,6 @@ def test_http_server_responds(monkeypatch):
     # The daemon keeps its servers and its order to stop in this object.
     state = schedule._DaemonState()
     monkeypatch.setattr(schedule, "_DaemonState", lambda: state)
-
-    import threading
 
     # Both limits only matter when the daemon is broken.
     t = threading.Thread(target=serve_forever, kwargs={"timeout": 60.0}, daemon=True)
