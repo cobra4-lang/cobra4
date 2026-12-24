@@ -467,7 +467,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     for rel, content in files.items():
         out = target / rel
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(content)
+        # cobra4 reads its sources as UTF-8 on every system, so they are written so.
+        out.write_text(content, encoding="utf-8")
 
     print(f"created {len(files)} files in {target}/")
     print()

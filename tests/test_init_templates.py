@@ -91,6 +91,22 @@ def test_init_main_passes_check(tmp_path: Path, template: str) -> None:
     assert code == 0, f"{template} check failed: {stderr or stdout}"
 
 
+@pytest.mark.parametrize("template", sorted(_templates.TEMPLATES))
+def test_init_writes_the_files_as_utf8(tmp_path: Path, template: str) -> None:
+    """A new project holds the text of its template, whatever the system's encoding.
+
+    cobra4 reads its sources as UTF-8, and the templates contain characters that
+    other encodings store differently.
+    """
+    code, _, stderr = _c4_init(tmp_path, template)
+    assert code == 0, stderr
+    files = _templates.render(template, "myproj")
+    assert any(not content.isascii() for content in files.values())
+    for relative, content in files.items():
+        written = (tmp_path / "myproj" / relative).read_text(encoding="utf-8")
+        assert written == content, relative
+
+
 def test_init_etl_template_runs_end_to_end(tmp_path: Path) -> None:
     """The ETL template should run cleanly without network."""
     _c4_init(tmp_path, "etl-pipeline")
