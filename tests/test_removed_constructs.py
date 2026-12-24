@@ -759,3 +759,21 @@ def test_removed_commands_and_switches_exit_with_status_2(
         assert f"unrecognized arguments: {argv[-1]}" in err
     else:
         assert err == printed
+
+
+def test_doctor_names_the_ignored_tables_of_an_earlier_version(
+    tmp_path, monkeypatch, capsys
+):
+    """The tables that removed features read are named, and nothing fails."""
+    (tmp_path / "cobra4.toml").write_text(
+        '[project]\nname = "demo"\n[deps]\nrequests = "2.31.0"\n'
+        '[lang]\nplugins = ["sql"]\n[hosts.web1]\naddr = "192.0.2.1"\n'
+        '[hosts.web2]\n[groups]\nprod = ["web1"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["doctor"]) == 0
+    assert (
+        "[warn] cobra4.toml: ignored: [deps], [lang], [hosts], [groups]; "
+        in capsys.readouterr().out
+    )

@@ -627,17 +627,33 @@ def _find_upward(start: Path, filename: str) -> Path | None:
 
 
 def _doctor_project_config(project_file: Path, add) -> None:
-    """Report whether the project's ``cobra4.toml`` can be read."""
+    """Report whether ``cobra4.toml`` can be read, and what in it has no effect.
+
+    cobra4 knows the tables ``[project]`` and ``[secrets]``. Anything else is
+    ignored, so it is named: the user may expect it to do something.
+    """
     import tomllib
 
     try:
         with project_file.open("rb") as f:
-            tomllib.load(f)
+            config = tomllib.load(f)
     except Exception as exc:
         add("fail", "cobra4.toml", f"{type(exc).__name__}: {exc}")
         return
 
     add("ok", "cobra4.toml", "valid TOML")
+    # A value outside every table is shown as it is written, without brackets.
+    ignored = [
+        f"[{name}]" if isinstance(value, (dict, list)) else name
+        for name, value in config.items()
+        if name not in ("project", "secrets")
+    ]
+    if ignored:
+        add(
+            "warn",
+            "cobra4.toml",
+            f"ignored: {', '.join(ignored)}; only [project] and [secrets] have a meaning",
+        )
 
 
 def _doctor_optional_extras(add) -> None:
