@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import importlib.util
 import json
 import platform
@@ -733,7 +734,98 @@ def cmd_unimplemented(name: str):
     return _inner
 
 
+# The name under which `_keep_bytes_or_escape` is registered as an error handler.
+_KEEP_BYTES_OR_ESCAPE = "cobra4-keep-bytes-or-escape"
+
+
+def _keep_bytes_or_escape(error: UnicodeError) -> tuple[str | bytes, int]:
+    """Error handler for output: write back undecoded bytes, escape the rest.
+
+    When ``surrogateescape`` reads a byte that the encoding does not define, it
+    turns it into a character from U+DC80 to U+DCFF. This handler writes such a
+    character as that same byte, as ``surrogateescape`` does, and any other
+    character as ``backslashreplace`` does, where ``surrogateescape`` raises.
+
+    Returns the replacement and the position where encoding goes on. Any error
+    but a ``UnicodeEncodeError`` is raised again.
+    """
+    if not isinstance(error, UnicodeEncodeError):
+        raise error
+
+    def is_byte(position: int) -> bool:
+        """Tell whether the character at ``position`` stands for a byte."""
+        return "\udc80" <= error.object[position] <= "\udcff"
+
+    # The failing range can mix both kinds. Handle the leading characters of one
+    # kind; the encoder calls again for what follows. The kinds need different
+    # results: bytes go out as they are, while the text of an escape must still
+    # be encoded, which matters where ASCII letters are not ASCII bytes.
+    undecoded = is_byte(error.start)
+    end = error.start + 1
+    while end < error.end and is_byte(end) == undecoded:
+        end += 1
+    if undecoded:
+        run = error.object[error.start : end]
+        return bytes(ord(char) - 0xDC00 for char in run), end
+    return codecs.backslashreplace_errors(
+        UnicodeEncodeError(error.encoding, error.object, error.start, end, error.reason)
+    )
+
+
+codecs.register_error(_KEEP_BYTES_OR_ESCAPE, _keep_bytes_or_escape)
+
+
+def _escape_unencodable_output() -> None:
+    """Make standard output and error escape what their encoding cannot write.
+
+    On Windows, output that goes to a file or a pipe is encoded with the system
+    code page. A character outside that code page would raise
+    ``UnicodeEncodeError`` and end the command; with this it is written as an
+    escape such as ``\\u2192``. Text that could be written before is written as
+    before: the encoding, the line ends and the buffering stay the same, and a
+    byte that ``surrogateescape`` let through undecoded when it was read still
+    comes out as the same byte.
+
+    This changes the two standard streams of the whole process, so it also
+    covers what a program started by ``c4 run`` prints. A stream that can write
+    every character, or whose error handler cannot fail (``replace``, for
+    example), is left alone, and so is one that cannot be judged or changed.
+    The function never raises, and calling it again changes nothing.
+
+    A program that caught ``UnicodeEncodeError`` from ``print``, to fall back to
+    other text, no longer gets that error under ``c4``: the escape is printed. A
+    program that wants the error back sets the handler of its own stream before
+    it prints, with ``sys.stdout.reconfigure(errors="strict")``.
+
+    Not covered: a file made by ``c4 build`` and started with plain ``python``.
+    There the output is set up by Python alone.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        # The streams can be None, closed, or objects of another program with
+        # any behaviour. An error here must never be the end of the command, so
+        # whatever goes wrong means that the stream stays as it is.
+        try:
+            # The encodings that can write any character are the UTF ones.
+            if codecs.lookup(stream.encoding).name.startswith("utf-"):
+                continue
+            # These two handlers raise for a missing character. The second, the
+            # default of Python for a pipe on Windows, can also write a byte that
+            # was read undecoded, so its replacement must do that too.
+            before = stream.errors
+            if before == "strict":
+                after = "backslashreplace"
+            elif before == "surrogateescape":
+                after = _KEEP_BYTES_OR_ESCAPE
+            else:
+                continue
+            stream.reconfigure(errors=after)
+        except Exception:  # noqa: BLE001 - see above
+            continue
+
+
 def main(argv: Optional[list[str]] = None) -> int:
+    # Before anything can print, the messages of argparse included.
+    _escape_unencodable_output()
     argv = list(sys.argv[1:] if argv is None else argv)
     # Before the arguments are read: a removed command has none that could be wrong.
     if argv and argv[0] in REMOVED_COMMANDS:
