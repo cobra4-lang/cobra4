@@ -3,7 +3,7 @@
 cobra4 1.0 keeps what can be proven to work and removes the rest. This page
 lists what was removed, why, and what to do instead.
 
-A program that still uses a removed form is told so:
+A program that still uses a removed statement is told so:
 
 ```text
 error: the `deploy` statement was removed in cobra4 1.0
@@ -14,8 +14,27 @@ error: the `deploy` statement was removed in cobra4 1.0
 help: See docs/migration-1.0.md.
 ```
 
-`c4 check` finds these forms without running the program. The words themselves
-are free again: a variable may be called `deploy`, `resource` or `inventory`.
+`c4 check` finds the removed forms of the language without running the program:
+
+- **Errors**, which also stop `c4 run`: `deploy` statements and `resource`
+  blocks, `use` with a file path, `lang use` with a removed plugin, the `host`
+  argument of `run`, the `mode` option of `parallel`, and the effects `ssh` and
+  `deploy`.
+- **Warnings**: a removed built-in name such as `inventory` or `fan_out`.
+  `c4 check` accepts the program unless you ask for `--strict`; `c4 run` stops
+  with a `NameError` when it reaches the name.
+
+`c4 check` does not look for the rest, which shows only when the program runs:
+
+- An `s3://` target, `save` to a `.parquet` file, and a removed queue kind or
+  secret backend stop the program with an error. `read` takes a `.parquet` file
+  for text, so it fails on most of them with a `UnicodeDecodeError`.
+- A removed module or function, such as `cobra4.runtime.stream` or
+  `register_plugin`, stops it with Python's own error about a missing module or name.
+- `COBRA4_OTEL_EXPORT` is ignored without a message.
+
+The words themselves are free again: a variable may be called `deploy`,
+`resource` or `inventory`.
 
 Everything removed is still in the release tagged `v0.6.2`.
 
@@ -53,7 +72,7 @@ The reason is one of these:
 
 | Removed | Reason | What to do instead |
 |---|---|---|
-| `s3://` targets of `read` and `save` | External service | Use `boto3`, or [register a handler](language/smart-dispatch.md) for `s3` |
+| `s3://` targets of `read` and `save` | External service | Use `boto3`; for `read` you can also [register a handler](language/smart-dispatch.md) for `s3` |
 | `.parquet` files in `read` and `save` | Never worked as documented | Use `pandas` or `pyarrow`, or save as `.csv` or `.jsonl` |
 | The queue kinds `sqs` and `redis`, also in `COBRA4_QUEUE_BACKEND` | External service | The kinds `memory` and `file`, or an object of yours with a `poll` method |
 | The secret backends `vault`, `aws` and `gcp` | External service | [The backends `env` and `file`](cloud/secrets.md), or `register_backend` from `cobra4.runtime` |
