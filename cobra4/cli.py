@@ -147,12 +147,14 @@ def _print_traceback_with_source_map(py_path: str, smap, c4_path: str) -> None:
     out: list[str] = []
     i = 0
 
+    # The headers of internal frames start like this. The path of this file is
+    # taken as Python itself writes it in a traceback, so that it matches on
+    # every system and no file of the user's program is taken for it.
+    this_file = _print_traceback_with_source_map.__code__.co_filename
+    internal_headers = (f'  File "{this_file}", ', '  File "<frozen runpy>", ')
+
     def _is_internal_frame_header(ln: str) -> bool:
-        return ln.startswith("  File ") and (
-            "/cli.py" in ln
-            or "<frozen runpy>" in ln
-            or "_print_traceback_with_source_map" in ln
-        )
+        return ln.startswith(internal_headers)
 
     def _is_frame_header(ln: str) -> bool:
         return ln.startswith("  File ")
