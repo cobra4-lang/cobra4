@@ -137,6 +137,20 @@ _FRAME_RE = re.compile(
 )
 
 
+# How the paths of the files end whose frames say nothing about the user's test:
+# this runner, and the module whose `assert_*` functions raise the failure.
+_INTERNAL_FILES = ("/cobra4/test_runner.py", "/cobra4/stdlib/test.c4")
+
+
+def _is_internal_file(filename: str) -> bool:
+    """Tell whether a frame of this file is left out of a failure's traceback.
+
+    A traceback shows paths with the separators of the system, which are
+    backslashes on Windows.
+    """
+    return filename.replace("\\", "/").endswith(_INTERNAL_FILES)
+
+
 def _format_traceback(exc: BaseException, compiled: CompiledTestFile) -> str:
     raw = "".join(
         traceback.format_exception(type(exc), exc, exc.__traceback__)
@@ -175,9 +189,7 @@ def _format_traceback(exc: BaseException, compiled: CompiledTestFile) -> str:
                         out.append("    " + compiled.source_lines[c4_line - 1].strip())
                     i = skip_frame_body(i)
                     continue
-            if filename.endswith("/cobra4/test_runner.py") or filename.endswith(
-                "/cobra4/stdlib/test.c4"
-            ):
+            if _is_internal_file(filename):
                 i = skip_frame_body(i)
                 continue
         out.append(line)
