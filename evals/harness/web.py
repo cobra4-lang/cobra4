@@ -17,11 +17,36 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, BinaryIO
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
+# The ports that free_port has returned in this process, and the lock that
+# makes looking one up and adding it a single step for parallel callers.
+_given_ports: set[int] = set()
+_given_ports_lock = threading.Lock()
+
+# How often free_port asks the system before it gives up.
+_PORT_ATTEMPTS = 100
+
 
 def free_port() -> int:
-    """Return a loopback port that nothing uses at this moment."""
-    with socket.create_server(("127.0.0.1", 0)) as server:
-        return server.getsockname()[1]
+    """Return an unused loopback port, never the same one twice in a process.
+
+    A caller starts a program on the port a moment later, and until that
+    program has bound it the system may offer the number again. So "free at
+    this moment" is not enough when several callers ask at the same time.
+
+    Raise ``RuntimeError`` when the system offers only ports that were already
+    given.
+    """
+    for _ in range(_PORT_ATTEMPTS):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            port = server.getsockname()[1]
+        with _given_ports_lock:
+            if port not in _given_ports:
+                _given_ports.add(port)
+                return port
+    raise RuntimeError(
+        f"no unused port: {_PORT_ATTEMPTS} times in a row the system offered "
+        "a port that was already given"
+    )
 
 
 @dataclass(frozen=True)
