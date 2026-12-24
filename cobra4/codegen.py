@@ -113,7 +113,7 @@ def generate(module: N.Module, cobra4_path: str = "") -> CodegenResult:
     em.source_map.cobra4_path = cobra4_path
     # Header
     em.lines.append(f"# generated from {cobra4_path or '<input>'} by cobra4")
-    em.lines.append("# DO NOT EDIT — re-run `c4 build` instead.")
+    em.lines.append("# DO NOT EDIT - re-run `c4 build` instead.")
     em.lines.append("")
     em.lines.extend(_RUNTIME_IMPORT.rstrip().split("\n"))
     em.blank()
@@ -469,7 +469,7 @@ def _emit_workflow(em: _Emitter, s: N.WorkflowDecl, line: int) -> None:
     for t in s.tasks:
         if not isinstance(t.call, N.Call):
             em.write(
-                f"# task '{t.var}' must be `task <call>(...)` — got "
+                f"# task '{t.var}' must be `task <call>(...)` - got "
                 f"{type(t.call).__name__}",
                 t.loc.line if t.loc else line,
             )
