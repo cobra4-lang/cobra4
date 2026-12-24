@@ -104,6 +104,16 @@ def test_read_of_a_parquet_file_is_a_plain_text_read(
     assert not {"pandas", "pyarrow"} & set(sys.modules)
 
 
+# Values YAML can hold: the types of JSON, and texts that a reader would take for a
+# number, a boolean, nothing or a date if they were saved without quotes.
+_YAML_VALUES = {
+    "name": "caffè",
+    "items": [1, 2.5, True, None],
+    "texts": ["1", "yes", "null", "2026-01-31", "a: b", "two\nlines\n"],
+    "nested": {"empty": [], "none": {}},
+}
+
+
 @pytest.mark.parametrize(
     ("ext", "value"),
     [
@@ -111,6 +121,13 @@ def test_read_of_a_parquet_file_is_a_plain_text_read(
         ("jsonl", [{"a": 1}, {"a": 2}]),
         ("csv", [{"a": "1", "b": "x"}, {"a": "2", "b": "y"}]),
         ("txt", "first line\nsecond line: caffè"),
+        # A Markdown file is text: only a string comes back as it was.
+        ("md", "# Title\n\n- first\n- second: caffè\n"),
+        # Both spellings of the extension have their own handlers.
+        ("yaml", _YAML_VALUES),
+        ("yml", _YAML_VALUES),
+        ("yaml", [{"a": 1}, {"a": 2}]),
+        ("yml", "first line\nsecond line: caffè"),
     ],
 )
 def test_local_formats_round_trip(tmp_path: Path, ext: str, value: object) -> None:
