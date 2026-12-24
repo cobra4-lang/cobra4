@@ -83,9 +83,18 @@ VOCABULARY = {
         "to = 1\nresource = 2\ndeploy = 3\nprint(to + resource + deploy)",
     ),
     "deploy in a list of features": Word(
-        r"\b(?:secrets|serve|time)`?,? `?deploy\b(?! \w+ to)",
+        # Side by side on one line, or after a comma: a line of code that begins
+        # with a variable of this name is not a list.
+        r"\b(?:secrets|serve|time)`?(?:,\s*|[^\S\n]+)`?deploy\b(?!\s*=)(?! \w+ to)",
         "runtime/  # smart, io, concurrency, secrets, deploy, http, queues",
         "uses: actions/deploy-pages@v4",
+    ),
+    "deploy as a word of the language": Word(
+        # The sample table of ``tests/contract/test_rows.py`` has a made-up row
+        # for it, with an identifier (X1) that no real table uses.
+        r"`deploy`(?!\s*\|\s*X\d)",
+        "`deploy` is a dry run by default",
+        "| `deploy` | X1 |",
     ),
     "deploy section": Word(
         r"(?m)^#{2,}.*\b[Dd]eploy\b",
@@ -130,7 +139,9 @@ VOCABULARY = {
         "Runtime (smart dispatch, secrets)",
     ),
     "Host object": Word(
-        r"\bHost\(|\b[Rr]emote hosts?\b|\badd_host\b|\bcopy_to_host\b",
+        r"\bHost\(|\b[Rr]emote hosts?\b|\badd_host\b|\bcopy_to_host\b"
+        # The bare name in prose or as a type, but not the header of a request.
+        r"|`Host`(?! (?:(?:request )?header|value))|(?:\w:|->)\s*Host\b(?! header)",
         'Host(extra={"host_key_policy": "auto"})',
         'c4 studio [--host HOST]; headers["Host"]; host = url.hostname',
     ),
@@ -145,7 +156,8 @@ VOCABULARY = {
         "Scheduled job + parallel fan-out",
     ),
     "remote run": Word(
-        r"\brun\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\bhost\s*=",
+        # The call may take several lines. ``app.run`` belongs to web frameworks.
+        r"(?<!app\.)\brun\([^()]*(?:\([^()]*\)[^()]*)*\bhost\s*=",
         'results = each h in hosts in parallel { run("df -h", host=h) }',
         'run("uptime"); serve(host="127.0.0.1", port=0)',
     ),
@@ -168,7 +180,10 @@ VOCABULARY = {
         "a prompt, a promise and a metric",
     ),
     "removed plugin": Word(
-        r"(?m)\blang use (?:regex|yaml)\b|\bsql`?(?:,| /) `?(?:regex|yaml)\b"
+        # ``yaml`` is also an extra, so beside ``sql`` it counts only in a list
+        # of plugins.
+        r"(?m)\blang use (?:regex|yaml)\b|\bsql`?(?:,| /) `?regex\b"
+        r"|\b[Pp]lugins?`?\s*[:(][^\n]*\byaml\b"
         r'''|"sql", "regex"|^\| `(?:regex|yaml)`|[=`]\s*re"''',
         "Language plugin (sql / regex / yaml / new)",
         "The extras are `yaml`, `sql` and `dev`; `lang use sql` needs `sql`.",
@@ -202,7 +217,7 @@ VOCABULARY = {
         "Lambda: an inline function, `N.Lambda` in the syntax tree",
     ),
     "queue service": Word(
-        r"(?i)\bsqs\w*|\bredis\w*|\bcobra4_redis_url\b",
+        r"(?i)\bsqs\w*|\bredis(?:queue)?\b|\bcobra4_redis_url\b",
         "Backend via `COBRA4_QUEUE_BACKEND` (memory/file/sqs/redis).",
         "Backend via `COBRA4_QUEUE_BACKEND` (memory/file).",
     ),
@@ -248,29 +263,64 @@ VOCABULARY = {
         "c4 studio --no-browser shows the source-map view",
     ),
     "removed project setting": Word(
-        r"(?<!\w)\[(?:deps|groups|lang)\]|\[hosts\.",
+        # A table header stands alone on its line; in prose it is quoted or
+        # called a table. Elsewhere ``[lang]`` is a list or an index.
+        r"(?m)^\[(?:deps|groups|hosts|lang)\]\s*(?:#.*)?$|\[hosts\."
+        r"""|["'`]\[(?:deps|groups|hosts|lang)\]["'`]"""
+        r"|(?<!\w)\[(?:deps|groups|hosts|lang)\] (?:table|section)\b",
         '[deps]\nrequests = "2.31.0"',
         '[secrets]\nbackend = "file"\n# and in a program: names[lang]',
     ),
     "removed extra": Word(
-        r"\bcobra4\[(?!(?:yaml|sql|dev)(?:,(?:yaml|sql|dev))*\])",
+        # ``.[name]`` installs the extra from a checkout; ``\.[a-z]`` is a regular
+        # expression.
+        r"(?:\bcobra4|(?<![\w.\])\\])\.(?=\[\s*[A-Za-z]))"
+        r"\[(?!\s*(?:yaml|sql|dev)(?:\s*,\s*(?:yaml|sql|dev))*\s*\])",
         "pip install cobra4[data,yaml]",
         'pip install "cobra4[yaml,sql]"',
     ),
     "removed module of the package": Word(
-        r"\bruntime[./](?:deploy|llm|prom)\b"
-        r"|\bbuiltin[./](?:llm|prom|regex|yaml)\b"
+        r"\bruntime[./](?:deploy|llm|prom)\b" r"|\bbuiltin[./](?:llm|prom|regex|yaml)\b"
+        # Names imported from the package, on one line or between parentheses.
+        r"|\bruntime import (?:\([^)]*|[^\n]*)\b(?:Host|deploy|env_from|fan_out"
+        r"|fleet|graphql|infra|inventory|llm|prom|stream)\b"
+        r"|\bbuiltin import (?:\([^)]*|[^\n]*)\b(?:graphql|llm|prom|regex|yaml)\b"
         r"|\b(?:docs/)?(?:plugins/authoring|cloud/deploy)\b|code_reviewer\b",
         "use cobra4.runtime.deploy as d",
         "from cobra4.plugins.builtin import sql",
     ),
 }
 
-
-PATTERNS = {
-    name: re.compile(word.pattern.replace(" ", r"\s+"))
-    for name, word in VOCABULARY.items()
+# Statements that are searched for in programs only. There the form is enough,
+# whatever it names; the same words in prose may be plain English. A statement
+# begins a line or follows a brace, and its words stand on one line.
+_START = r"(?m)(?:^|[{}])[^\S\n]*"
+_GAP = r"[^\S\n]+"
+PROGRAM_FORMS = {
+    "deploy statement in a program": Word(
+        _START + rf"deploy{_GAP}(?!(?:and|if|in|is|not|or)\b)"
+        rf'[\w.]+(?:\([^()\n]*\))?{_GAP}to{_GAP}[\w"]',
+        "deploy api to production",
+        "deploy = 3\ndeploy if to else 1",
+    ),
+    "resource block in a program": Word(
+        _START + rf"resource{_GAP}\w+\s*=(?!=)",
+        "resource bucket = make { }",
+        "resource = 2\nresource == bucket",
+    ),
 }
+
+
+def _compiled(words: dict[str, Word]) -> dict[str, re.Pattern[str]]:
+    """Compile the pattern of each word, a blank standing for any white space."""
+    return {
+        name: re.compile(word.pattern.replace(" ", r"\s+"))
+        for name, word in words.items()
+    }
+
+
+PATTERNS = _compiled(VOCABULARY)
+PROGRAM_PATTERNS = _compiled(PROGRAM_FORMS)
 
 # More forms, for the patterns that join several words: each must be found.
 MORE_FORMS = (
@@ -302,6 +352,50 @@ MORE_FORMS = (
     "SQSQueue and RedisQueue",
     "the `agent` template",
     "[groups]",
+    "[hosts]",
+    "`[deps]` in the project file",
+    "the `Host` class",
+    "fn check(h: Host) = h",
+    "from cobra4.runtime import Host",
+    "the `deploy` statement",
+    "`deploy` is a dry run by default",
+    "`log`, `deploy`",
+    'run(\n    "df -h",\n    host=h,\n)',
+    'run(shlex.join(["df", "-h"]), host=h)',
+    'pip install -e ".[data]"',
+    'pip install -e ".[dev,data]"',
+    "pip install .[dev,data]",
+    "from cobra4.runtime import infra",
+    "from cobra4.runtime import log, deploy",
+    "from cobra4.runtime import (\n    log,\n    stream,\n)",
+    "from cobra4.plugins.builtin import sql, prom",
+    "plugins: `sql`, `yaml`",
+    "redis-server",
+)
+
+# Text about kept things, or ordinary code, that shares words with the removed
+# features: no pattern may match it.
+KEPT_FORMS = (
+    "c4 studio --host HOST --port PORT",
+    'headers["Host"] = "127.0.0.1"',
+    "Host: 127.0.0.1:8080",
+    "The `Host` header of the request must name this computer.",
+    "Return the `Host` values that name the address.",
+    r"name = /[a-z]+(\.[a-z]+)?/",
+    "host = url.hostname\nprint(host)",
+    'serve(host="127.0.0.1", port=0)',
+    'app.run(debug=True, host="127.0.0.1")',
+    'run("uptime")\nserve(host="127.0.0.1")',
+    "from cobra4.runtime import log, read, run\n# and then deploy it",
+    "We deploy it to production, and a team can deploy to a server.",
+    "deploy = 3\nto = deploy",
+    "serve\ndeploy = 3",
+    '[secrets]\nbackend = "env"',
+    "x = [lang]\nall_of_them = [hosts]",
+    'pip install -e ".[dev,yaml]"',
+    'pip install -e ".[dev, sql]"',
+    "The extras are `sql`, `yaml` and `dev`.",
+    "Redisplay the page and redistribute the work.",
 )
 
 # ---------- The files ----------
@@ -375,7 +469,11 @@ def _allowance(name: str) -> str | None:
 
 def references(root: Path, name: str) -> list[str]:
     """Describe every removed word in one file, its own name included."""
-    data = (root / name).read_bytes()
+    try:
+        data = (root / name).read_bytes()
+    except FileNotFoundError:
+        # A short-lived file of another process, gone since the files were listed.
+        return []
     # A picture or another binary file has no words.
     text = "" if b"\0" in data else data.decode("utf-8", errors="replace")
     found = [
@@ -384,7 +482,8 @@ def references(root: Path, name: str) -> list[str]:
         if pattern.search(name)
     ]
     lines = text.split("\n")
-    for what, pattern in PATTERNS.items():
+    in_text = PATTERNS | (PROGRAM_PATTERNS if name.endswith(".c4") else {})
+    for what, pattern in in_text.items():
         for match in pattern.finditer(text):
             # A match may begin with the white space of the lines before.
             start = match.end() - len(match[0].lstrip())
@@ -428,6 +527,14 @@ def test_pattern_finds_the_removed_form_and_nothing_else(name: str) -> None:
     assert not PATTERNS[name].search(word.left_alone)
 
 
+@pytest.mark.parametrize("name", PROGRAM_FORMS)
+def test_program_pattern_finds_the_statement_and_nothing_else(name: str) -> None:
+    """The patterns for programs have the same two sides."""
+    word = PROGRAM_FORMS[name]
+    assert PROGRAM_PATTERNS[name].search(word.found)
+    assert not PROGRAM_PATTERNS[name].search(word.left_alone)
+
+
 @pytest.mark.parametrize("form", MORE_FORMS)
 def test_each_removed_form_is_found(form: str) -> None:
     """A word that drops out of a longer pattern is noticed here."""
@@ -439,6 +546,56 @@ def test_ordinary_text_matches_no_pattern_at_all(name: str) -> None:
     """The spared text of one pattern is not caught by another one either."""
     text = VOCABULARY[name].left_alone
     assert [other for other, p in PATTERNS.items() if p.search(text)] == []
+
+
+@pytest.mark.parametrize("text", KEPT_FORMS)
+def test_text_about_kept_things_is_left_alone(text: str) -> None:
+    """A pattern that is too wide would forbid a harmless change."""
+    assert [name for name, p in PATTERNS.items() if p.search(text)] == []
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "deploy api to production",
+        "x = 1\n    deploy api to production\n",
+        "deploy make(1) to servers.main",
+        "if ready { deploy api to production }",
+        'resource bucket = "demo"',
+        "resource bucket = make { }",
+        "if ready { resource bucket = 1 }",
+    ],
+)
+def test_removed_statement_is_found_in_a_program(
+    statement: str, tmp_path: Path
+) -> None:
+    """In a program the form counts whatever it names; prose may say the same."""
+    (tmp_path / "a.c4").write_text(statement, encoding="utf-8")
+    assert references(tmp_path, "a.c4")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "deploy = 3\nresource = 2\nto = 1\n",
+        "deploy\napi\nto\nresource\nx = 3\n",
+        "r = deploy if to else 1\ndeploy in to\n{ deploy or to }\n",
+        "resource == x\nresource.name = 1\nfor resource in deploy { to = 1 }\n",
+        "# deploy it to production; the resource x = y is text\n",
+        "fn deploy(resource) { return resource }\ndeploy(resource=1)\n",
+    ],
+)
+def test_ordinary_names_in_a_program_are_left_alone(
+    source: str, tmp_path: Path
+) -> None:
+    """The words are free: only the form of the statement is removed."""
+    (tmp_path / "a.c4").write_text(source, encoding="utf-8")
+    assert references(tmp_path, "a.c4") == []
+
+
+def test_a_file_that_has_gone_is_skipped(tmp_path: Path) -> None:
+    """Another test may delete a short-lived file after the files were listed."""
+    assert references(tmp_path, "gone.txt") == []
 
 
 def test_words_are_found_in_a_copy_without_git(tmp_path: Path) -> None:
