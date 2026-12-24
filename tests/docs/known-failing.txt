@@ -17,4 +17,3 @@ docs/language/functions.md#4 483b80150a1207009681000346e48e951340cde2
 docs/language/match.md#1 8822866b1b77d1e2c19dacf4d73b0ed77c1668a5
 docs/language/smart-dispatch.md#1 a8ce05d0b1d9993d9883fb0cc7a36a826577a508
 docs/language/smart-dispatch.md#2 d52a29b613d4ca0b0413e6047e862e70e863bee9
-docs/plugins/authoring.md#1 6d02fb3a0d1fb6859b882d4132dcc45a960500fd
