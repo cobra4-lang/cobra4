@@ -1,0 +1,8 @@
+# A removed plugin is an error wherever its line stands.
+#: row C1
+#: check
+x = 1
+lang use prom
+#: exit 2
+#: error 5 the `prom` plugin was removed in cobra4 1.0
+#: stderr-has help: See docs/migration-1.0.md.

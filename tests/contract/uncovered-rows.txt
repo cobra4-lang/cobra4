@@ -40,7 +40,6 @@ P1
 P2
 P3
 PA1
-PA2
 PA3
 PA4
 D1

@@ -1,0 +1,15 @@
+# The words of the removed statements are ordinary names, and text is only text.
+#: row C1
+deploy = 3
+to = 1
+fn resource(n) = n + to
+fn run(command, host) = "{command} on {host}"
+words = {"deploy": deploy, "resource": resource(deploy)}
+# deploy app to production
+print(words["deploy"], words["resource"], deploy if to else 0)
+print("deploy app to production")
+print(run("uptime", host="web1"))
+#: stdout
+#| 3 4 3
+#| deploy app to production
+#| uptime on web1

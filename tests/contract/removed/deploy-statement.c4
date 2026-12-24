@@ -1,0 +1,8 @@
+# The `deploy` statement is an error at its first word.
+#: row C1
+#: check
+fn handler(event) = event
+deploy handler to aws.lambda(region="eu-west-1")
+#: exit 2
+#: error 5 the `deploy` statement was removed in cobra4 1.0
+#: stderr-has help: See docs/migration-1.0.md.

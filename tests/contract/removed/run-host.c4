@@ -1,0 +1,8 @@
+# The built-in `run` starts local programs only, so it takes no host.
+#: row C1
+#: check
+server = "web1"
+result = run("uptime", host=server)
+#: exit 2
+#: error 5 the `host` argument of `run` was removed in cobra4 1.0
+#: stderr-has help: See docs/migration-1.0.md.

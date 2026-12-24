@@ -1,0 +1,8 @@
+# The `llm` plugin is an unknown plugin, and the reason is part of the message.
+#: row C1
+#: check
+lang use llm
+x = 1
+#: exit 2
+#: stderr-has unknown language plugin 'llm': the `llm` plugin was removed in cobra4 1.0
+#: stderr-has help: See docs/migration-1.0.md.
