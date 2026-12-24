@@ -1,7 +1,9 @@
 """The checker of t04_scheduled_job accepts the reference, rejects wrong ones."""
 
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,7 +25,30 @@ KEPT_OPEN = (
     else "no line with -4 within 4 seconds after sensor.txt was set to '-4'"
 )
 
+
+@dataclass(frozen=True)
+class RefusedMedian:
+    """A refusal of the pace of the readings, on one side of what is allowed.
+
+    The median is measured, so its digits differ from run to run: a busy
+    machine can see a line late, and the next one right after it.
+    """
+
+    too_short: bool
+
+    def found_in(self, failures: str) -> bool:
+        """Tell whether a median of this side is among the failures."""
+        pattern = r"readings\.jsonl: the median interval is (\d+\.\d\d) seconds"
+        # The checker allows 0.6 to 1.6 seconds. It prints two digits, so a
+        # refused median can read as the limit itself.
+        return any(
+            median <= 0.6 if self.too_short else median >= 1.6
+            for median in map(float, re.findall(pattern, failures))
+        )
+
+
 # name: (fragment of the reference, wrong replacement, word in the failures)
+# A measured number has no fixed word: RefusedMedian stands in its place.
 VARIANTS = {
     "stops_at_the_bad_reading": (
         'record = {"seq": seq, "error": "bad reading"}',
@@ -181,12 +206,12 @@ VARIANTS = {
     "reads_too_often": (
         "READING_PERIOD = 1.0",
         "READING_PERIOD = 0.4",
-        "median interval is 0.4",
+        RefusedMedian(too_short=True),
     ),
     "reads_too_seldom": (
         "READING_PERIOD = 1.0",
         "READING_PERIOD = 2.2",
-        "median interval is 2.",
+        RefusedMedian(too_short=False),
     ),
 }
 
@@ -344,4 +369,9 @@ def test_wrong_variant_fails(name, verdicts):
     right, changed, word = VARIANTS[name]
     assert right in reference_source(ID) and right != changed
     result = verdicts[name].result()
-    assert not result.passed and word in " ".join(result.failures), result.failures
+    failures = " ".join(result.failures)
+    if isinstance(word, RefusedMedian):
+        found = word.found_in(failures)
+    else:
+        found = word in failures
+    assert not result.passed and found, result.failures
