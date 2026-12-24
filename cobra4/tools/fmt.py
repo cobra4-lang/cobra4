@@ -98,9 +98,9 @@ def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
     can differ from what was written. The finished text is therefore read
     again and compared with the input: only spacing may change.
 
-    Raises ``ParseError`` when ``source`` does not parse, ``ValueError``
-    when it asks for an unknown language plugin and ``FormatRefused`` when
-    the result would lose or change something.
+    Raises ``ParseError`` when ``source`` does not parse or asks for an
+    unknown language plugin, and ``FormatRefused`` when the result would lose
+    or change something.
     """
     before = _read_input(source, source_path)
 
@@ -151,17 +151,10 @@ def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
 def _read_input(source: str, source_path: str) -> _Program:
     """Read the source to format, reporting unexpected failures as refusals.
 
-    ``ParseError`` and the ``ValueError`` for an unknown plugin explain
-    themselves and pass through.
+    A ``ParseError``, also the one for an unknown plugin, explains itself and
+    passes through.
     """
     unreadable = "the formatter could not read this program"
-    try:
-        # Loads the plugins only, so a ValueError here is about their names.
-        preserve_plugin_constructs("\n".join(_split_header(source)[0]))
-    except ValueError:
-        raise
-    except Exception:
-        raise FormatRefused(unreadable) from None
     try:
         return _read_program(source, source_path)
     except ParseError:
@@ -179,13 +172,13 @@ def _read_program(source: str, source_path: str) -> _Program:
     so a ``#`` inside a plugin construct is not taken for a comment.
     """
     directives, header, original_body = _split_header(source)
-    body, constructs, plugins = preserve_plugin_constructs(source)
+    body, constructs, plugins = preserve_plugin_constructs(source, source_path)
     # `body` starts at the first statement. Putting the header back keeps
     # its comments in view and the line numbers of parse errors right.
     text = header + body
     return _Program(
         module=parse(text, source_path=source_path),
-        compiled=parse(preprocess(source).source, source_path=source_path),
+        compiled=parse(preprocess(source, source_path).source, source_path=source_path),
         directives=directives,
         constructs=constructs,
         text=text,

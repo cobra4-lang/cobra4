@@ -67,8 +67,8 @@ file's own. Directives may stand anywhere in the file.
 - A contract that runs its program and expects a status other than 0 also states a
   `#: stdout` that is not empty or a `#: stderr-has`. A status alone does not say
   what failed, and neither does an empty output: a crash at the start gives both.
-- When `c4 check` fails without a finding at a line, as for an unknown `lang use`,
-  the contract states the reason with `#: stderr-has`.
+- When `c4 check` fails without a finding at a line, the contract states the reason
+  with `#: stderr-has`.
 - When `c4 check` accepts the program, its summary line must be there and must count
   the findings that were read. Otherwise the contract fails: the command may have
   printed something in a layout that `runner.py` does not know.

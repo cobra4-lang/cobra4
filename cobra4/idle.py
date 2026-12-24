@@ -221,10 +221,8 @@ def inspect_source(source: str, *, source_path: str = "<idle>") -> IdleCompileRe
     """Compile source and return Python, graph metadata, and diagnostics."""
 
     try:
-        pre = preprocess(source)
+        pre = preprocess(source, source_path)
         module = parse(pre.source, source_path=source_path)
-    except ValueError as e:
-        return _compile_error(str(e))
     except ParseError as e:
         return _compile_error(
             e.message,
@@ -232,6 +230,8 @@ def inspect_source(source: str, *, source_path: str = "<idle>") -> IdleCompileRe
             column=e.column,
             detail=str(e),
         )
+    except ValueError as e:
+        return _compile_error(str(e))
 
     resolver_result = resolve(
         module,

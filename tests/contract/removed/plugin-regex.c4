@@ -4,5 +4,5 @@
 lang use regex
 x = 1
 #: exit 2
-#: stderr-has unknown language plugin 'regex': the `regex` plugin was removed in cobra4 1.0
+#: error 4 unknown language plugin 'regex': the `regex` plugin was removed in cobra4 1.0
 #: stderr-has help: See docs/migration-1.0.md.

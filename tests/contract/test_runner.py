@@ -451,13 +451,20 @@ def test_unexpected_warning(tmp_path):
 
 def test_a_refusal_without_a_finding_must_be_explained(tmp_path):
     """The expected status is not enough when no error could be read."""
-    text = "#: row C1\n#: check\n#: exit 2\nlang use nope\nprint(1)\n"
+    text = "#: row C1\n#: check\n#: exit 2\n"
+    # The command gives a line for every reason it knows, so this one is made up.
+    outcome = Outcome(2, "", "the reason is 'nope'\n")
+    contract = parse_contract(write_contract(tmp_path, text))
     assert_one_sentence(
-        sentences_for(tmp_path, text), "status 2", "no error could be read", "'nope'"
+        failed_expectations(contract, outcome),
+        "status 2",
+        "no error could be read",
+        "'nope'",
     )
     second = tmp_path / "second"
     second.mkdir()
-    assert sentences_for(second, f"#: stderr-has 'nope'\n{text}") == []
+    path = write_contract(second, f"#: stderr-has 'nope'\n{text}")
+    assert failed_expectations(parse_contract(path), outcome) == []
 
 
 @pytest.mark.parametrize(

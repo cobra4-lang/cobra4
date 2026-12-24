@@ -87,7 +87,7 @@ def discover(roots: list[str]) -> list[Path]:
 def _compile_test_file(path: Path) -> CompiledTestFile:
     """Compile a test file and discover its test function names."""
     src = path.read_text(encoding="utf-8")
-    pre = preprocess(src)
+    pre = preprocess(src, str(path))
     module = parse(pre.source, source_path=str(path))
     test_names = sorted(
         s.name

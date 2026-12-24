@@ -29,11 +29,7 @@ from cobra4.plugins import preprocess
 def _compile_file(path: Path) -> tuple[str, "object"]:
     src = path.read_text(encoding="utf-8")
     try:
-        pre = preprocess(src)
-    except ValueError as e:
-        sys.stderr.write(str(e) + "\n")
-        sys.exit(2)
-    try:
+        pre = preprocess(src, str(path))
         module = parse(pre.source, source_path=str(path))
     except ParseError as e:
         sys.stderr.write(str(e) + "\n")
@@ -252,11 +248,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     path = Path(args.file)
     src = path.read_text(encoding="utf-8")
     try:
-        pre = preprocess(src)
-    except ValueError as e:
-        sys.stderr.write(str(e) + "\n")
-        return 2
-    try:
+        pre = preprocess(src, str(path))
         module = parse(pre.source, source_path=str(path))
     except ParseError as e:
         sys.stderr.write(str(e) + "\n")
@@ -350,11 +342,7 @@ def cmd_doc(args: argparse.Namespace) -> int:
     path = Path(args.file)
     src = path.read_text(encoding="utf-8")
     try:
-        pre = preprocess(src)
-    except ValueError as e:
-        sys.stderr.write(str(e) + "\n")
-        return 2
-    try:
+        pre = preprocess(src, str(path))
         module = parse(pre.source, source_path=str(path))
     except ParseError as e:
         sys.stderr.write(str(e) + "\n")

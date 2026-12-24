@@ -56,6 +56,11 @@ SYNTAX = {
         (2, 1),
         "unknown language plugin 'prom': the `prom` plugin was removed in cobra4 1.0",
     ),
+    "plugin-at-the-top": (
+        "# A comment.\n\n  lang use prom\nx = 1\n",
+        (3, 3),
+        "unknown language plugin 'prom': the `prom` plugin was removed in cobra4 1.0",
+    ),
 }
 CHECKER = {
     "mode": (
@@ -542,6 +547,37 @@ def test_plugin_that_never_existed_is_not_called_removed() -> None:
     with pytest.raises(ValueError) as caught:
         preprocess("lang use nope\nx = 1\n")
     assert str(caught.value) == "unknown language plugin 'nope'"
+
+
+@pytest.mark.parametrize("command", ["check", "run", "build", "fmt", "doc"])
+@pytest.mark.parametrize(
+    ("name", "sentence", "help_lines"),
+    [
+        ("prom", SYNTAX["plugin"][2], [f"help: {GUIDE}"]),
+        ("nope", "unknown language plugin 'nope'", []),
+    ],
+)
+def test_plugin_named_first_is_reported_like_any_syntax_error(
+    c4, command: str, name: str, sentence: str, help_lines: list[str]
+) -> None:
+    """The whole report: the message, the place, the line, and the help if any."""
+    status, printed = c4(command, f"lang use {name}\nx = 1\n")
+    assert status == 2
+    assert printed.splitlines() == [
+        f"error: {sentence}",
+        "  --> test_program.c4:1:1",
+        "   |",
+        f"   1 | lang use {name}",
+        "   | ^",
+        *help_lines,
+    ]
+
+
+def test_studio_marks_an_unknown_plugin_named_first() -> None:
+    """The editor can show the place, below a plugin that exists too."""
+    [error] = inspect_source("lang use sql\nlang use nope\nx = 1\n").diagnostics
+    assert "unknown language plugin 'nope'" in error.message
+    assert (error.line, error.column) == (2, 1)
 
 
 # ---------- parallel ----------

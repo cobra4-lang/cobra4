@@ -22,7 +22,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 from cobra4 import removed
-from cobra4.parser import uses_removed_plugin
+from cobra4.parser import ParseError, uses_removed_plugin
 from cobra4.plugins.api import LanguagePlugin, _get_plugin
 
 _LANG_USE_RE = re.compile(r"^\s*lang\s+use\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
@@ -49,12 +49,58 @@ def _autoload(name: str) -> LanguagePlugin | None:
     return _get_plugin(name)
 
 
-def _unknown_plugin(name: str) -> ValueError:
-    """Return the error for ``lang use name`` when there is no such plugin."""
+class UnknownPluginError(ParseError, ValueError):
+    """A ``lang use`` above the first statement names no plugin there is.
+
+    It is a syntax error like the one for a directive below a statement, and a
+    ``ValueError`` for callers that only ask about the name. Its text shows the
+    place when the caller of the loader has named the file.
+    """
+
+    def __str__(self) -> str:
+        """Return the full report, or the message and the help without a file."""
+        if self.source_path is not None:
+            return super().__str__()
+        return f"{self.message}\nhelp: {self.hint}" if self.hint else self.message
+
+
+def _unknown_plugin(
+    name: str, line: str, number: int, source_path: str | None
+) -> UnknownPluginError:
+    """Return the error for ``lang use name``, written as ``line``."""
     removal = removed.PLUGINS.get(name)
-    if removal is None:
-        return ValueError(f"unknown language plugin '{name}'")
-    return ValueError(f"{removal.sentence}\nhelp: {removal.help}")
+    return UnknownPluginError(
+        message=removal.sentence if removal else f"unknown language plugin '{name}'",
+        line=number,
+        column=len(line) - len(line.lstrip()) + 1,
+        source_path=source_path,
+        snippet=line.rstrip(),
+        hint=removal.help if removal else None,
+    )
+
+
+def load_plugins(
+    lines: list[str], source_path: str | None = None
+) -> tuple[list[LanguagePlugin], int]:
+    """Load the plugins named above the first statement of a program.
+
+    Returns them with the index of the line where the first statement begins, and
+    raises ``UnknownPluginError`` for a name without a plugin.
+    """
+    plugins: list[LanguagePlugin] = []
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("//"):
+            continue
+        directive = _LANG_USE_RE.match(line.rstrip("\n"))
+        if directive is None:
+            return plugins, index
+        name = directive.group(1)
+        plugin = _autoload(name)
+        if plugin is None:
+            raise _unknown_plugin(name, line, index + 1, source_path)
+        plugins.append(plugin)
+    return plugins, len(lines)
 
 
 def _expand(
@@ -84,29 +130,14 @@ def _expand(
     return text
 
 
-def preprocess(source: str) -> PreprocessResult:
-    lines = source.splitlines(keepends=True)
-    plugin_names: list[str] = []
-    body_start = 0
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or stripped.startswith("//"):
-            continue
-        m = _LANG_USE_RE.match(line.rstrip("\n"))
-        if m:
-            plugin_names.append(m.group(1))
-            continue
-        body_start = i
-        break
-    else:
-        body_start = len(lines)
+def preprocess(source: str, source_path: str | None = None) -> PreprocessResult:
+    """Apply the language plugins of ``source``, which the parser then can read.
 
-    plugins: list[LanguagePlugin] = []
-    for name in plugin_names:
-        p = _autoload(name)
-        if p is None:
-            raise _unknown_plugin(name)
-        plugins.append(p)
+    ``source_path`` is the name of the program in the error about a plugin that
+    does not exist.
+    """
+    lines = source.splitlines(keepends=True)
+    plugins, _body_start = load_plugins(lines, source_path)
 
     transformed = _expand(lines, plugins)
     # Below the first statement a directive is blanked without a look at its name.
@@ -130,7 +161,9 @@ def preprocess(source: str) -> PreprocessResult:
     )
 
 
-def preserve_plugin_constructs(source: str) -> tuple[str, list, list[LanguagePlugin]]:
+def preserve_plugin_constructs(
+    source: str, source_path: str | None = None
+) -> tuple[str, list, list[LanguagePlugin]]:
     """Strip plugin directives + extract preservable plugin constructs.
 
     Used by ``c4 fmt``: lets the formatter parse the bare cobra4 body
@@ -143,27 +176,11 @@ def preserve_plugin_constructs(source: str) -> tuple[str, list, list[LanguagePlu
     - ``restorers`` is a list of ``(sentinel, original)`` to substitute
       back into the formatted output.
     - ``plugins`` is the active plugin list (for ``lang use`` re-prepend).
+
+    ``source_path`` serves the same purpose as for :func:`preprocess`.
     """
     lines = source.splitlines(keepends=True)
-    plugin_names: list[str] = []
-    body_idx = len(lines)
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or stripped.startswith("//"):
-            continue
-        m = _LANG_USE_RE.match(line.rstrip("\n"))
-        if m:
-            plugin_names.append(m.group(1))
-            continue
-        body_idx = i
-        break
-
-    plugins: list[LanguagePlugin] = []
-    for name in plugin_names:
-        p = _autoload(name)
-        if p is None:
-            raise _unknown_plugin(name)
-        plugins.append(p)
+    plugins, body_idx = load_plugins(lines, source_path)
 
     body_lines = lines[body_idx:]
     body = "".join(body_lines)

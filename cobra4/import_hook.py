@@ -48,7 +48,7 @@ def _compile_c4(path: Path) -> object:
 
     info = path.stat()
     src = path.read_text(encoding="utf-8")
-    pre = preprocess(src)
+    pre = preprocess(src, str(path))
     module = parse(pre.source, source_path=str(path))
     py_src = generate(lower(module), cobra4_path=str(path)).code
     if pre.plugins:
