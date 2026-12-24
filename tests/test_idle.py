@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from cobra4 import cli
@@ -187,10 +188,16 @@ def test_idle_custom_snippets_roundtrip(tmp_path: Path) -> None:
 
 
 def test_idle_terminal_command_runs_in_project_root(tmp_path: Path) -> None:
-    result = run_terminal_command("pwd", cwd=str(tmp_path), timeout=10)
+    """The command runs in the project's directory, in the shell of the system."""
+    # The built-in command of each shell that prints the current directory. On
+    # Windows a `pwd` exists only where some Unix tools are installed, and it
+    # writes paths in a form of its own.
+    show_directory = "cd" if os.name == "nt" else "pwd"
+    result = run_terminal_command(show_directory, cwd=str(tmp_path), timeout=10)
 
     assert result["ok"], result["stderr"]
-    assert result["stdout"].strip() == str(tmp_path)
+    # The terminal follows links to the project before it starts the command.
+    assert result["stdout"].strip() == str(tmp_path.resolve())
 
 
 def test_idle_ui_includes_theme_icons_and_tree_auto_refresh() -> None:
