@@ -6,6 +6,7 @@ as a user does, and works in it.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -38,3 +39,15 @@ def test_every_file_of_a_new_project_passes_check(
         if done.status != 0:
             failed.append(done.output)
     assert not failed, "\n".join(failed)
+
+
+@pytest.mark.parametrize("template", sorted(TEMPLATES))
+def test_the_tests_of_a_new_project_pass(tmp_path: Path, template: str) -> None:
+    """``c4 test`` finds the tests of a new project, and they pass."""
+    project = _new_project(tmp_path, template)
+    done = c4("test", cwd=project)
+    assert done.status == 0, done.output
+    # `c4 test` ends without an error when it finds no test at all.
+    assert re.search(
+        r"^[1-9]\d* passed, 0 failed ", done.output, re.MULTILINE
+    ), done.output

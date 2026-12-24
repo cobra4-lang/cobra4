@@ -105,6 +105,10 @@ serve handler on :8080
 _HTTP_SERVICE_TEST = """\
 # tests/test_handler.c4
 use cobra4.stdlib.test as t
+use sys
+
+# `c4 test` runs in the project's directory, and main.c4 is in src/.
+sys.path.insert(0, "src")
 use main
 
 fn test_health() {
