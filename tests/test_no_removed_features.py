@@ -314,6 +314,62 @@ PROGRAM_FORMS = {
     ),
 }
 
+# The tools of the language keep its words in lists: what an editor completes, what
+# a grammar colours. There a removed word has nothing around it that the patterns
+# above could tell from ordinary text, so these look for the list. They are for the
+# files of the product only; elsewhere such a list may be about anything.
+PRODUCT = ("cobra4/", "editor/")
+
+
+def _in_a_word_list(name: str) -> str:
+    """Return a pattern for ``name`` as an item of an alternation or of a list."""
+    quote = "[\"']"
+    # The word may have a blank behind it, as the completions of the REPL do.
+    item = rf"{quote}{name}\s*{quote}"
+    # A key of a mapping is no item, and neither is the value behind a key.
+    not_a_key = r"(?!\s*:)"
+    not_a_value = r"(?<!:)(?<!:\s)"
+    return "|".join(
+        (
+            # Between the bars of a regular expression, or at one of its ends.
+            rf"(?<=[|(^\"'])\b{name}(?=\|)",
+            rf"(?<=\|){name}(?=[|)$\\\"'])",
+            # Before another string, but not as the first argument of a call.
+            rf"(?<!\w\(){not_a_value}{item}\s*,\s*{quote}",
+            # Behind another string.
+            rf"{quote}\s*,\s*{item}{not_a_key}",
+            # First or alone between brackets that are not an index.
+            rf"(?<![\w)\]])\[\s*{item}\s*[,\]]",
+            rf"\{{\s*{item}\s*[,}}]",
+        )
+    )
+
+
+PRODUCT_FORMS = {
+    **{
+        f"`{name}` in a list of words": Word(
+            _in_a_word_list(name),
+            f'keywords = [\n    "serve ",\n    "{name} ",\n]',
+            f'{name} = f({name}) | {name}\nd["{name}"] = d.get("{name}", "")\n'
+            f'e = {{"a": "b", "{name}": 1, "kind": "{name}", "c": 2}}',
+        )
+        for name in ("deploy", "resource", "agent", "inventory", "fan_out", "fleet")
+    },
+    # An ordinary word, unless it stands beside one that only the language had.
+    "`to` in a list of words": Word(
+        r"\bto\|(?:deploy|resource|agent)\b|\b(?:deploy|resource|agent)\|to\b"
+        r"""|["']to\s*["']\s*,\s*["'](?:deploy|resource|agent)\b"""
+        r"""|["'](?:deploy|resource|agent)\s*["']\s*,\s*["']to\b""",
+        'names = ["from", "to", "deploy"]',
+        'copy("from", "to")\nmessage = ["from", "to", "subject"]',
+    ),
+    "snippet of a removed statement": Word(
+        r"\b(?:deploy|resource) \$(?:\{|\d)",
+        '"deploy ${1:name} to ${2:target}"',
+        '"each ${1:x} in ${2:deploy} {"',
+    ),
+}
+
 # The first line of each error about a form that the parser refuses by name.
 REMOVAL_SENTENCES = {
     removed.USE_PATH.sentence,
@@ -332,6 +388,7 @@ def _compiled(words: dict[str, Word]) -> dict[str, re.Pattern[str]]:
 
 PATTERNS = _compiled(VOCABULARY)
 PROGRAM_PATTERNS = _compiled(PROGRAM_FORMS)
+PRODUCT_PATTERNS = _compiled(PRODUCT_FORMS)
 
 # More forms, for the patterns that join several words: each must be found.
 MORE_FORMS = (
@@ -526,15 +583,18 @@ def references(root: Path, name: str) -> list[str]:
     ]
     lines = text.split("\n")
     in_text = PATTERNS
+    if name.startswith(PRODUCT):
+        in_text = in_text | PRODUCT_PATTERNS
     refusal = _refusal(text.replace("\r\n", "\n")) if name.endswith(".c4") else None
     if refusal is not None:
-        in_text = PATTERNS | PROGRAM_PATTERNS
+        in_text = in_text | PROGRAM_PATTERNS
         if refusal.message in REMOVAL_SENTENCES:
             found.append(f"{name}:{refusal.line}: refused: {refusal.message}")
     for what, pattern in in_text.items():
         for match in pattern.finditer(text):
-            # A match may begin with the white space of the lines before.
-            start = match.end() - len(match[0].lstrip())
+            # A match may begin with the end of the lines before: white space, or
+            # the string and the comma in front of an item of a list.
+            start = match.end() - len(match[0].lstrip(" \t\r\n\f\v\"',"))
             number = text.count("\n", 0, start) + 1
             found.append(f"{name}:{number}: {what}: {lines[number - 1].strip()[:120]}")
     return found
@@ -581,6 +641,50 @@ def test_program_pattern_finds_the_statement_and_nothing_else(name: str) -> None
     word = PROGRAM_FORMS[name]
     assert PROGRAM_PATTERNS[name].search(word.found)
     assert not PROGRAM_PATTERNS[name].search(word.left_alone)
+
+
+@pytest.mark.parametrize("name", PRODUCT_FORMS)
+def test_product_pattern_finds_the_word_and_nothing_else(name: str) -> None:
+    """The patterns for lists of words have the same two sides."""
+    word = PRODUCT_FORMS[name]
+    assert PRODUCT_PATTERNS[name].search(word.found)
+    found = [
+        other for other, p in PRODUCT_PATTERNS.items() if p.search(word.left_alone)
+    ]
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        # A completion list, its last item without a comma, and a set of one.
+        ('["to", "deploy"]', ["`deploy`", "`to`"]),
+        ("x = {'resource'}", ["`resource`"]),
+        ('w = ("agent", "resource")', ["`resource`", "`agent`"]),
+        ('"prefix": ["deploy"],', ["`deploy`"]),
+        # The alternation of a grammar, as JSON and as a script write it.
+        (
+            '"match": "\\\\b(on|to|deploy|resource|agent)\\\\b"',
+            ["`deploy`", "`resource`", "`agent`", "`to`"],
+        ),
+        ("/^(inventory|on|agent)$/", ["`agent`", "`inventory`"]),
+        ("'resource|on'", ["`resource`"]),
+        ('"resource ${1:name} = ${2:kind} {"', ["snippet"]),
+        ('"deploy $1 to $2"', ["snippet"]),
+    ],
+)
+def test_removed_words_are_found_in_a_file_of_the_product(
+    text: str, names: list[str], tmp_path: Path
+) -> None:
+    """Each word is named, at its line; other files may have such lists."""
+    for folder in ("cobra4", "editor", "docs"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "a.json").write_text(f"\n{text}\n", encoding="utf-8")
+    for name in ("cobra4/a.json", "editor/a.json"):
+        found = references(tmp_path, name)
+        assert [line.split(": ")[1].split(" ")[0] for line in found] == names
+        assert all(line.startswith(f"{name}:2: ") for line in found)
+    assert references(tmp_path, "docs/a.json") == []
 
 
 @pytest.mark.parametrize("form", MORE_FORMS)
