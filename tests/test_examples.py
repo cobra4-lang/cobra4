@@ -7,11 +7,16 @@ configured per-example.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import runpy
 import subprocess
 import sys
 import tempfile
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -86,16 +91,66 @@ def test_example_05_schedule():
         assert _run_example(EXAMPLES / "05_schedule.c4", Path(d)) == 0
 
 
-@pytest.mark.skipif(
-    os.environ.get("CI") == "true" or os.environ.get("COBRA4_OFFLINE") == "1",
-    reason="healthcheck example needs network; skip in CI/offline",
-)
-def test_example_02_healthcheck_offline_only():
-    # Run only when network is available locally; skip in CI.
-    with tempfile.TemporaryDirectory() as d:
-        # Don't fail on non-zero exit: the example exits 0 even if some
-        # hosts are unreachable (it logs warnings).
-        assert _run_example(EXAMPLES / "02_healthcheck.c4", Path(d)) == 0
+class _HealthHandler(BaseHTTPRequestHandler):
+    """Answers 200 at ``/up`` and 503 at every other path."""
+
+    def do_GET(self) -> None:
+        """Send the status and a body of five bytes."""
+        self.send_response(200 if self.path == "/up" else 503)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", "5")
+        self.end_headers()
+        self.wfile.write(b"hello")
+
+    def log_message(self, format: str, *args: object) -> None:
+        """Keep the output of the tests free of one line per request."""
+
+
+@pytest.fixture
+def health_server() -> Iterator[str]:
+    """Run a server on a free loopback port; the value is its base URL."""
+    with ThreadingHTTPServer(("127.0.0.1", 0), _HealthHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_example_02_healthcheck(tmp_path: Path, health_server: str) -> None:
+    """The example tells the hosts that answer from those that do not.
+
+    Its list names real sites. The test gives it a local server instead and
+    leaves the rest of the program as it is.
+    """
+    source = (EXAMPLES / "02_healthcheck.c4").read_text(encoding="utf-8")
+    hosts = json.dumps([f"{health_server}/up", f"{health_server}/broken"])
+    source, replaced = re.subn(
+        r"^hosts = \[.*?^\]$",
+        lambda _match: f"hosts = {hosts}",
+        source,
+        flags=re.DOTALL | re.MULTILINE,
+    )
+    # Nothing else in the program may name a host, or it would be asked.
+    assert replaced == 1 and source.count("://") == 2
+    program = tmp_path / "02_healthcheck.c4"
+    program.write_text(source, encoding="utf-8")
+    # A proxy of the developer's must not stand between the two.
+    env = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+    proc = subprocess.run(
+        [sys.executable, "-m", "cobra4.cli", "run", str(program)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert f"msg=up url={health_server}/up size=5" in proc.stderr
+    assert f"msg=down url={health_server}/broken" in proc.stderr
+    assert "msg=summary ok=1 total=2" in proc.stderr
 
 
 def test_example_09_log_analyzer_runs_via_cli():
