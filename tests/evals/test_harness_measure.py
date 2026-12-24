@@ -30,8 +30,13 @@ def test_measure_cobra4_uses_the_lexer_of_the_checkout(
     assert measure(f, "cobra4") == Size(tokens=7, lines=2)
     f.write_text("x = `\n", encoding="utf-8")
     assert measure(f, "cobra4") == Size(tokens=None, lines=1)
-    # A checkout without a lexer is a set-up mistake, not a bad solution.
-    monkeypatch.setenv("EXAM_C4_HOME", str(tmp_path))
+    # A checkout without a lexer is a set-up mistake, not a bad solution. The
+    # checkout holds a package all the same: Python would otherwise go on to a
+    # cobra4 that is installed on this machine, and use the lexer of that one.
+    checkout = tmp_path / "checkout"
+    (checkout / "cobra4").mkdir(parents=True)
+    (checkout / "cobra4" / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv("EXAM_C4_HOME", str(checkout))
     with pytest.raises(RuntimeError, match="EXAM_C4_HOME"):
         measure(f, "cobra4")
 
