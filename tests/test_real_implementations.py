@@ -90,7 +90,8 @@ def test_parser_error_recovery():
 
 def test_sql_plugin_with_sqlalchemy():
     """sql_run actually executes against SQLAlchemy when configured."""
-    pytest.importorskip("sqlalchemy")
+    import sqlalchemy  # noqa: F401  (without the `sql` extra the test fails here)
+
     from cobra4.plugins.builtin import sql as sql_plugin
     from cobra4.plugins.builtin.sql import configure, sql_run
 
@@ -308,7 +309,8 @@ def test_log_analyzer_example_runs():
 
 def test_webhook_router_example_compiles_and_runs():
     """The webhook router parses + executes against an in-memory SQLite."""
-    pytest.importorskip("sqlalchemy")
+    import sqlalchemy  # noqa: F401  (without the `sql` extra the test fails here)
+
     src_path = PROJECT_ROOT / "examples" / "10_webhook_router.c4"
     src = src_path.read_text(encoding="utf-8")
     from cobra4.parser import parse
