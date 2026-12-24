@@ -7,13 +7,15 @@ its own method via the ``-> name`` annotations in the grammar.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Optional
 
 from lark import Token, Transformer, v_args
-from lark.exceptions import UnexpectedInput
+from lark.exceptions import LarkError, UnexpectedInput
 
 from cobra4 import ast_nodes as N
+from cobra4 import removed
 from cobra4.lexer import get_parser
 
 # ---------- Errors ----------
@@ -1005,14 +1007,139 @@ def _has_interpolation(s: str) -> bool:
     return False
 
 
+# ---------- Removed forms ----------
+
+# A statement can begin at the start of the text, on a new line, beside a brace,
+# and, because nothing has to separate two statements, after a finished value.
+_BEFORE_STATEMENT = frozenset(
+    {"_NL", "LBRACE", "RBRACE", "RPAR", "RSQB", "NAME", "NUMBER", "STRING"}
+)
+# Words that continue an expression, so what stands before them is a value.
+_INFIX_WORDS = frozenset({"if", "in", "is", "and", "or", "not"})
+_OPENING = frozenset({"LPAR", "LSQB", "LBRACE"})
+_CLOSING = frozenset({"RPAR", "RSQB", "RBRACE"})
+
+
+def _readable_tokens(source: str) -> list[Token]:
+    """Return the tokens of ``source``, up to the first text that is not one."""
+    tokens: list[Token] = []
+    try:
+        for token in get_parser().lex(source):
+            tokens.append(token)
+    except LarkError:
+        pass  # The parser reports it, unless something is wrong before it.
+    return tokens
+
+
+def _is_name(token: Token) -> bool:
+    """Tell whether ``token`` can be the name after the word of a statement.
+
+    Without its context the lexer takes a word such as ``event`` or ``task`` for
+    a keyword, although a program may use it as a name.
+    """
+    return token.isidentifier() and token not in _INFIX_WORDS
+
+
+def _has_follower(
+    tokens: list[Token], start: int, statement: removed.RemovedStatement
+) -> bool:
+    """Tell whether a name at ``start`` and then the statement's follower come."""
+    if start >= len(tokens) or not _is_name(tokens[start]):
+        return False
+    at = start + 1
+    while statement.any_target and at < len(tokens):
+        if tokens[at].type == "DOT":
+            at += 2  # The dot and the attribute.
+        elif tokens[at].type in ("LPAR", "LSQB"):
+            # Skip to the bracket that closes this one.
+            depth = 0
+            while at < len(tokens):
+                depth += (tokens[at].type in _OPENING) - (tokens[at].type in _CLOSING)
+                at += 1
+                if depth == 0:
+                    break
+        else:
+            break
+    return at < len(tokens) and tokens[at] == statement.follower
+
+
+def _removed_forms(source: str) -> Iterator[tuple[Token, removed.Removal]]:
+    """Yield the removed statements, imports and plugins ``source`` uses.
+
+    Each comes with the token it starts at, in the order of the text. Working on
+    tokens means that strings and comments never count.
+    """
+    tokens = _readable_tokens(source)
+    for at, token in enumerate(tokens):
+        before = tokens[at - 1].type if at else "_NL"
+        after = tokens[at + 1] if at + 1 < len(tokens) else None
+        if token.type == "USE":
+            if after is not None and after.type == "STRING" and before != "DOT":
+                yield token, removed.USE_PATH
+        elif before not in _BEFORE_STATEMENT:
+            continue
+        elif token in removed.STATEMENTS:
+            statement = removed.STATEMENTS[token]
+            if _has_follower(tokens, at + 1, statement):
+                yield token, statement.removal
+        elif token == "lang" and after is not None and after.type == "USE":
+            plugin = tokens[at + 2] if at + 2 < len(tokens) else None
+            if plugin in removed.PLUGINS:
+                yield token, removed.PLUGINS[plugin]
+
+
+def uses_removed_plugin(source: str) -> bool:
+    """Tell whether the code of ``source`` has a ``lang use`` of a removed plugin."""
+    plugins = removed.PLUGINS.values()
+    return any(removal in plugins for _token, removal in _removed_forms(source))
+
+
+def _removal_error(
+    source: str, source_path: Optional[str], failure: Optional[UnexpectedInput]
+) -> Optional[ParseError]:
+    """Return the error for the first removed form in ``source``, if any.
+
+    ``failure`` is what stopped the parser. A removed form explains a failure at
+    or after it; a mistake that stands before it is reported first.
+    """
+    # The tokens are read a second time only for a program that failed or that
+    # has one of the words somewhere, be it in a string.
+    words = (*removed.STATEMENTS, "lang")
+    if failure is None and not any(word in source for word in words):
+        return None
+    token, removal = next(_removed_forms(source), (None, None))
+    if token is None or removal is None:
+        return None
+    # The parser gives no position, or a negative one, for the end of the text.
+    line = getattr(failure, "line", None) or 0
+    column = getattr(failure, "column", None) or 0
+    if line > 0 and (line, column) < (token.line, token.column):
+        return None
+    return ParseError(
+        message=removal.sentence,
+        line=token.line,
+        column=token.column,
+        source_path=source_path,
+        snippet=source.splitlines()[token.line - 1],
+        hint=removal.help,
+    )
+
+
 # ---------- Public API ----------
 
 
 def parse(source: str, source_path: Optional[str] = None) -> N.Module:
+    """Parse ``source`` into a module.
+
+    Raises ``ParseError`` for a syntax error and for a statement, an import or a
+    plugin that cobra4 no longer has, even when the text still parses.
+    """
     parser = get_parser()
     try:
         tree = parser.parse(source)
     except UnexpectedInput as e:
+        if removal := _removal_error(source, source_path, e):
+            raise removal from None
         line = getattr(e, "line", 0) or 0
         col = getattr(e, "column", 0) or 0
         snippet_line = (
@@ -1030,6 +1157,8 @@ def parse(source: str, source_path: Optional[str] = None) -> N.Module:
             snippet=snippet_line,
             hint=hint,
         ) from None
+    if removal := _removal_error(source, source_path, None):
+        raise removal
     return _Transformer().transform(tree)
 
 

@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import importlib
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 
+from cobra4 import removed
+from cobra4.parser import uses_removed_plugin
 from cobra4.plugins.api import LanguagePlugin, _get_plugin
 
 _LANG_USE_RE = re.compile(r"^\s*lang\s+use\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
@@ -46,6 +49,35 @@ def _autoload(name: str) -> LanguagePlugin | None:
     return _get_plugin(name)
 
 
+def _unknown_plugin(name: str) -> ValueError:
+    """Return the error for ``lang use name`` when there is no such plugin."""
+    removal = removed.PLUGINS.get(name)
+    if removal is None:
+        return ValueError(f"unknown language plugin '{name}'")
+    return ValueError(f"{removal.sentence}\nhelp: {removal.help}")
+
+
+def _expand(
+    lines: list[str], plugins: list[LanguagePlugin], keep: Collection[str] = ()
+) -> str:
+    """Blank the ``lang use`` lines and let each plugin rewrite the source.
+
+    A blank line takes the place of a directive, to preserve line numbers. The
+    directives of the plugins named in ``keep`` stay as they are.
+    """
+    cleaned = []
+    for line in lines:
+        directive = _LANG_USE_RE.match(line.rstrip("\n"))
+        if directive and directive.group(1) not in keep:
+            cleaned.append("\n")
+        else:
+            cleaned.append(line)
+    text = "".join(cleaned)
+    for plugin in plugins:
+        text = plugin.transform_source(text)
+    return text
+
+
 def preprocess(source: str) -> PreprocessResult:
     lines = source.splitlines(keepends=True)
     plugin_names: list[str] = []
@@ -67,20 +99,17 @@ def preprocess(source: str) -> PreprocessResult:
     for name in plugin_names:
         p = _autoload(name)
         if p is None:
-            raise ValueError(f"unknown language plugin '{name}'")
+            raise _unknown_plugin(name)
         plugins.append(p)
 
-    # Replace `lang use ...` lines with blank lines to preserve line numbers.
-    cleaned = []
-    for line in lines:
-        if _LANG_USE_RE.match(line.rstrip("\n")):
-            cleaned.append("\n")
-        else:
-            cleaned.append(line)
-    transformed = "".join(cleaned)
-
-    for plugin in plugins:
-        transformed = plugin.transform_source(transformed)
+    transformed = _expand(lines, plugins)
+    # Below the first statement a directive is blanked without a look at its name.
+    # One for a removed plugin stays, and the parser reports it at its line. It is
+    # still blanked where the line is only a part of a string.
+    if any(name in source for name in removed.PLUGINS):
+        kept = _expand(lines, plugins, keep=removed.PLUGINS)
+        if kept != transformed and uses_removed_plugin(kept):
+            transformed = kept
 
     extra_builtins: list[str] = []
     for p in plugins:
@@ -126,7 +155,7 @@ def preserve_plugin_constructs(source: str) -> tuple[str, list, list[LanguagePlu
     for name in plugin_names:
         p = _autoload(name)
         if p is None:
-            raise ValueError(f"unknown language plugin '{name}'")
+            raise _unknown_plugin(name)
         plugins.append(p)
 
     body_lines = lines[body_idx:]

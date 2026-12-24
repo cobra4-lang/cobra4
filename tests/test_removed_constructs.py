@@ -1,0 +1,296 @@
+"""What cobra4 1.0 removed is refused by name, wherever a program is read.
+
+A program written for an earlier version may still hold a removed form. It must
+get an error that says the form was removed and points to the migration guide,
+never a message about something else and never a run that silently does another
+thing. The words themselves stay free: a program may name its own things
+``deploy``, ``resource`` or ``to``.
+
+Statements, file imports and plugins are syntax errors, so every tool that reads
+a program reports them. The removed commands are tested in ``test_cli.py``.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from cobra4 import cli
+from cobra4.idle import inspect_source
+from cobra4.parser import ParseError, parse
+from cobra4.plugins import preprocess
+from cobra4.resolver import resolve
+from cobra4.tools.lsp import _Server, _Writer
+
+GUIDE = "See docs/migration-1.0.md."
+
+# ---------- The removed forms ----------
+
+# Program, the line and column of the removed form, and the sentence about it.
+SYNTAX = {
+    "deploy": (
+        "x = 1\ndeploy api to target\n",
+        (2, 1),
+        "the `deploy` statement was removed in cobra4 1.0",
+    ),
+    "resource": (
+        'resource bucket = aws.s3 { name: "demo" }\n',
+        (1, 1),
+        "the `resource` block was removed in cobra4 1.0",
+    ),
+    "use-path": (
+        'x = 1\nuse "lib/other.c4"\n',
+        (2, 1),
+        "use with a file path was removed in cobra4 1.0",
+    ),
+    "plugin": (
+        "x = 1\nlang use prom\nprint(x)\n",
+        (2, 1),
+        "unknown language plugin 'prom': the `prom` plugin was removed in cobra4 1.0",
+    ),
+}
+
+
+def _cases(forms: dict[str, tuple]) -> pytest.MarkDecorator:
+    """Run a test once for each form, with its name as the test's identifier."""
+    return pytest.mark.parametrize(
+        ("source", "position", "sentence"), forms.values(), ids=forms
+    )
+
+
+def _syntax_error(source: str) -> ParseError:
+    """Read ``source`` as the command line does; return its syntax error."""
+    with pytest.raises(ParseError) as caught:
+        parse(preprocess(source).source)
+    return caught.value
+
+
+# ---------- Every surface ----------
+
+
+@pytest.fixture
+def c4(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Callable[[str, str], tuple[int, str]]:
+    """Return a function that gives a program to a command of ``c4``."""
+    monkeypatch.chdir(tmp_path)
+
+    def command(name: str, source: str) -> tuple[int, str]:
+        """Return the exit status of ``c4 NAME`` and everything it printed."""
+        # The name makes `c4 test` take the file for a test.
+        Path("test_program.c4").write_text(source, encoding="utf-8")
+        try:
+            status = cli.main([name, "test_program.c4"])
+        except SystemExit as stopped:
+            status = stopped.code
+        printed = capsys.readouterr()
+        return status, printed.out + printed.err
+
+    return command
+
+
+def _published(source: str) -> list[dict]:
+    """Open ``source`` in the language server; return what it publishes."""
+    stream = io.BytesIO()
+    document = {"uri": "file:///program.c4", "text": source}
+    _Server().handle(
+        {"method": "textDocument/didOpen", "params": {"textDocument": document}},
+        _Writer(stream),
+    )
+    _header, body = stream.getvalue().split(b"\r\n\r\n", 1)
+    return json.loads(body)["params"]["diagnostics"]
+
+
+@pytest.mark.parametrize("command", ["check", "run", "build"])
+@_cases(SYNTAX)
+def test_the_command_line_refuses_the_program(
+    c4, command: str, source: str, position: tuple[int, int], sentence: str
+) -> None:
+    """The program is refused before it starts, with the place and the reason."""
+    status, printed = c4(command, source)
+    assert status == 2
+    assert sentence in printed
+    assert f"{position[0]}:{position[1]}" in printed
+    [help_line] = [ln for ln in printed.splitlines() if ln.startswith("help: ")]
+    assert help_line.endswith(GUIDE)
+
+
+@_cases(SYNTAX)
+def test_c4_test_reports_the_file(
+    c4, source: str, position: tuple[int, int], sentence: str
+) -> None:
+    """A test file with a removed form fails to compile, for that reason."""
+    status, printed = c4("test", source + "\nfn test_nothing() { pass }\n")
+    assert status == 1
+    assert "<compile>" in printed
+    assert sentence in printed and GUIDE in printed
+
+
+@_cases(SYNTAX)
+def test_the_language_server_publishes_the_error(
+    source: str, position: tuple[int, int], sentence: str
+) -> None:
+    """An editor shows one error, at the form, that names the guide."""
+    [error] = [d for d in _published(source) if d["severity"] == 1]
+    assert error["message"].startswith(f"{sentence}\nhelp: ")
+    assert error["message"].endswith(GUIDE)
+    line, column = position
+    assert error["range"]["start"] == {"line": line - 1, "character": column - 1}
+
+
+def test_other_syntax_errors_keep_their_published_text() -> None:
+    """Only a removal adds its help line to what the editor shows."""
+    [error] = _published("fn f() x\n")
+    assert "help:" not in error["message"]
+
+
+@_cases(SYNTAX)
+def test_studio_shows_the_error(
+    source: str, position: tuple[int, int], sentence: str
+) -> None:
+    """The check of Studio refuses the program and marks the place."""
+    result = inspect_source(source)
+    assert not result.ok
+    [error] = [d for d in result.diagnostics if d.severity == "error"]
+    assert sentence in error.message and error.message.endswith(GUIDE)
+    assert (error.line, error.column) == position
+
+
+# ---------- Statements ----------
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # As the first thing of a block, after another statement on the line,
+        # and with a dotted name or a call where a plain name can stand.
+        "fn go() { deploy api to target }\n",
+        "if ready {\n    x = 1\n    deploy api to target\n}\n",
+        "x = f() deploy api to target\n",
+        "deploy app.handler to target\n",
+        "deploy make(1, [2]) to target\n",
+        "deploy event to target\n",
+        # `lambda` is a word of Python, so this used to fail in Python only.
+        'deploy api to aws.lambda(region="eu-west-1")\n',
+        # The parser stops inside the block; the statement is what is wrong.
+        'deploy api to aws.lambda() {\n    env from ".env"\n}\n',
+        "deploy api to {\n",
+        # What follows cannot be read at all.
+        "deploy api to target\n$\n",
+    ],
+)
+def test_deploy_statement_is_found(source: str) -> None:
+    """The error is about the statement and stands at its first word."""
+    error = _syntax_error(source)
+    assert error.message == "the `deploy` statement was removed in cobra4 1.0"
+    before = source[: source.index("deploy")]
+    line = before.count("\n") + 1
+    assert (error.line, error.column) == (line, len(before.rpartition("\n")[2]) + 1)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Every name is defined, so this used to run and do something else.
+        "resource = 1\ny = 2\nresource x = y { }\nprint(x)\n",
+        'resource artifacts = aws.s3 {\n    region: "eu-west-1"\n}\n',
+        "resource data = local.file { }\n",
+        "fn go() { resource x = y { } }\n",
+    ],
+)
+def test_resource_block_is_found(source: str) -> None:
+    """The error is about the block, also where the program used to run."""
+    message = _syntax_error(source).message
+    assert message == "the `resource` block was removed in cobra4 1.0"
+
+
+def test_an_earlier_syntax_error_comes_first() -> None:
+    """A removed form further down does not hide a mistake above it."""
+    error = _syntax_error("x = )\ndeploy api to target\n")
+    assert error.line == 1
+    assert "removed" not in error.message
+
+
+# ---------- use ----------
+
+
+@pytest.mark.parametrize("target", ['"json"', "'lib/other.c4'", '"""other.c4"""'])
+def test_use_with_any_string_is_found(target: str) -> None:
+    """The help says how to write the module instead."""
+    error = _syntax_error(f"use {target}\n")
+    assert error.message == "use with a file path was removed in cobra4 1.0"
+    assert error.hint is not None and "`use json`" in error.hint
+
+
+# ---------- lang use ----------
+
+
+@pytest.mark.parametrize("name", ["graphql", "llm", "prom", "regex", "yaml"])
+def test_removed_plugin_is_named_above_and_below_the_first_statement(name: str) -> None:
+    """The place of the line does not matter."""
+    sentence = (
+        f"unknown language plugin '{name}': "
+        f"the `{name}` plugin was removed in cobra4 1.0"
+    )
+    with pytest.raises(ValueError) as caught:
+        preprocess(f"lang use {name}\nx = 1\n")
+    first, last = str(caught.value).splitlines()
+    assert first == sentence
+    assert last.startswith("help: ") and last.endswith(GUIDE)
+    error = _syntax_error(f"x = 1\nlang use {name}\n")
+    assert (error.message, error.line) == (sentence, 2)
+
+
+def test_removed_plugin_is_found_below_a_block_of_sql() -> None:
+    """The text of the query is not code, so it cannot hide the line."""
+    source = (
+        "lang use sql\n"
+        "rows = sql { SELECT 'a;b' FROM t WHERE c = $1 }\n"
+        "lang use prom\n"
+    )
+    assert _syntax_error(source).line == 3
+
+
+def test_plugin_that_never_existed_is_not_called_removed() -> None:
+    """Any other name keeps its message."""
+    with pytest.raises(ValueError) as caught:
+        preprocess("lang use nope\nx = 1\n")
+    assert str(caught.value) == "unknown language plugin 'nope'"
+
+
+# ---------- Not errors ----------
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "deploy = 3\nresource = 2\nto = 1\n",
+        "fn resource(to) = to\nresource(1)\n",
+        "fn deploy(resource) { return resource }\ndeploy(resource=1)\n",
+        'd = {"deploy": 1, "resource": 2}\n',
+        "deploy = 1\nto = 2\nd = {deploy: to}\n",
+        # The words after something they belong to, and as operands.
+        "x.deploy = 1\nx.resource = y\n",
+        "r = deploy in to\nr = deploy if to else 1\nr = deploy and to\n",
+        "r = [each_one, deploy if to else 1]\n{ deploy or to }\n",
+        "if deploy { resource = to }\nfor resource in deploy { to = 1 }\n",
+        "resource += 1\nresource == x\nresource.name = 1\nresource[0] = 1\n",
+        # A line break ends the statement.
+        "deploy\napi\nto\nresource\nx = 1\n",
+        "lang\nuse prom\n",
+        "use resource\nuse deploy as to\nuse yaml\nuse regex\n",
+        # Text is not code.
+        'print("deploy api to target")\n# resource x = y { }\n',
+        '"""\ndeploy api to target\nresource x = y\nuse "a.c4"\nlang use prom\n"""\n',
+        "x = 1  # use \"a.c4\" and lang use prom\ns = 'resource x = 1'\n",
+        "r = each i in xs in parallel(workers=2, timeout=1) { i }\n",
+        "f(mode=1, host=2)\n",
+    ],
+)
+def test_the_words_stay_ordinary_names(source: str) -> None:
+    """No removed form is seen where there is none."""
+    assert resolve(parse(preprocess(source).source)).errors == []

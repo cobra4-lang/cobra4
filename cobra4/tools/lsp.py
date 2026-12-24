@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from cobra4.parser import parse, ParseError, parse_collect_errors
+from cobra4.removed import SEE_GUIDE
 from cobra4.resolver import resolve
 from cobra4.typecheck import TypeChecker
 from cobra4.tools.fmt import FormatRefused, format_source_safely
@@ -243,12 +244,14 @@ class _Server:
         try:
             module = parse(text, source_path=uri)
         except ParseError as e:
+            # Of the syntax errors, only those about a removed form show their help.
+            removal_help = e.hint if (e.hint or "").endswith(SEE_GUIDE) else None
             diags.append(
                 {
                     "range": _range(e.line - 1, e.column - 1, e.line - 1, e.column),
                     "severity": 1,  # error
                     "source": "cobra4",
-                    "message": e.message,
+                    "message": _with_help(e.message, removal_help),
                 }
             )
             module = None
@@ -1001,6 +1004,11 @@ def _range(start_line: int, start_col: int, end_line: int, end_col: int) -> dict
         "start": {"line": max(0, start_line), "character": max(0, start_col)},
         "end": {"line": max(0, end_line), "character": max(0, end_col)},
     }
+
+
+def _with_help(message: str, help_text: Optional[str]) -> str:
+    """Return ``message`` with its help on a line below, when there is one."""
+    return f"{message}\nhelp: {help_text}" if help_text else message
 
 
 def run() -> int:
