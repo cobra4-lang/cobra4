@@ -26,7 +26,11 @@ All notable changes to Cobra4 are recorded here.
 - `c4 init` now writes the files of a new project as UTF-8, so on Windows `c4 check` and `c4 run` accept them.
 - The traceback of `c4 run` now leaves out cobra4's own frame on Windows too, and on Linux and macOS keeps the frames of a program's own module named `cli.py`.
 - The traceback of a failed test in `c4 test` now leaves out cobra4's own frames on Windows too, so that they no longer push the line of the test out of view.
-- The traceback of `c4 run` now shows source lines with non-ASCII text correctly on Windows, where it could show garbled text or an unrelated `UnicodeDecodeError`.
+- The traceback of `c4 run` now reads the program as UTF-8, so on Windows its source lines are no longer garbled and no unrelated `UnicodeDecodeError` takes the place of the program's error.
+- `c4` no longer ends with `UnicodeEncodeError` when its output goes to a file or a pipe and holds a character the system's encoding lacks, the usual case on Windows: the character is written as an escape such as `\u2192`, except in a program that `c4 fmt` or `c4 build` prints. Setting `PYTHONUTF8=1` gives UTF-8 output instead. A program that caught this error from `print` to fall back to other text now gets the escape under `c4`, unless it first calls `sys.stdout.reconfigure(errors="strict")`.
+- `c4 fmt` and `c4 build` now stop with an error that names `-w` or `-o` and `PYTHONUTF8=1` where printing a program used to end with `UnicodeEncodeError`.
+- The fixed text of the header of generated code is now plain ASCII, so on Windows the output of `c4 build FILE` for an ASCII program at an ASCII path can be saved from `cmd` or by another program and run; in Windows PowerShell, whose `>` can save it as UTF-16, use `-o`.
+- `c4 bench --compare` heads its column with `delta%`, in plain ASCII.
 
 ### Changed
 
@@ -35,6 +39,7 @@ All notable changes to Cobra4 are recorded here.
 - Studio now refuses to duplicate a directory into itself.
 - Studio no longer expands `~` in a path, and accepts an absolute path only inside the project directory.
 - Other file requests of Studio now wait while a long delete, a long copy, or a search over a large project is running.
+- Some output that used to work is now written differently. A program run by `c4` that caught `UnicodeEncodeError` from `print` to print something else now has the character printed as an escape instead of getting the error. The header of generated code has an ASCII hyphen where it had a dash, and `c4 bench --compare` heads its column with `delta%` where it had a Greek letter.
 
 ## 0.6.2 - 2026-06-07
 
