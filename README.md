@@ -44,9 +44,9 @@ adults = each r in rows where int(r["age"]) >= 18 { r }
 save(adults, "./adults.json")
 ```
 
-`read` and `save` route on URI scheme + extension + MIME — `s3://`,
-`https://`, `parquet`, `jsonl`, anything a library has registered. No
-wrapper code per source.
+`read` and `save` route on URI scheme + extension + MIME — `https://`,
+`csv`, `jsonl`, `yaml`. A library can register more sources for `read`.
+No wrapper code per source.
 
 ### 2. Webhook server, with auth and pattern-matched routing
 
@@ -75,11 +75,11 @@ urls = read("./targets.txt")
 
 every 5 minutes {
     results = each url in urls in parallel(workers=10) { fetch(url) }
-    save(results, "s3://bucket/snapshots/{now()}.jsonl")
+    save(results, "./results.jsonl")
 }
 ```
 
-`every`, `each ... in parallel`, smart `save` to S3 — built in. Run with
+`every`, `each ... in parallel`, smart `save` — built in. Run with
 `c4 serve job.c4` and you have a daemon.
 
 ---
@@ -89,8 +89,8 @@ every 5 minutes {
 1. **Readability first** — no esoteric operators (no `|>`), English keywords.
 2. **One line = one program** — cloud/distributed patterns are syntax.
 3. **General-purpose** — anything Python does, cobra4 does.
-4. **Extensible on two axes** — *libraries* extend the runtime,
-   *language plugins* (`lang use sql`) extend the parser/AST. Both first-class.
+4. **Extensible** — *libraries* extend the runtime, and `lang use sql`
+   adds SQL blocks to the syntax.
 
 ## Quick start
 
@@ -112,7 +112,7 @@ For now, `c4 fmt` leaves a file that has a comment, and many files without
 one, unchanged and exits with status 1, as it does on the examples in this
 repository; see "Formatting" in the CLI reference, `docs/tooling/cli.md`.
 
-Optional extras: `pip install cobra4[aws,data,ssh,yaml,otel,dev]`.
+Optional extras: `pip install cobra4[yaml,sql,dev]`.
 
 For a project-level loop, see the
 [development workflow](https://cobra4-lang.github.io/cobra4/getting-started/workflow/).
@@ -136,8 +136,8 @@ User cobra4 code can opt in with `@smart`:
 @smart
 fn process(target) { return target }
 
-process.register(scheme="s3", fn=fn(t) { ... })
-process.register(type=DataFrame, fn=fn(df) { ... })
+process.register(fn(t) = "feed {t}", type=str, scheme="ftp")
+process.register(fn(n) = n + 1, type=int)
 ```
 
 Specificity wins. Ties at the same priority raise `AmbiguousDispatch`
@@ -148,24 +148,23 @@ to log every resolution.
 
 cobra4 is **alpha but real**: 513 tests pass, every example runs end-to-end,
 the runtime hardens itself against the obvious foot-guns (atomic `save`,
-`shell=False` by default for fleet, paramiko `RejectPolicy`, HTTP bound
-to localhost by default, …).
+`shell=False` by default in `run`, HTTP bound to localhost by default, …).
 
 | Surface              | Status |
 |----------------------|--------|
 | Compiler (Lark + AST + codegen + source-map)                              | ✅ |
 | Smart dispatch (`SmartFn`, `@smart`, type/scheme/ext/MIME/predicate)      | ✅ |
-| `read`/`save`: csv, json, yaml/yml, jsonl, txt, md, parquet × file/http/s3 | ✅ |
+| `read`/`save`: csv, json, yaml/yml, jsonl, txt, md files, and HTTP        | ✅ |
 | `each ... in parallel`, `every`, `on event from`, `serve`                | ✅ |
 | `match`/`case` with OR-patterns, guards, list/dict/tuple destructure     | ✅ |
 | Resolver + gradual type checker + dispatch overlap analysis (`c4 check`) | ✅ |
 | Daemon mode (`c4 serve`): scheduler + event poller + ThreadingHTTPServer | ✅ |
-| Cloud primitives: `fleet`, `secrets` (env/file/vault/aws-sm/gcp-sm), `deploy` (lambda, gcp.run, k8s, fly) | ✅ |
-| Language plugins: `sql`, `regex`, `yaml` (and a public `LanguagePlugin` API) | ✅ |
+| Secrets: `secret` with the backends `env` and `file`                     | ✅ |
+| SQL blocks: `lang use sql`                                               | ✅ |
 | Stdlib written in cobra4 itself (`http`, `json`, `fs`, `data`, `time`, `strings`, `cli`, `test`) with mtime-cached import hook | ✅ |
 | LSP (`c4 lsp`): diagnostics, hover, go-to-def, references, completion, format | ✅ |
 | Cobra4 Studio (`c4 studio`): project tree, snippets, terminal, generated Python + source-map view, graph | ✅ |
-| Tooling: REPL with completion + history, formatter, `c4 doctor`, `c4 doc`, `c4 deps`, `c4 plugin` | ✅ |
+| Tooling: REPL with completion + history, formatter, `c4 doctor`, `c4 doc` | ✅ |
 | VS Code extension (`editor/vscode/cobra4`) — packaged `.vsix`            | ✅ |
 | PyPI package + Open VSX extension listing                                | ✅ |
 | Official VS Code Marketplace listing                                      | 🚧 |
@@ -176,12 +175,9 @@ to localhost by default, …).
 |---|---|
 | `COBRA4_TRACE_DISPATCH=1` | Log every `SmartFn` resolution to stderr. |
 | `COBRA4_HTTP_BIND=0.0.0.0` | Override daemon HTTP bind (default `127.0.0.1`). |
-| `COBRA4_SSH_HOST_KEY_POLICY=auto` | Use paramiko `AutoAddPolicy` (default `RejectPolicy`). |
-| `COBRA4_DEPLOY_DRY_RUN=0` | Actually invoke deploy adapters (default dry-run). |
 | `COBRA4_LOG_FORMAT=json` | Switch `log()` from `key=value` to JSON-line. |
-| `COBRA4_OTEL_EXPORT=1` | Forward log records to OTel (requires `cobra4[otel]`). |
-| `COBRA4_SECRETS_BACKEND` | `env` \| `file` \| `vault` \| `aws-sm` \| `gcp-sm`. |
-| `COBRA4_QUEUE_BACKEND` | `memory` \| `file` \| `sqs` \| `redis`. |
+| `COBRA4_SECRETS_BACKEND` | `env` \| `file`. |
+| `COBRA4_QUEUE_BACKEND` | `memory` \| `file`. |
 | `COBRA4_SQL_URL` | Default SQLAlchemy URL for the `sql` plugin. |
 
 ## Project layout
@@ -201,11 +197,11 @@ cobra4/
   source_map.py      # Line:col → line:col mapping
   idle.py            # Cobra4 Studio HTTP server + browser UI
   import_hook.py     # `.c4` import + mtime-keyed bytecode cache
-  runtime/           # smart, io, concurrency, fleet, secrets, deploy, http, queues, schedule, observe
+  runtime/           # smart, io, concurrency, process, secrets, schedule, workflow, effects, observe
   stdlib/            # http.c4, json.c4, fs.c4, data.c4, time.c4, strings.c4, cli.c4, test.c4
-  plugins/           # builtin: sql, regex, yaml (+ LanguagePlugin API)
+  plugins/           # SQL blocks (`lang use sql`)
   tools/             # repl, fmt, lsp
-examples/            # 10 end-to-end programs
+examples/            # 9 end-to-end programs
 tests/               # 513 passing
 editor/vscode/       # VS Code extension (TextMate + LSP client)
 ```

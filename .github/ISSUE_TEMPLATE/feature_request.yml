@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a new language feature, stdlib helper, plugin, CLI command, or LSP capability.
+description: Suggest a new language feature, stdlib helper, CLI command, or LSP capability.
 labels: [enhancement]
 body:
   - type: markdown
@@ -47,9 +47,9 @@ body:
       options:
         - Language (parser, AST, codegen)
         - Type checker / lint
-        - Runtime (smart dispatch, fleet, secrets, deploy)
+        - Runtime (smart dispatch, secrets, queues, workflows)
         - Stdlib (.c4 modules)
-        - Language plugin (sql / regex / yaml / new)
+        - SQL blocks (lang use sql)
         - CLI / tooling
         - LSP / IDE
         - Docs
