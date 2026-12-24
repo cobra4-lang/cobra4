@@ -17,15 +17,25 @@ from tests.contract.runner import ContractError
 REPO = Path(__file__).resolve().parents[2]
 
 
+def session_env(**settings: str) -> dict[str, str]:
+    """Return the environment of a new session: the caller's, and ``settings``.
+
+    What a developer sets for pytest itself is left out. More options or colours
+    would change the text that the tests below read.
+    """
+    own = {"PYTEST_ADDOPTS", "PYTEST_PLUGINS", "FORCE_COLOR"}
+    env = {name: value for name, value in os.environ.items() if name not in own}
+    return {**env, "PY_COLORS": "0", "PYTHONIOENCODING": "utf-8", **settings}
+
+
 def collect(site: Path, *options: str) -> subprocess.CompletedProcess:
     """Collect this file in a new session with ``site`` on the path."""
-    env = {**os.environ, "PYTHONPATH": str(site), "PYTHONIOENCODING": "utf-8"}
     command = [sys.executable, "-m", "pytest", "tests/contract/test_collection.py"]
     command += ["--collect-only", "-p", "no:cacheprovider", *options]
     return subprocess.run(
         command,
         cwd=REPO,
-        env=env,
+        env=session_env(PYTHONPATH=str(site)),
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -80,7 +90,7 @@ def run_pytest(root: Path, *arguments: str, **env: str) -> tuple[int, str]:
     done = subprocess.run(
         [sys.executable, "-m", "pytest", *arguments, "-p", "no:cacheprovider"],
         cwd=root,
-        env={**os.environ, "PYTHONIOENCODING": "utf-8", **env},
+        env=session_env(**env),
         capture_output=True,
         encoding="utf-8",
         errors="replace",
