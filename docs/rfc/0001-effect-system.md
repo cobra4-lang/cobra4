@@ -1,6 +1,7 @@
 # RFC 0001 — Effect / capability system
 
-**Status:** Draft. Targets a future cobra4 release.
+> Status: historical. RFC 0004 defines 1.0.
+
 **Discussion:** [#TBD](https://github.com/cobra4-lang/cobra4/issues)
 
 ## Motivation

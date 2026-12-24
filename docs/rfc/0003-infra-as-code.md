@@ -2,7 +2,6 @@
 
 > Status: withdrawn. The feature was removed in 1.0 (RFC 0004, section 5.6).
 
-**Status:** Draft.
 **Discussion:** [#TBD](https://github.com/cobra4-lang/cobra4/issues)
 
 ## Motivation
