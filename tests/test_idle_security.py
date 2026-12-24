@@ -712,19 +712,13 @@ def _link_file(link: Path, target: Path) -> str:
     return link.name
 
 
-def _files(directory: Path) -> dict[str, bytes | None]:
-    """Return everything below `directory`; only files have a value."""
-    return {
-        str(path.relative_to(directory)): path.read_bytes() if path.is_file() else None
-        for path in directory.rglob("*")
-    }
-
-
-def _entries(directory: Path) -> dict[str, bytes | str | None]:
+def _files(directory: Path) -> dict[str, bytes | str | None]:
     """Return everything below `directory` without going through any link.
 
-    A file has its content as value, a directory None and a link the word
-    "link", so that a tree whose links form a cycle can be compared too.
+    A file has its content as value, a directory None and a link the text of
+    its target. So a tree can be compared whose links form a cycle or lead to
+    nothing, and a link that was made to lead elsewhere shows. What a link leads
+    to does not: a test that cares lists that directory too.
     """
     found: dict[str, bytes | str | None] = {}
     pending = [directory]
@@ -738,13 +732,32 @@ def _entries(directory: Path) -> dict[str, bytes | str | None]:
             if stat.S_ISLNK(info.st_mode) or (
                 attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
             ):
-                found[key] = "link"
+                found[key] = f"link to {os.readlink(entry)}"
             elif stat.S_ISDIR(info.st_mode):
                 found[key] = None
                 pending.append(entry)
             else:
                 found[key] = entry.read_bytes()
     return found
+
+
+def test_listing_does_not_go_through_links(tmp_path: Path) -> None:
+    """Also not through one whose target is gone, which cannot be opened."""
+    project, outside = tmp_path / "project", tmp_path / "outside"
+    for directory in [project / "sub", outside / "gone"]:
+        directory.mkdir(parents=True)
+    (project / "sub" / "a.txt").write_bytes(b"inside")
+    (outside / "keep.txt").write_bytes(b"outside")
+    _link_directory(project / "sub" / "broken", outside / "gone")
+    _link_directory(project / "link", outside)
+    (outside / "gone").rmdir()
+    found = _files(project)
+    broken = found.pop(os.path.join("sub", "broken"))
+    link = found.pop("link")
+    assert found == {"sub": None, os.path.join("sub", "a.txt"): b"inside"}
+    # Two links differ when their targets do.
+    assert isinstance(broken, str) and broken.endswith("gone")
+    assert isinstance(link, str) and link.endswith("outside")
 
 
 def _uses_of(path: Any) -> list[tuple[str, str, dict[str, Any] | None]]:
@@ -1136,8 +1149,8 @@ def test_directory_without_links_is_duplicated(
     status, answer = call("POST", "/api/file-action", body=action)
     assert (status, json.loads(answer)) == (200, {"ok": True, "path": answered})
     # Every directory and every file is there, with the same content.
-    assert _entries(tmp_path / answered) == expected
-    assert _entries(tmp_path / "src") == expected
+    assert _files(tmp_path / answered) == expected
+    assert _files(tmp_path / "src") == expected
 
 
 def test_automatic_name_of_a_duplicate_is_checked_too(
@@ -1778,10 +1791,10 @@ def _refused_copy(
     call, project: Path, body: dict[str, Any], expected: dict[str, Any]
 ) -> None:
     """Send a duplicate; check the refusal and that the project is as before."""
-    before = _entries(project)
+    before = _files(project)
     status, answer = call("POST", "/api/file-action", body=body)
     assert (status, json.loads(answer)) == (400, expected)
-    assert _entries(project) == before
+    assert _files(project) == before
 
 
 @pytest.mark.parametrize("new_path", ["copy", None])
@@ -2235,7 +2248,7 @@ def test_renames_sent_during_a_tree_operation_wait_for_its_end(
     assert _files(outside) == before
     if action == "duplicate":
         # The copy is the tree as it was checked, with nothing from outside.
-        assert _entries(tmp_path / "c") == {
+        assert _files(tmp_path / "c") == {
             "zz": None,
             os.path.join("zz", "J"): None,
             os.path.join("zz", "J", "own.txt"): b"own",
