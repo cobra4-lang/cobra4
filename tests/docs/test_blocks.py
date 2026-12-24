@@ -36,3 +36,8 @@ def test_the_list_names_only_blocks_that_exist():
 def test_the_number_of_unproven_blocks_is_written_down():
     """Fragments and failing blocks may only get fewer, and visibly so."""
     fail_with(documentation().count_problem())
+
+
+def test_the_number_of_blocks_with_warnings_is_written_down():
+    """An example the checker warns about may be wrong, so none is added."""
+    fail_with(documentation().warnings_problem())

@@ -1,9 +1,10 @@
-"""Check the cobra4 blocks of the documentation and keep the two lists true.
+"""Check the cobra4 blocks of the documentation and keep the lists true.
 
 README.md in this directory describes the rules. blocks.py finds the blocks;
 this module checks them the way ``c4 check`` does, runs the ones that show their
-output, and compares the result with ``known-failing.txt`` and
-``unproven-count.txt``. Both the tests and rebaseline.py use it.
+output, and compares the result with ``known-failing.txt``,
+``unproven-count.txt`` and ``warnings-count.txt``. Both the tests and
+rebaseline.py use it.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from pathlib import Path
 
 import cobra4
 from cobra4 import cli
-from tests.contract.runner import Contract, run_contract
+from tests.contract.runner import Contract, Diagnostic, parse_diagnostics, run_contract
 from tests.docs.blocks import (
     REPO,
     Block,
@@ -30,6 +31,7 @@ from tests.docs.blocks import (
 # Where the lists are, relative to the project.
 KNOWN_FAILING = "tests/docs/known-failing.txt"
 UNPROVEN_COUNT = "tests/docs/unproven-count.txt"
+WARNINGS_COUNT = "tests/docs/warnings-count.txt"
 
 # The name a block has while it is checked.
 PROGRAM = "block.c4"
@@ -56,17 +58,30 @@ def block_failure(block: Block) -> str | None:
     """
     if block.fragment is not None:
         return None
-    failure = _check(block.text)
+    failure, _warnings = _check(block.text)
     if failure is None and block.output is not None:
         failure = _run(block.text, block.output)
     return failure
 
 
-def _check(text: str) -> str | None:
-    """Pass ``text`` through ``c4 check``; return what it printed when it fails.
+def block_warnings(block: Block) -> tuple[Diagnostic, ...]:
+    """Return what ``c4 check`` warns about in ``block``, if the block works.
 
-    The command is called in this process, with its default options, because a
-    process for each of the many blocks would take too long.
+    A warning does not make a block fail, but the example may still be wrong: an
+    undefined name is one.
+    """
+    if block.fragment is not None or block_failure(block) is not None:
+        return ()
+    return _check(block.text)[1]
+
+
+@functools.cache
+def _check(text: str) -> tuple[str | None, tuple[Diagnostic, ...]]:
+    """Pass ``text`` through ``c4 check``.
+
+    Returns what it printed when it fails, or ``None``, and its warnings. The
+    command is called in this process, with its default options, because a process
+    for each of the many blocks would take too long.
     """
     printed = io.StringIO()
     with (
@@ -84,10 +99,12 @@ def _check(text: str) -> str | None:
             status = stop.code
         except Exception as error:
             # A crash of the checker is a failure of this block only.
-            return f"c4 check raised {type(error).__name__}: {error}"
-    if status in (0, None):
-        return None
-    return f"c4 check ended with status {status}:\n{printed.getvalue().rstrip()}"
+            return f"c4 check raised {type(error).__name__}: {error}", ()
+    report = printed.getvalue()
+    if status not in (0, None):
+        return f"c4 check ended with status {status}:\n{report.rstrip()}", ()
+    found = parse_diagnostics("", report)
+    return None, tuple(one for one in found if one.severity == "warning")
 
 
 def _run(text: str, output: str) -> str | None:
@@ -125,7 +142,7 @@ def _run(text: str, output: str) -> str | None:
 
 
 class Documentation:
-    """The documentation of the project at ``root`` and its two lists.
+    """The documentation of the project at ``root`` and its lists.
 
     Reading it checks nothing yet. ``mistakes`` are the places that cannot be
     read; the blocks of a file with a mistake are missing from ``blocks``.
@@ -205,22 +222,48 @@ class Documentation:
 
     def count_problem(self) -> str | None:
         """Compare the number of unproven blocks with the one written down."""
+        return self._compare_count(
+            UNPROVEN_COUNT,
+            self.unproven,
+            "blocks are fragments or known to fail",
+            "make blocks work instead",
+        )
+
+    def warnings_problem(self) -> str | None:
+        """Compare the number of blocks with warnings with the one written down."""
+        warned = self.warned()
+        # The file does not say which blocks it counts, so all of them are shown.
+        shown = "".join(
+            f"\n{block.key}: {len(found)} warnings, the first is a {found[0]}"
+            for block, found in warned
+        )
+        return self._compare_count(
+            WARNINGS_COUNT,
+            len(warned),
+            "blocks pass with warnings",
+            f"correct the new one, which is among these:{shown}",
+        )
+
+    def _compare_count(
+        self, file: str, actual: int, what: str, advice: str
+    ) -> str | None:
+        """Say how ``actual`` differs from the number in ``file``, or return None.
+
+        The number must be exact: one that is too high would let as many new cases
+        in without a word.
+        """
         try:
-            text = (self.root / UNPROVEN_COUNT).read_text(encoding="utf-8")
+            text = (self.root / file).read_text(encoding="utf-8")
         except FileNotFoundError:
-            return f"{UNPROVEN_COUNT}: the file is missing"
+            return f"{file}: the file is missing"
         if not re.fullmatch(r"[0-9]+\n?", text):
-            return f"{UNPROVEN_COUNT}: the file holds one number and nothing else"
-        written, unproven = int(text), self.unproven
-        if unproven > written:
+            return f"{file}: the file holds one number and nothing else"
+        written = int(text)
+        if actual > written:
+            return f"{actual} {what}, and {file} allows {written}: {advice}"
+        if actual < written:
             return (
-                f"{unproven} blocks are fragments or known to fail, and "
-                f"{UNPROVEN_COUNT} allows {written}: make blocks work instead"
-            )
-        if unproven < written:
-            return (
-                f"only {unproven} blocks are fragments or known to fail: write "
-                f"{unproven} instead of {written} in {UNPROVEN_COUNT}"
+                f"only {actual} {what}: write {actual} instead of {written} in {file}"
             )
         return None
 
@@ -240,17 +283,25 @@ class Documentation:
         """Check every block and return the ones that fail."""
         return [block for block in self.blocks if block_failure(block) is not None]
 
+    def warned(self) -> list[tuple[Block, tuple[Diagnostic, ...]]]:
+        """Check every block; return the ones that pass with warnings, and those."""
+        return [(b, found) for b in self.blocks if (found := block_warnings(b))]
+
     def summary(self) -> str:
         """Check every block and return the counts as one line.
 
-        The line has a second part only when the tests fail as well, so that it
-        never calls something known that is not in the list.
+        The blocks with warnings are named when there are any. The line has a
+        second part only when the tests fail as well, so that it never calls
+        something known that is not in the list.
         """
         failing = self.failing()
         known = sum(block.key in self.listed for block in failing)
         passing = len(self.blocks) - self.fragments - len(failing)
+        warned = len(self.warned())
+        with_warnings = f" ({warned} with warnings)" if warned else ""
         line = (
-            f"documentation blocks: {len(self.blocks)} total, {passing} pass, "
+            f"documentation blocks: {len(self.blocks)} total, "
+            f"{passing} pass{with_warnings}, "
             f"{self.fragments} fragments, {known} known-failing"
         )
         if len(failing) > known:

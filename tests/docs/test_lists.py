@@ -1,4 +1,4 @@
-"""Tests of the rules for the two lists, on small projects written for them.
+"""Tests of the rules for the lists, on small projects written for them.
 
 The first part asks the checker directly. The second part copies this directory
 into such a project and runs pytest there, to see that a broken rule fails the
@@ -32,6 +32,7 @@ def project(root: Path, page: str, count: str = "0\n") -> Path:
         "docs/index.md": page,
         checking.KNOWN_FAILING: "",
         checking.UNPROVEN_COUNT: count,
+        checking.WARNINGS_COUNT: "0\n",
     }
     for name, text in files.items():
         path = root / name
@@ -234,6 +235,46 @@ def test_a_missing_number_is_a_problem(tmp_path):
     root = project(tmp_path, GOOD)
     (root / checking.UNPROVEN_COUNT).unlink()
     assert "missing" in Documentation(root).count_problem()
+
+
+# ---------- The number of blocks with warnings ----------
+
+WARNED = "```cobra4\nprint(unknown_name, other_name)\n```\n"
+
+
+@pytest.mark.parametrize(
+    ("written", "expected"),
+    [
+        ("0\n", "allows 0"),
+        ("1\n", None),
+        ("2\n", "only 1 blocks pass with warnings: write 1 instead of 2"),
+        ("", "one number"),
+    ],
+)
+def test_the_number_of_blocks_with_warnings_must_be_exact(tmp_path, written, expected):
+    """Blocks are counted, not warnings, and only blocks that pass."""
+    failing = "```cobra4\nprint(unknown_name)\nf() = 1\n```\n"
+    root = project(tmp_path, GOOD + WARNED + FRAGMENT + failing)
+    (root / checking.WARNINGS_COUNT).write_bytes(written.encode())
+    problem = Documentation(root).warnings_problem()
+    assert problem is None if expected is None else expected in problem
+    if written == "0\n":
+        # The page with the warning is named, with what the checker said.
+        assert "docs/index.md#2: 2 warnings" in problem
+        assert "undefined name 'unknown_name'" in problem
+
+
+def test_a_missing_number_of_blocks_with_warnings_is_a_problem(tmp_path):
+    """Deleting the file does not end the rule."""
+    root = project(tmp_path, GOOD)
+    (root / checking.WARNINGS_COUNT).unlink()
+    assert "missing" in Documentation(root).warnings_problem()
+
+
+def test_the_summary_counts_the_blocks_with_warnings(tmp_path):
+    """They pass, and the line says that they are not clean."""
+    summary = Documentation(project(tmp_path, GOOD + WARNED)).summary()
+    assert "2 total, 2 pass (1 with warnings), 0 fragments" in summary
 
 
 # ---------- Rebaselining ----------

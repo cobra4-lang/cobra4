@@ -5,8 +5,9 @@ Run it from the root of the repository::
     python tests/docs/rebaseline.py
 
 It rewrites ``known-failing.txt`` even when the list gets longer, so it is not
-the way to make a failing test pass: correct the block instead. The number in
-``unproven-count.txt`` is always changed by hand, where a reviewer sees it.
+the way to make a failing test pass: correct the block instead. The numbers in
+``unproven-count.txt`` and ``warnings-count.txt`` are always changed by hand, where
+a reviewer sees it.
 """
 
 from __future__ import annotations
@@ -33,9 +34,9 @@ def main(root: Path = REPO) -> int:
         return 1
     docs.rewrite_list()
     print(docs.summary())
-    problem = docs.count_problem()
-    if problem:
-        print(problem, file=sys.stderr)
+    for problem in (docs.count_problem(), docs.warnings_problem()):
+        if problem:
+            print(problem, file=sys.stderr)
     return 0
 
 

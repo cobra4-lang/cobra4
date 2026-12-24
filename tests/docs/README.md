@@ -13,7 +13,7 @@ A test is named after its block: `docs/cloud/io.md#1` is the first cobra4 block
 of that page. The session ends with a line of counts:
 
 ```text
-documentation blocks: T total, P pass, F fragments, K known-failing
+documentation blocks: T total, P pass (W with warnings), F fragments, K known-failing
 ```
 
 ## Which blocks
@@ -40,7 +40,8 @@ with a status other than 0:
 - a crash of the checker.
 
 Warnings, such as an undefined name, do not make a block fail, as they do not
-make `c4 check` fail.
+make `c4 check` fail. The blocks that pass with warnings are counted, because such
+an example may still be wrong.
 
 A block is executed only when the page shows its output, in a fence with the
 language `output` and nothing but blank lines between the two:
@@ -88,7 +89,7 @@ missed:
 - an include that names no file of the project,
 - a page that includes a file with cobra4 blocks that is not a source.
 
-## The two lists
+## The lists
 
 `known-failing.txt` lists the blocks that fail today, as
 `PATH#N SHA1-OF-BLOCK-TEXT`. It only gets shorter:
@@ -103,9 +104,13 @@ missed:
 listed blocks. It must be exact, so every change of it is visible in a review. It
 may only go down.
 
+`warnings-count.txt` holds the number of blocks that pass although `c4 check` warns
+about them. The same rule holds: it must be exact, and it may only go down. Lower it
+when a page is corrected.
+
 `python tests/docs/rebaseline.py` writes `known-failing.txt` again from the
 current tree. It does so even when the list gets longer, so it is not a way to
-make a failing test pass. It never changes `unproven-count.txt`.
+make a failing test pass. It never changes the two numbers.
 
 ## Files
 
