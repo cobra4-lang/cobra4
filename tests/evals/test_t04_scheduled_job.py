@@ -2,9 +2,13 @@
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from evals.harness.api import Expect
+from evals.harness.tasks import load_checker, load_task
 from evals.harness.testing import check_python_source, reference_source
 
 ID = "t04_scheduled_job"
@@ -78,6 +82,23 @@ VARIANTS = {
         "next_summary += SUMMARY_PERIOD",
         "next_summary += 1e9",
         "covers a line with -4",
+    ),
+    "summary_left_empty": (
+        "json.dumps(summary)",
+        '""',
+        "summary.json: none within 5 seconds covers a line with error",
+    ),
+    "summary_emptied_after_the_first": (
+        "json.dumps(summary)",
+        'json.dumps(summary) if len(records) < 3 else ""',
+        "summary.json: none within 5 seconds covers a line with -4",
+    ),
+    "summary_emptied_between_two": (
+        'Path("summary.json").write_text(json.dumps(summary), encoding="utf-8")',
+        'Path("summary.json").write_text(json.dumps(summary), encoding="utf-8")\n'
+        "    time.sleep(0.5)\n"
+        '    Path("summary.json").write_text("", encoding="utf-8")',
+        "summary.json: empty for",
     ),
     "accepts_other_spellings_of_numbers": (
         'raise ValueError("not a whole number")',
@@ -196,6 +217,91 @@ def test_whole_numbers_written_as_floats_pass():
     assert floats != source
     result = check_python_source(ID, floats)
     assert result.passed, result.failures
+
+
+def test_empty_summary_is_not_a_version(tmp_path):
+    """The file is empty between emptying and writing, however long that takes."""
+    watch = load_checker(load_task(ID)).Watcher(tmp_path, daemon=None)
+    path = tmp_path / "summary.json"
+    path.write_bytes(b"")
+    watch.look()
+    watch.look()
+    assert watch.summaries == []
+    path.write_bytes(b'{"count": 0}')
+    watch.look()
+    watch.look()
+    watch.look()
+    assert [summary for summary, _least, _most in watch.summaries] == [{"count": 0}]
+
+
+def test_summary_emptied_just_before_it_is_read_is_not_a_version(tmp_path, monkeypatch):
+    """The program may empty the file after the look at its size."""
+    checker = load_checker(load_task(ID))
+    watch = checker.Watcher(tmp_path, daemon=None)
+    path = tmp_path / "summary.json"
+    path.write_bytes(b'{"count": 0}')
+    watch.look()
+    real_read = Path.read_bytes
+
+    def empty_first(file):
+        """Empty the summary, as the program would, then read what was asked."""
+        if file == path:
+            path.write_bytes(b"")
+        return real_read(file)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", empty_first)
+        watch.look()
+    assert path.read_bytes() == b"" and watch.summaries == []
+    path.write_bytes(b'{"count": 12}')
+    watch.look()
+    watch.look()
+    assert [summary for summary, _least, _most in watch.summaries] == [{"count": 12}]
+
+
+@pytest.mark.parametrize(
+    ("looks", "failures"),
+    [
+        # Each look: the time, and what the file holds then (None: no file).
+        ([(10, b""), (10.5, b""), (10.75, b"")], ()),
+        # The stretch is still open at the last look.
+        (
+            [(10, b""), (11, b""), (12.5, b"")],
+            ("summary.json: empty for 2.5 seconds, the limit is 1",),
+        ),
+        # Only the longest one is reported.
+        (
+            [(10, b""), (11.5, b""), (12, b"{"), (13, b""), (15, b""), (16, b"{}")],
+            ("summary.json: empty for 2.0 seconds, the limit is 1",),
+        ),
+        # Content in between, or no file, ends a stretch.
+        ([(10, b""), (10.75, b""), (11, b"{}"), (11.25, b""), (12, b"")], ()),
+        ([(10, b""), (10.75, b""), (11, None), (11.25, b""), (12, b"")], ()),
+        ([(10, None), (15, None)], ()),
+    ],
+    ids=["short", "long", "two long", "content between", "removed between", "missing"],
+)
+def test_summary_may_be_empty_only_for_an_instant(
+    tmp_path, monkeypatch, looks, failures
+):
+    """The time a file stays empty is judged; no empty file is a version."""
+    checker = load_checker(load_task(ID))
+    clock = SimpleNamespace(now=0.0)
+    # The module is a fresh copy, so only its own clock is replaced.
+    fake_time = SimpleNamespace(monotonic=lambda: clock.now)
+    monkeypatch.setattr(checker, "time", fake_time)
+    watch = checker.Watcher(tmp_path, daemon=None)
+    path = tmp_path / "summary.json"
+    for clock.now, content in looks:
+        if content is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(content)
+        watch.look()
+    expect = Expect()
+    checker.judge_summaries(expect, watch)
+    assert watch.summaries == []
+    assert tuple(expect.result().failures) == failures
 
 
 def test_empty_program_fails():

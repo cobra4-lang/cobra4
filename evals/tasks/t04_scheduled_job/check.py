@@ -20,6 +20,12 @@ from evals.harness.api import CheckResult, Expect
 START_LIMIT = 30.0  # seconds from the start of the program to its first line
 LINE_LIMIT = 4.0  # seconds to wait for a line that is due within one
 SUMMARY_LIMIT = 5.0  # seconds from a line to a summary, and between two summaries
+# Seconds that summary.json may be empty without a break. A rewrite empties the
+# file for an instant before it writes, and that is forgiven: one second is far
+# more than a writer needs that is held up in between. It is far less than the
+# three seconds between two summaries, so a program that keeps the file empty for
+# a good part of that time, when a summary must be on disk, is not forgiven.
+EMPTY_LIMIT = 1.0
 POLL = 0.05  # seconds between two looks at the files
 PATIENCE = 2  # steps that may fail before the others are left out
 LAG = 1.5  # a summary counts at least the lines that are older than this
@@ -150,6 +156,8 @@ class Watcher:
         self.seen = []  # when each line was first seen
         self.summaries = []  # (summary, fewest and most lines it may count)
         self.noticed = []  # when each summary was first seen
+        self.longest_empty = 0.0  # seconds summary.json was empty without a break
+        self._empty_since = None  # the first look of the current stretch
         self._stamp = self._read_stamp = None
 
     def wait(self, condition, limit):
@@ -203,12 +211,28 @@ class Watcher:
         """Tell whether a line after the first ``before`` ones has this kind."""
         return wanted in [kind(line) for line in self.lines[before:]]
 
+    def _note_empty(self):
+        """Count this look, which found an empty summary.json, to a stretch.
+
+        The length is brought up to date at every such look, so a stretch that
+        is still open when the watch ends counts too.
+        """
+        now = time.monotonic()
+        if self._empty_since is None:
+            self._empty_since = now
+        self.longest_empty = max(self.longest_empty, now - self._empty_since)
+
     def _new_summary(self):
         """Return the content of summary.json in a tuple when it is new.
 
         The file is read once after each change, and only when it has not
         changed since the previous look. So a half-written file is not judged,
         and a program that replaces the file does not find it open.
+
+        An empty file is never new: a program that rewrites the file empties it
+        first, and may be held up before it writes. The content is read once it
+        is there. This is forgiven for ``EMPTY_LIMIT`` seconds only: how long the
+        file stays empty is measured here and judged with the summaries.
         """
         path = self.workdir / "summary.json"
         try:
@@ -216,10 +240,19 @@ class Watcher:
             stamp = (status.st_mtime_ns, status.st_size)
             settled = stamp == self._stamp
             self._stamp = stamp
+            if not status.st_size:
+                self._note_empty()
+                return None
+            self._empty_since = None
             if not settled or stamp == self._read_stamp:
                 return None
-            text = path.read_text(encoding="utf-8-sig")
+            data = path.read_bytes()
+            if not data:  # emptied since the look at its size
+                self._note_empty()
+                return None
+            text = data.decode("utf-8-sig")
         except (OSError, UnicodeDecodeError):
+            self._empty_since = None  # a file that is missing is not empty
             return None
         self._read_stamp = stamp
         try:
@@ -264,6 +297,11 @@ def judge_summaries(expect, watch):
             )
             continue
         expect.equal(summary, summarize(watch.lines[:count]), what)
+    expect.that(
+        watch.longest_empty <= EMPTY_LIMIT,
+        f"summary.json: empty for {watch.longest_empty:.1f} seconds, the limit is "
+        f"{EMPTY_LIMIT:.0f}",
+    )
     for sooner, later in itertools.pairwise(watch.noticed):
         expect.that(
             later - sooner <= SUMMARY_LIMIT,
