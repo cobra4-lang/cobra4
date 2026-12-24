@@ -13,8 +13,9 @@ import sys
 import tempfile
 import textwrap
 import traceback
+import weakref
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from cobra4 import __version__
 from cobra4.parser import parse, ParseError
@@ -60,13 +61,65 @@ def _compile_file(path: Path) -> tuple[str, "object"]:
     return code, result.source_map
 
 
+# What `_escape_unencodable_output` changed: for each stream, the error handler it
+# had and the one it got. A stream is known by identity and forgotten when it is
+# gone, so an entry never speaks for a stream that took its place.
+_REPLACED_HANDLERS: weakref.WeakKeyDictionary[Any, tuple[str, str]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _can_write_program(stream, text: str) -> bool:
+    """Tell whether ``stream`` could write ``text`` without the help of cobra4.
+
+    For messages, a character that the encoding lacks is written as an escape
+    (see ``_escape_unencodable_output``). In the text of a program an escape
+    would change comments, raw strings and names in silence, so a command that
+    prints a program asks here first and prints nothing if the answer is no.
+
+    The answer is no only where the error handler that cobra4 replaced would have
+    raised. A stream that cobra4 left alone, because its encoding has every
+    character, the user chose its handler, or it is an unusual object, counts as
+    able.
+    """
+    try:
+        replaced = _REPLACED_HANDLERS.get(stream)
+        # A different handler by now is a later choice of the program or user.
+        if replaced is None or stream.errors != replaced[1]:
+            return True
+        text.encode(stream.encoding, replaced[0])
+    except UnicodeEncodeError:
+        return False
+    except Exception:  # noqa: BLE001 - the stream cannot be judged
+        return True
+    return True
+
+
+def _print_program(text: str, command: str, path: Path, remedy: str) -> int:
+    """Print ``text``, the program ``command`` made from ``path``.
+
+    Returns the exit status: 0, or 1 when the output cannot write the program
+    (see ``_can_write_program``). Then nothing is printed but an error, which
+    names ``remedy``, the way of this command to write a file.
+    """
+    if not _can_write_program(sys.stdout, text):
+        sys.stderr.write(
+            f"c4 {command}: cannot print the program of {path}: the output, encoded "
+            f"as {sys.stdout.encoding}, cannot write one of its characters. Write to "
+            f"a file with {remedy}, or set PYTHONUTF8=1 or PYTHONIOENCODING=utf-8.\n"
+        )
+        return 1
+    sys.stdout.write(text)
+    return 0
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     path = Path(args.file)
     code, _smap = _compile_file(path)
     if args.output and args.output != "-":
         Path(args.output).write_text(code, encoding="utf-8")
     else:
-        sys.stdout.write(code)
+        return _print_program(code, "build", path, "-o FILE")
     return 0
 
 
@@ -220,7 +273,8 @@ def cmd_fmt(args: argparse.Namespace) -> int:
     Idempotent: running ``c4 fmt`` twice produces the same output.
 
     Returns 1, without output, when the result would not be the same
-    program or would lose a comment, and 2 when the file does not parse.
+    program, would lose a comment, or cannot be written in the encoding of
+    the output, and 2 when the file does not parse.
     """
     from cobra4.tools.fmt import FormatRefused, format_source_safely
 
@@ -241,7 +295,7 @@ def cmd_fmt(args: argparse.Namespace) -> int:
     if args.write:
         path.write_text(formatted, encoding="utf-8")
     else:
-        sys.stdout.write(formatted)
+        return _print_program(formatted, "fmt", path, "-w")
     return 0
 
 
@@ -818,7 +872,15 @@ def _escape_unencodable_output() -> None:
                 after = _KEEP_BYTES_OR_ESCAPE
             else:
                 continue
-            stream.reconfigure(errors=after)
+            # Program text must not get the escapes, and its check reads this
+            # record. The record comes first, so that a stream that cannot be
+            # recorded keeps its handler, and goes if the change fails.
+            _REPLACED_HANDLERS[stream] = (before, after)
+            try:
+                stream.reconfigure(errors=after)
+            except Exception:
+                del _REPLACED_HANDLERS[stream]
+                raise
         except Exception:  # noqa: BLE001 - see above
             continue
 

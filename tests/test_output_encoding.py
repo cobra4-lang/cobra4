@@ -211,6 +211,88 @@ def test_c4_test_reports_a_message_with_a_missing_character(tmp_path: Path) -> N
 
 # ---------- program text on standard output ----------
 
+# How `c4 build` spells the strings below in Python, and `c4 fmt` in cobra4.
+QUOTES = {"build": "'", "fmt": '"'}
+
+
+def _write_program(tmp_path: Path, text: str) -> str:
+    """Write a program that prints ``text``; return the name of its file.
+
+    It has no comment, because the formatter refuses a file with one.
+    """
+    source = tmp_path / "p.c4"
+    source.write_text(f'print("{text}")\n', encoding="utf-8")
+    return source.name
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "cp1252:surrogateescape"])
+@pytest.mark.parametrize(("command", "remedy"), [("build", "-o FILE"), ("fmt", "-w")])
+def test_program_with_a_missing_character_is_not_printed(
+    tmp_path: Path, command: str, remedy: str, encoding: str
+) -> None:
+    """An escape would change the program, so there is an error and no output."""
+    proc = _run_c4([command, _write_program(tmp_path, TEXT)], tmp_path, encoding)
+    assert proc.stdout == b""
+    assert proc.returncode == 1
+    error = proc.stderr.decode("ascii")
+    assert error.startswith(f"c4 {command}: ")
+    assert len(error.splitlines()) == 1
+    assert "cannot write one of its characters" in error
+    for part in ("cp1252", remedy, "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8"):
+        assert part in error
+
+
+def test_character_that_is_only_in_the_path_counts(tmp_path: Path) -> None:
+    """The header of a built program shows its path, so that is output as well."""
+    source = tmp_path / "\u2192.c4"
+    source.write_text('print("plain")\n', encoding="utf-8")
+    built = _run_c4(["build", source.name], tmp_path)
+    assert built.returncode == 1
+    assert built.stdout == b""
+    # The program itself has no such character, and the error does not say so.
+    assert b"cannot write one of its characters" in built.stderr
+    assert b"of this program" not in built.stderr
+
+    # The formatter does not print the path, so it has nothing to refuse.
+    formatted = _run_c4(["fmt", source.name], tmp_path)
+    assert formatted.returncode == 0, formatted.stderr
+    assert formatted.stdout.replace(b"\r\n", b"\n") == b'print("plain")\n'
+
+
+@pytest.mark.parametrize("command", ["build", "fmt"])
+@pytest.mark.parametrize(
+    ("encoding", "text", "expected"),
+    [
+        # The bytes of output that always worked must not change.
+        ("cp1252", "caff\u00e8", b"caff\xe8"),
+        ("utf-8", TEXT, TEXT.encode("utf-8")),
+        # A handler that the user chose applies to a program as to all output.
+        ("cp1252:replace", TEXT, b"caff\xe8 ? fine"),
+        ("cp1252:backslashreplace", TEXT, b"caff\xe8 \\u2192 fine"),
+    ],
+)
+def test_program_is_printed_in_the_output_encoding(
+    tmp_path: Path, command: str, encoding: str, text: str, expected: bytes
+) -> None:
+    """A program that the encoding can write is printed as it always was."""
+    proc = _run_c4([command, _write_program(tmp_path, text)], tmp_path, encoding)
+    assert proc.returncode == 0, proc.stderr
+    quote = QUOTES[command].encode("ascii")
+    assert b"print(" + quote + expected + quote + b")" in proc.stdout
+
+
+def test_program_goes_to_a_file_as_utf8(tmp_path: Path) -> None:
+    """The remedies that the error names work under the same encoding."""
+    name = _write_program(tmp_path, TEXT)
+    built = _run_c4(["build", name, "-o", "out.py"], tmp_path)
+    assert built.returncode == 0, built.stderr
+    assert f"print('{TEXT}')" in (tmp_path / "out.py").read_text(encoding="utf-8")
+
+    formatted = _run_c4(["fmt", "-w", name], tmp_path)
+    assert formatted.returncode == 0, formatted.stderr
+    assert (tmp_path / name).read_text(encoding="utf-8") == f'print("{TEXT}")\n'
+
+
 # An ASCII program whose task is not a call: the generator says so in a comment.
 ASCII_PROGRAM = """workflow w {
     a = task 5
@@ -255,6 +337,105 @@ def test_generated_code_of_an_ascii_program_is_ascii(
     assert proc.stdout.isascii()
 
 
+def _legacy_stream(errors: str) -> io.TextIOWrapper:
+    """Return a cp1252 text stream over bytes with the handler ``errors``."""
+    return io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors=errors)
+
+
+def _build(monkeypatch: pytest.MonkeyPatch, name: str, stream: object) -> int:
+    """Call `main()` in this process to print a built program to ``stream``."""
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", stream)
+        return cli.main(["build", name])
+
+
+def test_refusal_is_decided_anew_for_every_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """What the guard did to one stream says nothing about another one."""
+    name = str(tmp_path / _write_program(tmp_path, TEXT))
+    first = _legacy_stream("strict")
+    assert _build(monkeypatch, name, first) == 1
+    # The guard finds its own handler now, and still knows whose it is.
+    assert _build(monkeypatch, name, first) == 1
+
+    # A new stream, with the handler the guard uses, but chosen by the user.
+    chosen = _legacy_stream("backslashreplace")
+    assert _build(monkeypatch, name, chosen) == 0
+    chosen.flush()
+    assert b"caff\xe8 \\u2192 fine" in chosen.buffer.getvalue()
+
+    # The first stream again, after the user gave it a handler.
+    first.reconfigure(errors="replace")
+    assert _build(monkeypatch, name, first) == 0
+    first.flush()
+    assert b"caff\xe8 ? fine" in first.buffer.getvalue()
+
+    # An object that only collects text gets the program as it is.
+    collected = io.StringIO()
+    assert _build(monkeypatch, name, collected) == 0
+    assert TEXT in collected.getvalue()
+    assert capsys.readouterr().err.count("cannot print the program") == 2
+
+
+class _SlotsProxy:
+    """A stream object that passes everything on to ``target``.
+
+    A class with `__slots__` has no weak references, so the guard cannot remember
+    what it did to such an object.
+    """
+
+    __slots__ = ("_target",)
+
+    def __init__(self, target: io.TextIOWrapper) -> None:
+        """Stand in front of ``target``."""
+        self._target = target
+
+    def __getattr__(self, name: str) -> object:
+        """Return the attribute ``name`` of the stream behind this object."""
+        return getattr(self._target, name)
+
+
+def test_program_is_not_escaped_on_a_stream_that_cannot_be_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Such a stream keeps its handler, so printing fails as without the guard."""
+    name = str(tmp_path / _write_program(tmp_path, TEXT))
+    stream = _legacy_stream("strict")
+    with pytest.raises(UnicodeEncodeError):
+        _build(monkeypatch, name, _SlotsProxy(stream))
+    assert stream.errors == "strict"
+    stream.flush()
+    assert stream.buffer.getvalue() == b""
+
+
+@pytest.mark.parametrize(
+    ("errors", "text", "able"),
+    [
+        ("strict", "caff\u00e8", True),
+        ("strict", TEXT, False),
+        ("surrogateescape", TEXT, False),
+        # A file name in generated code can hold an undecoded byte. Only
+        # `surrogateescape` could always write it.
+        ("strict", "a\udc81b", False),
+        ("surrogateescape", "a\udc81b", True),
+    ],
+)
+def test_refusal_follows_the_handler_that_was_replaced(
+    monkeypatch: pytest.MonkeyPatch, errors: str, text: str, able: bool
+) -> None:
+    """A program is refused exactly where the first handler would have raised."""
+    stream = _legacy_stream(errors)
+    _guard(monkeypatch, stream)
+    assert cli._can_write_program(stream, text) is able
+
+
+@pytest.mark.parametrize("stream", [None, object(), io.StringIO()])
+def test_a_stream_the_guard_left_alone_is_not_judged(stream: object) -> None:
+    """The program is then written as it would be without the guard."""
+    assert cli._can_write_program(stream, TEXT) is True
+
+
 # ---------- the guard alone, in process ----------
 
 
@@ -296,6 +477,15 @@ def test_guard_leaves_an_unusual_stream_alone(
     """A stream the guard cannot judge or change is no reason to fail."""
     _guard(monkeypatch, stream)
     assert getattr(stream, "errors", "strict") == "strict"
+
+
+def test_guard_forgets_a_stream_it_could_not_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The record says what the guard did, so a failed change leaves none."""
+    stream = _PlainStream()
+    _guard(monkeypatch, stream)
+    assert stream not in cli._REPLACED_HANDLERS
 
 
 def test_guard_leaves_a_closed_stream_alone(monkeypatch: pytest.MonkeyPatch) -> None:
