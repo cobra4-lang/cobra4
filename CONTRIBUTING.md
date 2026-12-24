@@ -93,7 +93,8 @@ npm install
   actual).
 - Stdlib expansions written *in cobra4* under [`cobra4/stdlib/`](cobra4/stdlib/).
 - Real-world examples in `examples/` — short, complete, exercising
-  multiple features end-to-end.
+  multiple features end-to-end. Each needs a row in
+  `tests/test_examples_run.py`, which says how to run it and what comes out.
 - Docs improvements. Anything in `docs/` ships to GitHub Pages
   automatically on merge to `main`.
 

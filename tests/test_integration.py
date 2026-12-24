@@ -9,12 +9,9 @@ catch a regression, end-to-end execution does.
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
-
-import pytest
 
 from cobra4.parser import parse
 from cobra4.codegen import generate
@@ -207,38 +204,6 @@ def test_pure_fn_calling_log_inside_workflow_still_warns_at_check(
     assert "E001" in out, out
 
 
-# ---------- regression: existing examples still run end-to-end ----------
-
-
-@pytest.mark.parametrize(
-    "ex",
-    [
-        "examples/01_wordcount.c4",
-        "examples/03_etl.c4",
-        "examples/05_schedule.c4",
-        "examples/08_stdlib_dogfood.c4",
-    ],
-)
-def test_existing_examples_still_pass(tmp_path: Path, ex: str) -> None:
-    """If any of the new features broke a pre-existing example, this
-    test fails — it's our headline 'no regression' check.
-
-    The examples read the README and their own directory, and write their results
-    next to them. They run in a copy, so that the repository stays as it is."""
-    repo_root = Path(__file__).resolve().parent.parent
-    shutil.copy(repo_root / "README.md", tmp_path)
-    shutil.copytree(repo_root / "examples", tmp_path / "examples")
-    proc = subprocess.run(
-        [sys.executable, "-m", "cobra4.cli", "run", str(tmp_path / ex)],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-    )
-    assert (
-        proc.returncode == 0
-    ), f"example {ex} regressed:\nSTDOUT={proc.stdout}\nSTDERR={proc.stderr}"
-
-
 # ---------- pure runtime composability ----------
 
 
@@ -252,7 +217,7 @@ def test_runtime_workflow_uses_dataclass_results() -> None:
     assert out["unwrap"] == {"x": 1}
 
 
-# ---------- ensure existing test_examples integration still passes ----------
+# ---------- a program through the command line ----------
 
 
 def test_run_examples_via_cli(tmp_path: Path) -> None:
