@@ -64,8 +64,7 @@ npm install
    regression test that fails *without* the fix and passes *with* it.
 4. **Run before pushing**:
    ```bash
-   pytest -q                     # all tests
-   c4 check examples/*.c4        # examples still parse & lint
+   pytest --forbid-skips         # all tests; they also check and run the examples
    mkdocs build --strict         # if you touched docs/
    ```
 5. **Commit message**: `<area>: <imperative one-line summary>` — e.g.

@@ -1,3 +1,6 @@
+# Runs the whole test suite on every supported system and Python version, and
+# tests the built wheel the way a user gets it. The jobs only read the
+# repository and use no secret.
 name: CI
 
 on:
@@ -5,20 +8,26 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: pytest (py${{ matrix.python }})
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
+      # A failure on one system says nothing about the others.
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13"]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Python ${{ matrix.python }}
         uses: actions/setup-python@v6
@@ -26,31 +35,27 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
 
-      - name: Install package + dev extras
+      - name: Install the package and every extra the tests need
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev,yaml]"
+          python -m pip install -e ".[dev,yaml,sql]"
 
-      - name: Check local install
+      - name: Check the installation
         run: c4 doctor
 
-      - name: Run tests
-        run: pytest -q
-
-      - name: Lint examples with c4 check
-        run: |
-          for f in examples/*.c4; do
-            echo "::group::c4 check $f"
-            c4 check "$f"
-            echo "::endgroup::"
-          done
+      # Colours stay off: some tests read the plain output of an inner pytest.
+      - name: Run the tests
+        run: python -m pytest --forbid-skips
 
   build:
     name: Build sdist + wheel
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: test
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v6
         with:
