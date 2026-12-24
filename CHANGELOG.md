@@ -2,6 +2,10 @@
 
 All notable changes to Cobra4 are recorded here.
 
+## Unreleased
+
+- cobra4 1.0 removes the features listed in the [migration guide](https://github.com/cobra4-lang/cobra4/blob/main/docs/migration-1.0.md), which says what to do instead of each.
+
 ## 0.6.3 - 2026-12-23
 
 ### Security
@@ -19,6 +23,10 @@ All notable changes to Cobra4 are recorded here.
 - Studio now shows a message when an automatic save is refused.
 - Studio now refuses to save text that it cannot write as UTF-8, instead of leaving the file empty.
 - `c4 studio` now prints one line and exits with status 2 when it cannot use the given address or port.
+- `c4 init` now writes the files of a new project as UTF-8, so on Windows `c4 check` and `c4 run` accept them.
+- The traceback of `c4 run` now leaves out cobra4's own frame on Windows too, and on Linux and macOS keeps the frames of a program's own module named `cli.py`.
+- The traceback of a failed test in `c4 test` now leaves out cobra4's own frames on Windows too, so that they no longer push the line of the test out of view.
+- The traceback of `c4 run` now shows source lines with non-ASCII text correctly on Windows, where it could show garbled text or an unrelated `UnicodeDecodeError`.
 
 ### Changed
 

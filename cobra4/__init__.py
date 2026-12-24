@@ -1,6 +1,6 @@
 """cobra4 — high-level cloud-native language transpiled to Python."""
 
-__version__ = "0.6.3"
+__version__ = "1.0.0.dev0"
 
 # The fingerprint a process uses must be taken before that process imports any
 # module that can influence generated code. Taken later, it could describe files
