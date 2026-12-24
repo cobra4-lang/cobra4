@@ -347,7 +347,7 @@ class _Transformer(Transformer):
         return _EffectClause(effects=eff_list)
 
     def effect_list(self, meta, children):
-        return [str(c) for c in children]
+        return [_EffectName(c, _tok_loc(c)) for c in children]
 
     def sandbox_stmt(self, meta, children):
         # children: [SANDBOX_KW, effect_list?, block]
@@ -875,6 +875,23 @@ class _Block:
 @dataclass
 class _Parallel:
     args: list[N.Arg]
+
+
+class _EffectName(str):
+    """The name of an effect that also knows where it was written.
+
+    It is an ordinary string to every reader of the tree. The position is not a
+    field of the tree, because two programs that differ only in spacing must
+    still have equal trees.
+    """
+
+    loc: N.Loc
+
+    def __new__(cls, name: str, loc: N.Loc) -> "_EffectName":
+        """Make the string ``name`` that stands at ``loc``."""
+        made = super().__new__(cls, name)
+        made.loc = loc
+        return made
 
 
 @dataclass

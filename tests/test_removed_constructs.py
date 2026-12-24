@@ -4,10 +4,11 @@ A program written for an earlier version may still hold a removed form. It must
 get an error that says the form was removed and points to the migration guide,
 never a message about something else and never a run that silently does another
 thing. The words themselves stay free: a program may name its own things
-``deploy``, ``resource`` or ``to``.
+``deploy``, ``resource``, ``to``, ``run`` or ``host``.
 
 Statements, file imports and plugins are syntax errors, so every tool that reads
-a program reports them. The removed commands are tested in ``test_cli.py``.
+a program reports them. Options, effects and arguments are findings of the
+checker. The removed commands are tested in ``test_cli.py``.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from cobra4 import cli
 from cobra4.idle import inspect_source
 from cobra4.parser import ParseError, parse
 from cobra4.plugins import preprocess
-from cobra4.resolver import resolve
+from cobra4.resolver import Diagnostic, resolve
 from cobra4.tools.lsp import _Server, _Writer
 
 GUIDE = "See docs/migration-1.0.md."
@@ -53,6 +54,28 @@ SYNTAX = {
         "unknown language plugin 'prom': the `prom` plugin was removed in cobra4 1.0",
     ),
 }
+CHECKER = {
+    "mode": (
+        'r = each i in [1, 2] in parallel(workers=2, mode="process") { i }\n',
+        (1, 45),
+        "the `mode` option of `parallel` was removed in cobra4 1.0",
+    ),
+    "effect-of-a-function": (
+        "fn go() with [log, ssh] { return 1 }\n",
+        (1, 20),
+        "the `ssh` effect was removed in cobra4 1.0",
+    ),
+    "effect-of-a-sandbox": (
+        "sandbox [deploy] { print(1) }\n",
+        (1, 10),
+        "the `deploy` effect was removed in cobra4 1.0",
+    ),
+    "host": (
+        'h = "web1"\nr = run("uptime", host=h)\n',
+        (2, 19),
+        "the `host` argument of `run` was removed in cobra4 1.0",
+    ),
+}
 
 
 def _cases(forms: dict[str, tuple]) -> pytest.MarkDecorator:
@@ -67,6 +90,11 @@ def _syntax_error(source: str) -> ParseError:
     with pytest.raises(ParseError) as caught:
         parse(preprocess(source).source)
     return caught.value
+
+
+def _errors(source: str) -> list[Diagnostic]:
+    """Return the errors the resolver finds in ``source``."""
+    return resolve(parse(source)).errors
 
 
 # ---------- Every surface ----------
@@ -106,7 +134,7 @@ def _published(source: str) -> list[dict]:
 
 
 @pytest.mark.parametrize("command", ["check", "run", "build"])
-@_cases(SYNTAX)
+@_cases(SYNTAX | CHECKER)
 def test_the_command_line_refuses_the_program(
     c4, command: str, source: str, position: tuple[int, int], sentence: str
 ) -> None:
@@ -130,7 +158,7 @@ def test_c4_test_reports_the_file(
     assert sentence in printed and GUIDE in printed
 
 
-@_cases(SYNTAX)
+@_cases(SYNTAX | CHECKER)
 def test_the_language_server_publishes_the_error(
     source: str, position: tuple[int, int], sentence: str
 ) -> None:
@@ -148,7 +176,7 @@ def test_other_syntax_errors_keep_their_published_text() -> None:
     assert "help:" not in error["message"]
 
 
-@_cases(SYNTAX)
+@_cases(SYNTAX | CHECKER)
 def test_studio_shows_the_error(
     source: str, position: tuple[int, int], sentence: str
 ) -> None:
@@ -262,6 +290,123 @@ def test_plugin_that_never_existed_is_not_called_removed() -> None:
     assert str(caught.value) == "unknown language plugin 'nope'"
 
 
+# ---------- parallel ----------
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Any value counts, and so does a loop that is not a value.
+        'r = each i in xs in parallel(mode="thread") { i }\n',
+        "r = each i in xs in parallel(mode=chosen) { i }\n",
+        'each i in xs in parallel(mode="process") { print(i) }\n',
+        "sandbox [log] { each i in xs in parallel(mode=1) { log(i) } }\n",
+        'class A { fn m(self) = each i in xs in parallel(mode="process") { i } }\n',
+    ],
+)
+def test_mode_of_a_parallel_loop_is_an_error(source: str) -> None:
+    """The option is gone, whatever its value and wherever the loop stands."""
+    [error] = _errors(source)
+    assert error.message == "the `mode` option of `parallel` was removed in cobra4 1.0"
+    assert error.loc is not None
+    assert error.loc.column == source.index("mode=") + 1
+
+
+# ---------- Effects ----------
+
+
+def test_each_removed_effect_is_reported_at_its_name() -> None:
+    """Two names give two findings; the kept and the unknown ones give none."""
+    errors = _errors("fn go() with [ssh, fs, deploy, nonsense] = 1\n")
+    assert [(e.message, e.loc.column) for e in errors] == [
+        ("the `ssh` effect was removed in cobra4 1.0", 15),
+        ("the `deploy` effect was removed in cobra4 1.0", 24),
+    ]
+
+
+def test_the_help_for_ssh_names_the_effect_of_run() -> None:
+    """The effect that `run` needs now is part of the help."""
+    [error] = _errors("sandbox [ssh] { pass }\n")
+    assert "`run` needs `proc`" in error.help
+    assert error.help.endswith(GUIDE)
+
+
+def test_effect_names_are_still_plain_text() -> None:
+    """Knowing where a name stands changes nothing for the other tools."""
+    [declaration] = parse("fn go() with [log, fs] = 1\n").body
+    assert declaration.effects == ["log", "fs"]
+    assert repr(declaration.effects) == "['log', 'fs']"
+
+
+# ---------- run(host=) ----------
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'fn go(h) = run("uptime", host=h)\n',
+        'sandbox [proc] { run("uptime", host="web1") }\n',
+        'workflow w { a = task run("uptime", host="web1") }\n',
+        # Names that belong to another scope do not replace the built-in.
+        'class A { fn run(self) = 1\n fn m(self) = run("x", host=1) }\n',
+        'fn other(run) = 1\nrun("x", host=1)\n',
+    ],
+)
+def test_host_of_the_built_in_run_is_an_error(source: str) -> None:
+    """The keyword is refused where `run` is cobra4's own."""
+    messages = [e.message for e in _errors(source)]
+    assert messages == ["the `host` argument of `run` was removed in cobra4 1.0"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'fn run(cmd, host) = host\nrun("x", host=1)\n',
+        'fn go(run) = run("x", host=1)\n',
+        'fn go() { run = connect\n return fn() = run("x", host=1) }\n',
+        'use tools as run\nrun("x", host=1)\n',
+        'for run in tools { run("x", host=1) }\n',
+        'match tool { case [run, *rest] { run("x", host=1) } }\n',
+        # A handler of the user decides which arguments it takes.
+        '@run.register(when=remote)\nfn over(cmd, host) = 1\nrun("x", host=1)\n',
+        'run.register(over, priority=1)\nrun("x", host=1)\n',
+        # Other functions and methods.
+        'client.run("x", host=1)\nconnect(host=1)\n',
+    ],
+)
+def test_host_of_another_run_is_legal(source: str) -> None:
+    """A program may have a `run` of its own, with a host."""
+    assert _errors(source) == []
+
+
+# ---------- Undefined names ----------
+
+
+@pytest.mark.parametrize(
+    "name",
+    "Host inventory fan_out env_from aws gcp azure k8s fly".split(),
+)
+def test_undefined_name_says_that_it_was_removed(name: str) -> None:
+    """The finding stays the warning it was and gains the sentence."""
+    [finding] = resolve(parse(f"x = {name}\n")).diagnostics
+    assert (finding.severity, finding.code) == ("warning", "W003")
+    assert finding.message == (
+        f"undefined name '{name}': the `{name}` built-in was removed in cobra4 1.0"
+    )
+    assert finding.help.endswith(GUIDE)
+
+
+def test_other_undefined_names_keep_their_text() -> None:
+    """A name that never existed is only undefined."""
+    [finding] = resolve(parse("x = nothing\n")).diagnostics
+    assert str(finding) == "WARNING [W003] at 1:5: undefined name 'nothing'"
+
+
+def test_a_name_the_program_defines_is_no_finding() -> None:
+    """The removed names are free for everybody."""
+    assert resolve(parse("inventory = [1]\nprint(inventory)\n")).diagnostics == []
+
+
 # ---------- Not errors ----------
 
 
@@ -293,4 +438,4 @@ def test_plugin_that_never_existed_is_not_called_removed() -> None:
 )
 def test_the_words_stay_ordinary_names(source: str) -> None:
     """No removed form is seen where there is none."""
-    assert resolve(parse(preprocess(source).source)).errors == []
+    assert _errors(preprocess(source).source) == []

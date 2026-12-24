@@ -67,3 +67,40 @@ PLUGINS = {
     )
     for name in ("regex", "yaml", "prom", "graphql", "llm")
 }
+
+# Names every program could use without defining them.
+NAMES = {
+    name: Removal(f"the `{name}` built-in was removed in cobra4 1.0")
+    for name in (
+        "Host",
+        "inventory",
+        "fan_out",
+        "env_from",
+        "aws",
+        "gcp",
+        "azure",
+        "k8s",
+        "fly",
+    )
+}
+
+# Names in an effect list: `with [...]` and `sandbox [...]`.
+EFFECTS = {
+    "ssh": Removal(
+        "the `ssh` effect was removed in cobra4 1.0",
+        f"`run` needs `proc`. {SEE_GUIDE}",
+    ),
+    "deploy": Removal("the `deploy` effect was removed in cobra4 1.0"),
+}
+
+# Options of `each ... in parallel(...)`.
+PARALLEL_OPTIONS = {
+    "mode": Removal("the `mode` option of `parallel` was removed in cobra4 1.0"),
+}
+
+# Keyword arguments, by built-in function and then by name.
+ARGUMENTS = {
+    "run": {
+        "host": Removal("the `host` argument of `run` was removed in cobra4 1.0"),
+    },
+}

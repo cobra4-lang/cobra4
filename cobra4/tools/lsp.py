@@ -275,7 +275,7 @@ class _Server:
                         "severity": 1 if d.severity == "error" else 2,
                         "source": "cobra4",
                         "code": d.code,
-                        "message": d.message,
+                        "message": _with_help(d.message, d.help),
                     }
                 )
             for d in TypeChecker().check(module):
