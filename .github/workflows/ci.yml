@@ -47,35 +47,57 @@ jobs:
       - name: Run the tests
         run: python -m pytest --forbid-skips
 
-  build:
-    name: Build sdist + wheel
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs: test
+  wheel:
+    name: wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        # The same shell everywhere; on Windows it is the one that comes with git.
+        shell: bash
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      - name: Install build tooling
-        run: pip install --upgrade build
-
-      - name: Build distributions
-        run: python -m build
-
-      - name: Smoke install wheel
+      - name: Build the sdist and the wheel
         run: |
-          python -m venv /tmp/cobra4-wheel-smoke
-          /tmp/cobra4-wheel-smoke/bin/python -m pip install dist/*.whl
-          /tmp/cobra4-wheel-smoke/bin/c4 --version
-          printf 'fn main() { log("ok") }\nmain()\n' > /tmp/cobra4-smoke.c4
-          /tmp/cobra4-wheel-smoke/bin/c4 check /tmp/cobra4-smoke.c4
+          python -m pip install --upgrade build
+          python -m build
 
-      - name: Upload artifacts
+      - name: Create an environment outside of the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel-env"
+          if [ "$RUNNER_OS" = "Windows" ]; then bin=Scripts; else bin=bin; fi
+          echo "WHEEL_BIN=$RUNNER_TEMP/wheel-env/$bin" >> "$GITHUB_ENV"
+
+      # From here on no command runs in the checkout, where Python would import the
+      # cobra4 of the current directory instead of the installed one.
+      - name: Install the wheel with no extra and start it
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$WHEEL_BIN/python" -m pip install "$GITHUB_WORKSPACE"/dist/*.whl
+          "$WHEEL_BIN/python" -c "import cobra4, cobra4.runtime, cobra4.cli"
+          "$WHEEL_BIN/c4" --version
+
+      - name: Run the contracts against the installed wheel
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$WHEEL_BIN/python" -m pip install pytest pyyaml sqlalchemy
+          "$WHEEL_BIN/python" -m pytest "$GITHUB_WORKSPACE/tests/contract" --contract-require-installed --forbid-skips
+
+      # The wheel is the same on every system, so one of them is enough.
+      - name: Upload the distributions
+        if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v6
         with:
           name: dist
