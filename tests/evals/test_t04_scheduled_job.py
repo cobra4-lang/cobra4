@@ -210,6 +210,23 @@ def test_first_run_after_one_period_passes():
     assert result.passed, result.failures
 
 
+def test_summary_rewritten_slowly_passes():
+    """A program may be held up between emptying the summary and writing it."""
+    source = reference_source(ID)
+    write = 'Path("summary.json").write_text(json.dumps(summary), encoding="utf-8")'
+    # Without this line in the reference, nothing would be held up.
+    assert source.count(write) == 1
+    # Many looks of the checker find the file empty, for less than its limit.
+    slow = source.replace(
+        write,
+        'Path("summary.json").write_text("", encoding="utf-8")\n'
+        "    time.sleep(0.5)\n"
+        f"    {write}",
+    )
+    result = check_python_source(ID, slow)
+    assert result.passed, result.failures
+
+
 def test_whole_numbers_written_as_floats_pass():
     """The statement makes 4 and 4.0 the same number."""
     source = reference_source(ID)
