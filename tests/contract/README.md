@@ -26,7 +26,8 @@ Each contract runs as `python -m cobra4.cli ...` in a fresh temporary directory,
 with the interpreter that runs pytest. Which cobra4 that is depends on the
 environment, and the session prints it at the start: install the package, or set
 `PYTHONPATH` to the absolute path of the repository to test the source tree. The
-session stops at once when no cobra4 can be imported. With
+session stops before the first contract, and says why, when no cobra4 is found or
+its command line cannot be loaded, as when a dependency is missing. With
 `--contract-require-installed` the session stops at once unless the package lies
 outside the repository. pytest knows this option only when `tests/contract` is
 named on the command line.

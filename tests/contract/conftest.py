@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from .runner import (
+    Cobra4NotUsable,
     Contract,
     ContractError,
     contract_files,
@@ -114,17 +115,22 @@ def announce_cobra4(config: pytest.Config) -> None:
     if config.stash.get(ANNOUNCED, False):
         return
     config.stash[ANNOUNCED] = True
-    package = find_cobra4()
-    found = str(package) if package else "nowhere: it cannot be imported"
+    package: Path | None = None
+    problem = ""
+    try:
+        package = find_cobra4()
+    except Cobra4NotUsable as error:
+        problem = str(error)
+    found = package or "nowhere: its command line cannot be loaded"
     reporter = config.pluginmanager.get_plugin("terminalreporter")
     if reporter is not None:
         reporter.write_line(f"contract suite uses cobra4 from {found}")
     if package is None:
         # A contract that expects a failure could hold for the wrong reason.
         raise pytest.UsageError(
-            "the contracts have no cobra4 to run: `import cobra4` fails in a "
-            "subprocess; install the package, or set PYTHONPATH to the absolute "
-            "path of the repository"
+            "the contracts have no cobra4 to run: `import cobra4.cli` fails in a "
+            "subprocess; install the package with its dependencies, or set PYTHONPATH "
+            f"to the absolute path of the repository. The reason was:\n{problem}"
         )
     # Unknown when this file was loaded after the command line was read.
     if not config.getoption("--contract-require-installed", default=False):

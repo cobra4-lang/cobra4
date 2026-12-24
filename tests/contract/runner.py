@@ -64,6 +64,10 @@ class ContractError(ValueError):
     """A contract file that does not follow the format."""
 
 
+class Cobra4NotUsable(Exception):
+    """There is no cobra4 a contract could run; the text says why."""
+
+
 @dataclass(frozen=True)
 class ExpectedDiagnostic:
     """One ``#: error`` or ``#: warning`` line of a contract."""
@@ -673,20 +677,39 @@ def _matches(want: ExpectedDiagnostic, got: Diagnostic) -> bool:
 # ---------- Which cobra4 is tested ----------
 
 
-def find_cobra4() -> Path | None:
-    """Return the directory of the cobra4 a contract would run, or ``None``.
+# Loads the command line, as every contract does: `import cobra4` alone works also
+# where a package that cobra4 needs is missing. Prints where cobra4 is, or the
+# error on standard error.
+_PROBE = """
+import sys
+try:
+    import cobra4.cli
+except BaseException as error:
+    sys.exit(f"{type(error).__name__}: {error}")
+print(cobra4.__file__ or "")
+"""
+
+
+def find_cobra4() -> Path:
+    """Return the directory of the cobra4 a contract would run.
 
     A subprocess is asked, started like a contract: with the same interpreter
-    and environment, in an empty directory.
+    and environment, in an empty directory. ``Cobra4NotUsable`` is raised when
+    the command line cannot be loaded there.
     """
-    code = "import cobra4; print(cobra4.__file__ or '')"
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
-        status, stdout, _ = _run_program(
-            [sys.executable, "-c", code],
+        status, stdout, stderr = _run_program(
+            [sys.executable, "-c", _PROBE],
             Path(empty),
             _environment({}),
             "",
             DEFAULT_TIMEOUT,
         )
+    if status is None:
+        raise Cobra4NotUsable(f"no answer within {DEFAULT_TIMEOUT:g} seconds")
+    if status != 0:
+        raise Cobra4NotUsable(stderr.strip() or f"it ended with status {status}")
     found = stdout.strip()
-    return Path(found).resolve().parent if status == 0 and found else None
+    if not found:
+        raise Cobra4NotUsable("the package found has no __init__.py")
+    return Path(found).resolve().parent

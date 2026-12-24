@@ -57,6 +57,7 @@ def test_an_installed_package_is_accepted(tmp_path):
     package = tmp_path / "site" / "cobra4"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "cli.py").write_text("", encoding="utf-8")
     done = collect(package.parent, "--contract-require-installed")
     text = done.stdout + done.stderr
     assert done.returncode == 0, text
@@ -219,3 +220,18 @@ def test_a_session_without_cobra4_stops(tmp_path, arguments):
     assert status == 4, text
     assert "the contracts have no cobra4 to run" in text
     assert "passed" not in text
+
+
+@pytest.mark.parametrize("arguments", [(), ("tests/contract",)])
+def test_the_suite_stops_when_the_command_line_cannot_load(tmp_path, arguments):
+    """A package whose dependencies are missing runs no contract, like no package."""
+    # This contract would hold only because the command line is broken.
+    fails = "#: row C6\n#: exit 1\n#: stderr-has ImportError\nraise ValueError()\n"
+    copy_suite(tmp_path, {"core/fails.c4": fails, "core/holds.c4": HOLDS})
+    broken = write_cobra4(tmp_path / "site", 'raise ImportError("no parser here")\n')
+    status, text = run_pytest(tmp_path, *arguments, PYTHONPATH=broken)
+    assert status == 4, text
+    assert text.count("the contracts have no cobra4 to run") == 1
+    assert "ImportError: no parser here" in text
+    assert "Traceback" not in text
+    assert not any(word in text for word in ("passed", "failed", ".c4"))
