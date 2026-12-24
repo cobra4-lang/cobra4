@@ -641,18 +641,11 @@ def _doctor_project_config(project_file: Path, add) -> None:
 
 
 def _doctor_optional_extras(add) -> None:
+    """Report which run-time extras of ``pyproject.toml`` are installed."""
+    # The name of each extra and the modules its packages provide.
     extras = {
-        "aws": ["boto3"],
-        "data": ["pandas", "pyarrow"],
-        "ssh": ["paramiko"],
         "yaml": ["yaml"],
         "sql": ["sqlalchemy"],
-        "graphql": ["graphql"],
-        "prom": ["prometheus_client"],
-        "redis": ["redis"],
-        "vault": ["hvac"],
-        "gcp": ["google.cloud.secretmanager"],
-        "otel": ["opentelemetry"],
     }
     installed = []
     missing = []
