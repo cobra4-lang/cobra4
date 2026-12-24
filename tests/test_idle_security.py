@@ -396,14 +396,50 @@ def test_token_stays_out_of_logs_and_error_bodies(tmp_path: Path, capsys) -> Non
     assert "t0k3" not in log
 
 
+def _exchange_old_style(port: int, request: bytes, *, end: bool = False) -> bytes:
+    """Send a request of HTTP/0.9 as it is and return the whole answer.
+
+    With `end` the client says that nothing more will come. The time limit is
+    never part of a result: a server that does not answer fails the test.
+    """
+    with socket.create_connection(("127.0.0.1", port), timeout=20) as raw:
+        raw.sendall(request)
+        if end:
+            raw.shutdown(socket.SHUT_WR)
+        # That version has no status line; the answer ends with the connection.
+        return b"".join(iter(lambda: raw.recv(4096), b""))
+
+
 @pytest.mark.parametrize("line", [b"GET /", b"GET /?token=t0k3n"])
 def test_request_without_headers_is_refused(studio, call, capsys, line: bytes) -> None:
     """A request of HTTP/0.9 names no host, so it is never served."""
     port = urlparse(studio[0]).port
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
-        raw.sendall(line + b"\r\n")
-        # That version has no status line; the answer ends with the connection.
-        answer = b"".join(iter(lambda: raw.recv(4096), b""))
+    # Before Python 3.13 the HTTP layer looks for headers even after such a line,
+    # and rightly waits for them until the client has ended its request.
+    answer = _exchange_old_style(port, line + b"\r\n", end=True)
+    assert json.loads(answer) == FORBIDDEN
+    assert call("GET", "/api/tree")[0] == 200
+    assert "Traceback" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("headers", ["none", "host", "host and token"])
+@pytest.mark.parametrize("path", ["/", "/?token=t0k3n", "/api/tree"])
+def test_headers_do_not_help_a_request_without_a_version(
+    studio, call, capsys, path: str, headers: str
+) -> None:
+    """A first line of HTTP/0.9 is refused whatever follows it.
+
+    Before Python 3.13 the headers after such a line are read like any others.
+    So a valid host and the right token arrive, and must not be enough.
+    """
+    lines = [f"GET {path}"]
+    if headers != "none":
+        lines.append(f"Host: {studio[1]}")
+    if headers == "host and token":
+        lines.append(f"X-C4-Studio-Token: {TOKEN}")
+    # The empty line at the end completes the request on every version.
+    request = "\r\n".join([*lines, "", ""]).encode("ascii")
+    answer = _exchange_old_style(urlparse(studio[0]).port, request)
     assert json.loads(answer) == FORBIDDEN
     assert call("GET", "/api/tree")[0] == 200
     assert "Traceback" not in capsys.readouterr().err
