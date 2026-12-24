@@ -21,6 +21,10 @@ from typing import NamedTuple
 
 import pytest
 
+from cobra4 import removed
+from cobra4.parser import ParseError, parse
+from cobra4.plugins import preprocess
+
 ROOT = Path(__file__).resolve().parent.parent
 
 # Top-level modules that only removed features imported. ``google`` is the
@@ -290,23 +294,31 @@ VOCABULARY = {
     ),
 }
 
-# Statements that are searched for in programs only. There the form is enough,
-# whatever it names; the same words in prose may be plain English. A statement
-# begins a line or follows a brace, and its words stand on one line.
-_START = r"(?m)(?:^|[{}])[^\S\n]*"
+# A program is judged by the parser, which refuses the removed statements by name.
+# These patterns are for a program that it refuses: the error names the first
+# removed form only, and what stands behind a syntax error is not reached at all.
+# They are wide, because the file needs a look anyway.
 _GAP = r"[^\S\n]+"
 PROGRAM_FORMS = {
     "deploy statement in a program": Word(
-        _START + rf"deploy{_GAP}(?!(?:and|if|in|is|not|or)\b)"
-        rf'[\w.]+(?:\([^()\n]*\))?{_GAP}to{_GAP}[\w"]',
-        "deploy api to production",
+        # Any expression on one line may stand between the two words.
+        rf"(?<![\w.])deploy{_GAP}(?!(?:and|if|in|is|not|or)\b)"
+        r"[^\W\d][^\n]*?(?:[^\S\n]|[)\]])to\b",
+        "deploy a.b(1)[2] to 'prod'",
         "deploy = 3\ndeploy if to else 1",
     ),
     "resource block in a program": Word(
-        _START + rf"resource{_GAP}\w+\s*=(?!=)",
+        rf"(?<![\w.])resource{_GAP}\w+\s*=(?!=)",
         "resource bucket = make { }",
         "resource = 2\nresource == bucket",
     ),
+}
+
+# The first line of each error about a form that the parser refuses by name.
+REMOVAL_SENTENCES = {
+    removed.USE_PATH.sentence,
+    *(statement.removal.sentence for statement in removed.STATEMENTS.values()),
+    *(removal.sentence for removal in removed.PLUGINS.values()),
 }
 
 
@@ -483,6 +495,21 @@ def _allowance(name: str) -> str | None:
     return None
 
 
+def _refusal(source: str) -> ParseError | None:
+    """Return the error of the parser for a program, or None when it accepts it."""
+    try:
+        # What a language plugin embeds, such as a query, is not cobra4 yet.
+        source = preprocess(source).source
+    except ValueError:
+        # An unknown plugin. The parser names it when it is a removed one.
+        pass
+    try:
+        parse(source)
+    except ParseError as error:
+        return error
+    return None
+
+
 def references(root: Path, name: str) -> list[str]:
     """Describe every removed word in one file, its own name included."""
     try:
@@ -498,7 +525,12 @@ def references(root: Path, name: str) -> list[str]:
         if pattern.search(name)
     ]
     lines = text.split("\n")
-    in_text = PATTERNS | (PROGRAM_PATTERNS if name.endswith(".c4") else {})
+    in_text = PATTERNS
+    refusal = _refusal(text.replace("\r\n", "\n")) if name.endswith(".c4") else None
+    if refusal is not None:
+        in_text = PATTERNS | PROGRAM_PATTERNS
+        if refusal.message in REMOVAL_SENTENCES:
+            found.append(f"{name}:{refusal.line}: refused: {refusal.message}")
     for what, pattern in in_text.items():
         for match in pattern.finditer(text):
             # A match may begin with the white space of the lines before.
@@ -580,6 +612,25 @@ def test_text_about_kept_things_is_left_alone(text: str) -> None:
         'resource bucket = "demo"',
         "resource bucket = make { }",
         "if ready { resource bucket = 1 }",
+        # Whatever stands on either side of ``to``.
+        "deploy api to 'prod'",
+        "if ready { deploy api to 'prod' }",
+        "deploy api to {region: 1}",
+        "deploy api to [a]",
+        "deploy api to (x)",
+        "deploy api to /x/",
+        "deploy api to -x",
+        "deploy api to\n prod",
+        "deploy a[0] to x",
+        "deploy f(g(1)) to x",
+        "deploy f(\n  1\n) to x",
+        "deploy a.b(1)(2) to x",
+        # After an embedded query, which the plugin must translate first.
+        "lang use sql\nr = sql { SELECT 1 }\ndeploy f(\n 1\n) to x",
+        # Behind a syntax error, where the parser does not get.
+        "x = = 1\ndeploy api to 'prod'",
+        "x = = 1\ndeploy a.b(1)[2] to {region: 1}",
+        "x = = 1\nif ready { resource bucket = 1 }",
     ],
 )
 def test_removed_statement_is_found_in_a_program(
@@ -599,6 +650,12 @@ def test_removed_statement_is_found_in_a_program(
         "resource == x\nresource.name = 1\nfor resource in deploy { to = 1 }\n",
         "# deploy it to production; the resource x = y is text\n",
         "fn deploy(resource) { return resource }\ndeploy(resource=1)\n",
+        # Text, not code: a string, a docstring and comments.
+        "x = \"deploy api to production\"\ny = 'resource bucket = 1'\n",
+        'x = """\ndeploy api to production\nresource bucket = 1\n"""\n',
+        'fn f() {\n"""Text.\ndeploy api to production\n"""\nreturn 1 }\n',
+        "# deploy api to production\n# resource bucket = 1\nx = 1\n",
+        'lang use sql\nr = sql { SELECT 1 }\nx = """\ndeploy api to x\n"""\n',
     ],
 )
 def test_ordinary_names_in_a_program_are_left_alone(
@@ -607,6 +664,16 @@ def test_ordinary_names_in_a_program_are_left_alone(
     """The words are free: only the form of the statement is removed."""
     (tmp_path / "a.c4").write_text(source, encoding="utf-8")
     assert references(tmp_path, "a.c4") == []
+
+
+@pytest.mark.parametrize("target", ["'prod'", "{region: 1}", "\n prod"])
+def test_the_parser_names_a_removed_statement(target: str, tmp_path: Path) -> None:
+    """The parser's own verdict is reported, not only what a pattern finds."""
+    source = f"x = 1\r\ndeploy f(\r\n1\r\n) to {target}\r\n"
+    (tmp_path / "a.c4").write_bytes(source.encode("utf-8"))
+    assert references(tmp_path, "a.c4") == [
+        "a.c4:2: refused: the `deploy` statement was removed in cobra4 1.0"
+    ]
 
 
 def test_a_file_that_has_gone_is_skipped(tmp_path: Path) -> None:
