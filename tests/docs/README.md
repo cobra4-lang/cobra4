@@ -92,7 +92,8 @@ missed:
 ## The lists
 
 `known-failing.txt` lists the blocks that fail today, as
-`PATH#N SHA1-OF-BLOCK-TEXT`. It only gets shorter:
+`PATH#N SHA1-OF-BLOCK-TEXT`. The hash covers the expected output too when the page
+shows one. The list only gets shorter:
 
 - A block that fails and is not listed fails its test. Correct the block.
 - A listed block that passes, changed, became a fragment or vanished fails a test

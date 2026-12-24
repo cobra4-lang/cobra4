@@ -117,6 +117,20 @@ def test_the_hash_is_the_sha1_of_the_text(tmp_path):
     assert block.sha1 == "31bd2185b0feac6e0c3da31b83b83819ef32a9a6"
 
 
+def test_the_hash_covers_the_expected_output(tmp_path):
+    """A listed block whose page now shows another output is another block."""
+    code = "```cobra4\na = 1\n```\n"
+    fences = ["", "```output\n```\n", "```output\n1\n```\n", "```output\n2\n```\n"]
+    hashes = [blocks_of(tmp_path, code + fence)[0].sha1 for fence in fences]
+    # Stating that nothing is printed is not the same as stating nothing.
+    assert len(set(hashes)) == 4
+    # printf 'a = 1\n\0001\n' | sha1sum
+    assert hashes[2] == "a0d1a1149fd349ff2bace8583fbd46b54189439c"
+    # What moves from the code to the output changes the hash as well.
+    (moved,) = blocks_of(tmp_path, "```cobra4\na = 1\n1\n```\n```output\n```\n")
+    assert moved.sha1 not in hashes
+
+
 @pytest.mark.parametrize(
     "text",
     [

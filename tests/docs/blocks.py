@@ -72,9 +72,11 @@ class Block:
 
     @property
     def sha1(self) -> str:
-        """The hash that ties a line of the list to this text."""
+        """The hash that ties a line of the list to this text and its output."""
+        # A null character, which no page has, keeps the two apart.
+        text = self.text if self.output is None else f"{self.text}\0{self.output}"
         # An identity, not a protection: sha1 is the format of the list.
-        data = self.text.encode("utf-8")
+        data = text.encode("utf-8")
         return hashlib.sha1(data, usedforsecurity=False).hexdigest()
 
 
