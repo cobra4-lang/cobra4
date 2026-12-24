@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from cobra4.parser import parse
 from cobra4 import ast_nodes as N
-from cobra4.typecheck import _BUILTIN_EFFECTS, TypeChecker
+from cobra4.typecheck import TypeChecker
 
 
 def _check(src: str):
@@ -144,13 +144,6 @@ def test_builtin_effects_recognized_for_log_fetch_secret_run() -> None:
     assert len(flagged) == 4
     msgs = " ".join(d.message for d in flagged)
     assert "log" in msgs and "http" in msgs and "secret" in msgs and "proc" in msgs
-
-
-def test_builtin_effect_of_run_is_proc() -> None:
-    """`run` starts a local process: that is its only effect, and no built-in
-    needs an effect of the removed remote features."""
-    assert _BUILTIN_EFFECTS["run"] == frozenset({"proc"})
-    assert not {"ssh", "deploy"} & frozenset().union(*_BUILTIN_EFFECTS.values())
 
 
 def test_effect_check_is_warning_not_error() -> None:

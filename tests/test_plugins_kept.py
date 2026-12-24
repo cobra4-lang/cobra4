@@ -2,7 +2,8 @@
 
 ``lang use sql`` still turns on ``sql { }`` blocks. Every other name is an
 error, no package outside cobra4 is looked up, and the ``cobra4.plugins`` module
-offers no way to add or list plugins. The removed command is in ``test_cli.py``.
+offers no way to add or list plugins. The removed command is in
+``test_removed_constructs.py``.
 """
 
 from __future__ import annotations

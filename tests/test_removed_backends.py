@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 import cobra4
-from cobra4.runtime import observe, schedule, secrets
+from cobra4.runtime import observe, run, schedule, secrets
 from cobra4.runtime.concurrency import async_parallel_for, parallel_for
 from cobra4.runtime.io import read, save
 
@@ -320,6 +320,16 @@ def test_log_ignores_the_opentelemetry_switch() -> None:
     assert line.endswith("level=info msg=x")
     assert json.loads(done.stdout) == []
     assert not hasattr(observe, "enable_otel")
+
+
+# ---------- run ----------
+
+
+def test_run_takes_no_host() -> None:
+    """Commands run on this machine only: there is no `host` to give."""
+    # The call is refused before the program is looked up, so any name will do.
+    with pytest.raises(TypeError, match="host"):
+        run("program", host="web1")
 
 
 # ---------- parallel loops ----------

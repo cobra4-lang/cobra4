@@ -9,8 +9,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-import pytest
-
 from cobra4 import cli
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -139,51 +137,3 @@ def test_cli_doctor_json_output():
     assert payload["ok"] is True
     names = {check["name"] for check in payload["checks"]}
     assert {"python", "cobra4", "compiler", "stdlib"}.issubset(names)
-
-
-# What `c4` says about each removed command, whatever follows its name.
-_REMOVED = (
-    "c4: the `{}` command was removed in cobra4 1.0{}. See docs/migration-1.0.md.\n"
-)
-
-
-@pytest.mark.parametrize(
-    ("argv", "printed"),
-    [
-        (["infra"], _REMOVED.format("infra", "")),
-        (["infra", "plan", "x.c4", "--state", "s"], _REMOVED.format("infra", "")),
-        (["plugin"], _REMOVED.format("plugin", "")),
-        (["plugin", "list"], _REMOVED.format("plugin", "")),
-        (["plugin", "--help"], _REMOVED.format("plugin", "")),
-        (["deps", "list"], _REMOVED.format("deps", "")),
-        (["bench"], _REMOVED.format("bench", "")),
-        (["idle", "--port", "0"], _REMOVED.format("idle", "; use `c4 studio`")),
-        # A switch that is gone is an unknown argument of a command that stays.
-        (["build", "x.c4", "--source-map"], None),
-        (["check", "x.c4", "--no-types"], None),
-        (["check", "x.c4", "--no-undefined"], None),
-        (["check", "x.c4", "--no-shadowing"], None),
-        (["check", "x.c4", "--no-dispatch"], None),
-        (["doctor", "--online"], None),
-    ],
-    ids=lambda value: " ".join(value) if isinstance(value, list) else "",
-)
-def test_removed_commands_and_switches_exit_with_status_2(
-    argv, printed, tmp_path, monkeypatch, capsys
-):
-    """A removed command or switch is refused by name and nothing runs."""
-    # In this process, so that Studio cannot start if `idle` ever comes back.
-    monkeypatch.setattr("cobra4.idle.serve", lambda **_options: 0)
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "x.c4").write_text("x = 1\n", encoding="utf-8")
-    try:
-        status = cli.main(argv)
-    except SystemExit as stopped:
-        status = stopped.code
-    assert status == 2
-    out, err = capsys.readouterr()
-    assert out == ""
-    if printed is None:
-        assert f"unrecognized arguments: {argv[-1]}" in err
-    else:
-        assert err == printed

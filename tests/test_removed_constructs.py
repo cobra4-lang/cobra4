@@ -8,7 +8,7 @@ thing. The words themselves stay free: a program may name its own things
 
 Statements, file imports and plugins are syntax errors, so every tool that reads
 a program reports them. Options, effects and arguments are findings of the
-checker. The removed commands are tested in ``test_cli.py``.
+checker. Removed commands and switches are refused by the command line.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from cobra4.parser import ParseError, parse
 from cobra4.plugins import preprocess
 from cobra4.resolver import Diagnostic, resolve
 from cobra4.tools.lsp import _Server, _Writer
+from cobra4.typecheck import _BUILTIN_EFFECTS
 
 GUIDE = "See docs/migration-1.0.md."
 
@@ -591,6 +592,13 @@ def test_effect_names_are_still_plain_text() -> None:
     assert repr(declaration.effects) == "['log', 'fs']"
 
 
+def test_builtin_effect_of_run_is_proc() -> None:
+    """`run` starts a local process: that is its only effect, and no built-in
+    needs an effect of the removed remote features."""
+    assert _BUILTIN_EFFECTS["run"] == frozenset({"proc"})
+    assert not {"ssh", "deploy"} & frozenset().union(*_BUILTIN_EFFECTS.values())
+
+
 # ---------- run(host=) ----------
 
 
@@ -701,3 +709,53 @@ def test_a_name_the_program_defines_is_no_finding() -> None:
 def test_the_words_stay_ordinary_names(source: str) -> None:
     """No removed form is seen where there is none."""
     assert _errors(preprocess(source).source) == []
+
+
+# ---------- Commands, switches and settings ----------
+
+# What `c4` says about each removed command, whatever follows its name.
+_REMOVED = (
+    "c4: the `{}` command was removed in cobra4 1.0{}. See docs/migration-1.0.md.\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("argv", "printed"),
+    [
+        (["infra"], _REMOVED.format("infra", "")),
+        (["infra", "plan", "x.c4", "--state", "s"], _REMOVED.format("infra", "")),
+        (["plugin"], _REMOVED.format("plugin", "")),
+        (["plugin", "list"], _REMOVED.format("plugin", "")),
+        (["plugin", "--help"], _REMOVED.format("plugin", "")),
+        (["deps", "list"], _REMOVED.format("deps", "")),
+        (["bench"], _REMOVED.format("bench", "")),
+        (["idle", "--port", "0"], _REMOVED.format("idle", "; use `c4 studio`")),
+        # A switch that is gone is an unknown argument of a command that stays.
+        (["build", "x.c4", "--source-map"], None),
+        (["check", "x.c4", "--no-types"], None),
+        (["check", "x.c4", "--no-undefined"], None),
+        (["check", "x.c4", "--no-shadowing"], None),
+        (["check", "x.c4", "--no-dispatch"], None),
+        (["doctor", "--online"], None),
+    ],
+    ids=lambda value: " ".join(value) if isinstance(value, list) else "",
+)
+def test_removed_commands_and_switches_exit_with_status_2(
+    argv, printed, tmp_path, monkeypatch, capsys
+):
+    """A removed command or switch is refused by name and nothing runs."""
+    # In this process, so that Studio cannot start if `idle` ever comes back.
+    monkeypatch.setattr("cobra4.idle.serve", lambda **_options: 0)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "x.c4").write_text("x = 1\n", encoding="utf-8")
+    try:
+        status = cli.main(argv)
+    except SystemExit as stopped:
+        status = stopped.code
+    assert status == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    if printed is None:
+        assert f"unrecognized arguments: {argv[-1]}" in err
+    else:
+        assert err == printed

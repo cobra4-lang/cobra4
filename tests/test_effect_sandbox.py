@@ -155,12 +155,6 @@ def test_run_works_inside_proc_sandbox(print_one: str) -> None:
     assert result.stdout.strip() == "1"
 
 
-def test_run_takes_no_host(print_one: str) -> None:
-    """Commands run on this machine only: there is no `host` to give."""
-    with pytest.raises(TypeError, match="host"):
-        run(print_one, host="web1")
-
-
 def test_command_result_has_no_host(print_one: str) -> None:
     """The result describes the command and its outcome, not a machine."""
     result = run(print_one)
