@@ -136,7 +136,7 @@ def _print_traceback_with_source_map(py_path: str, smap, c4_path: str) -> None:
 
     # Read the cobra4 source once so we can show the actual c4 line text.
     try:
-        c4_lines = Path(c4_path).read_text().splitlines()
+        c4_lines = Path(c4_path).read_text(encoding="utf-8").splitlines()
     except OSError:
         c4_lines = []
 
