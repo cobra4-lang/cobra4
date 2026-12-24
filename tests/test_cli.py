@@ -141,22 +141,35 @@ def test_cli_doctor_json_output():
     assert {"python", "cobra4", "compiler", "stdlib"}.issubset(names)
 
 
+# What `c4` says about each removed command, whatever follows its name.
+_REMOVED = (
+    "c4: the `{}` command was removed in cobra4 1.0{}. See docs/migration-1.0.md.\n"
+)
+
+
 @pytest.mark.parametrize(
-    "argv",
+    ("argv", "printed"),
     [
-        ["infra"],
-        ["plugin", "list"],
-        ["deps", "list"],
-        ["bench"],
-        ["idle"],
-        ["build", "x.c4", "--source-map"],
-        ["check", "x.c4", "--no-types"],
-        ["doctor", "--online"],
+        (["infra"], _REMOVED.format("infra", "")),
+        (["infra", "plan", "x.c4", "--state", "s"], _REMOVED.format("infra", "")),
+        (["plugin"], _REMOVED.format("plugin", "")),
+        (["plugin", "list"], _REMOVED.format("plugin", "")),
+        (["plugin", "--help"], _REMOVED.format("plugin", "")),
+        (["deps", "list"], _REMOVED.format("deps", "")),
+        (["bench"], _REMOVED.format("bench", "")),
+        (["idle", "--port", "0"], _REMOVED.format("idle", "; use `c4 studio`")),
+        # A switch that is gone is an unknown argument of a command that stays.
+        (["build", "x.c4", "--source-map"], None),
+        (["check", "x.c4", "--no-types"], None),
+        (["check", "x.c4", "--no-undefined"], None),
+        (["check", "x.c4", "--no-shadowing"], None),
+        (["check", "x.c4", "--no-dispatch"], None),
+        (["doctor", "--online"], None),
     ],
-    ids=" ".join,
+    ids=lambda value: " ".join(value) if isinstance(value, list) else "",
 )
 def test_removed_commands_and_switches_exit_with_status_2(
-    argv, tmp_path, monkeypatch, capsys
+    argv, printed, tmp_path, monkeypatch, capsys
 ):
     """A removed command or switch is refused by name and nothing runs."""
     # In this process, so that Studio cannot start if `idle` ever comes back.
@@ -168,6 +181,9 @@ def test_removed_commands_and_switches_exit_with_status_2(
     except SystemExit as stopped:
         status = stopped.code
     assert status == 2
-    # The removed word is the switch when there is one, else the command.
-    removed = argv[-1] if argv[-1].startswith("--") else argv[0]
-    assert removed in capsys.readouterr().err
+    out, err = capsys.readouterr()
+    assert out == ""
+    if printed is None:
+        assert f"unrecognized arguments: {argv[-1]}" in err
+    else:
+        assert err == printed

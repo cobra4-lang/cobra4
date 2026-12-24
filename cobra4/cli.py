@@ -17,6 +17,7 @@ from typing import Optional
 
 from cobra4 import __version__
 from cobra4.parser import parse, ParseError
+from cobra4.removed import COMMANDS as REMOVED_COMMANDS
 from cobra4.resolver import resolve
 from cobra4.typecheck import check as typecheck
 from cobra4.dispatch_analysis import analyze as dispatch_analyze
@@ -734,6 +735,10 @@ def cmd_unimplemented(name: str):
 
 def main(argv: Optional[list[str]] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    # Before the arguments are read: a removed command has none that could be wrong.
+    if argv and argv[0] in REMOVED_COMMANDS:
+        sys.stderr.write(f"c4: {REMOVED_COMMANDS[argv[0]]}\n")
+        return 2
     run_program_args: list[str] = []
     if argv and argv[0] == "run" and "--" in argv:
         sep = argv.index("--")

@@ -104,3 +104,12 @@ ARGUMENTS = {
         "host": Removal("the `host` argument of `run` was removed in cobra4 1.0"),
     },
 }
+
+# Commands of `c4`. Each prints one line, so its pointer stands in the sentence.
+COMMANDS = {
+    name: f"the `{name}` command was removed in cobra4 1.0. {SEE_GUIDE}"
+    for name in ("infra", "plugin", "deps", "bench")
+} | {
+    "idle": "the `idle` command was removed in cobra4 1.0; "
+    f"use `c4 studio`. {SEE_GUIDE}",
+}

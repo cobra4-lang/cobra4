@@ -1,8 +1,8 @@
 """What is left of the language plugins: SQL blocks, and nothing else.
 
 ``lang use sql`` still turns on ``sql { }`` blocks. Every other name is an
-error, no package outside cobra4 is looked up, and neither the ``cobra4.plugins``
-module nor the command line offers a way to add or list plugins.
+error, no package outside cobra4 is looked up, and the ``cobra4.plugins`` module
+offers no way to add or list plugins. The removed command is in ``test_cli.py``.
 """
 
 from __future__ import annotations
@@ -65,14 +65,6 @@ def test_public_plugin_api_is_gone(name):
     """Neither the package nor its list of public names has the old API."""
     assert not hasattr(cobra4.plugins, name)
     assert cobra4.plugins.__all__ == ["preprocess", "preserve_plugin_constructs"]
-
-
-def test_plugin_command_is_gone(capsys):
-    """``c4 plugin list`` is a usage error, like any unknown command."""
-    with pytest.raises(SystemExit) as info:
-        cli.main(["plugin", "list"])
-    assert info.value.code == 2
-    assert "invalid choice: 'plugin'" in capsys.readouterr().err
 
 
 def test_doctor_does_not_go_online(capsys):
