@@ -43,6 +43,7 @@ nav:
       - Installation: getting-started/install.md
       - First program: getting-started/first-program.md
       - Development workflow: getting-started/workflow.md
+  - "Migrating to 1.0": migration-1.0.md
   - Language:
       - Lexicon & syntax: language/lexicon.md
       - Statements: language/statements.md
