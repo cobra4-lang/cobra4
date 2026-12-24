@@ -183,4 +183,5 @@ def _send(request: Request, port: int) -> None:
     assert response.status == expected, f"{asked}\nexpected status {expected}"
     answer = json.loads(text)
     for name, value in request.answer.items():
-        assert answer.get(name) == value, asked
+        # A name that is missing is not the same as a value that is None.
+        assert name in answer and answer[name] == value, asked
