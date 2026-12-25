@@ -1,0 +1,82 @@
+# Unità di misura: centimetri — prova n°1
+circle 2.5
+rect 3 8
+
+  circle 1  
+   # rientrato: square 4
+scale 2
+square 1.5
+triangle 3 4 5
+   
+scale 3
+circle 2.5
+scale 0
+scale -2
+scale abc
+scale
+scale 1 2
+triangle 7 8.5 9.25
+scale 0.5
+rect 5 7
+scale 2
+  rect  4   -1  
+circle 0
+circle -1
+square 0.0
+square abc
+circle 1e3
+rect nan 2
+square +3
+square .5
+square 3.
+circle
+rect 1 2 3
+triangle 1 2
+triangle 1 2 3
+triangle 1.5 4 2.5
+triangle 10 2 3
+hexagon 2
+Circle 2
+esagono è 3
+square 2 # lato
+circle 20
+rect 32 50
+triangle 2 3 4
+square 40
+rect   3    8
+triangle 4 4 4
+triangle 10 10 0.5
+#circle 3
+circle 1 2
+rect 2
+square
+square 1 2
+triangle 3 3 3 3
+triangle 5 2 3
+squares 2
+Scale 5
+scale 1e1
+scale +2
+circle inf
+square 1_000
+square 2,5
+square 1
+scale 1
+square 007
+circle 2.50
+rect 0.25 8
+triangle 1 2 2.999
+square 0.02
+square 0.02
+square 0.02
+square 0.02
+square 0.02
+square 0.02
+square 0.02
+square 0.02
+square 0.02
+square 0.02
+square 0.02
+square 0.02
+square 1.2.3
+square ٣

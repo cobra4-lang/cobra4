@@ -1,0 +1,9 @@
+# The `resource` block is an error, also when every word in it is a defined name.
+#: row C1
+#: check
+resource = 1
+y = 2
+resource x = y { }
+#: exit 2
+#: error 6 the `resource` block was removed in cobra4 1.0
+#: stderr-has help: See docs/migration-1.0.md.

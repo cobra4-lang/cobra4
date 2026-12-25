@@ -1,0 +1,12 @@
+/status/rome
+/status/oslo
+/status/lima
+/status/tokyo
+/status/zurich
+/status/cairo
+/status/quito
+/status/delhi
+/status/dakar
+/status/paris
+/status/sydney
+/status/bogota

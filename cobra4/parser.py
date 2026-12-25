@@ -7,13 +7,16 @@ its own method via the ``-> name`` annotations in the grammar.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Optional
 
 from lark import Token, Transformer, v_args
-from lark.exceptions import UnexpectedInput
+from lark.exceptions import LarkError, UnexpectedInput
 
 from cobra4 import ast_nodes as N
+from cobra4 import removed
 from cobra4.lexer import get_parser
 
 # ---------- Errors ----------
@@ -257,13 +260,6 @@ class _Transformer(Transformer):
         handler, port = children
         return N.Serve(handler=handler, port=port, loc=_loc(meta))
 
-    def deploy_stmt(self, meta, children):
-        handler, target = children[0], children[1]
-        body: list[N.Stmt] = []
-        if len(children) > 2:
-            body = children[2].statements
-        return N.Deploy(handler=handler, target=target, body=body, loc=_loc(meta))
-
     def port_lit(self, meta, children):
         return int(children[0])
 
@@ -287,23 +283,11 @@ class _Transformer(Transformer):
     # ---------- Use ----------
 
     def use_stmt(self, meta, children):
-        target_node = children[0]
+        # children: dotted_name, optional alias
         alias = None
         if len(children) > 1:
             alias = str(children[1])
-        return N.Use(
-            target=target_node.name,
-            is_string=target_node.is_string,
-            alias=alias,
-            loc=_loc(meta),
-        )
-
-    def use_dotted(self, meta, children):
-        return _UseTarget(name=".".join(str(c) for c in children), is_string=False)
-
-    def use_string(self, meta, children):
-        s = _strip_string(str(children[0]))
-        return _UseTarget(name=s.value, is_string=True)
+        return N.Use(target=children[0], alias=alias, loc=_loc(meta))
 
     # ---------- fn / class ----------
 
@@ -364,7 +348,7 @@ class _Transformer(Transformer):
         return _EffectClause(effects=eff_list)
 
     def effect_list(self, meta, children):
-        return [str(c) for c in children]
+        return [_EffectName(c, _tok_loc(c)) for c in children]
 
     def sandbox_stmt(self, meta, children):
         # children: [SANDBOX_KW, effect_list?, block]
@@ -509,31 +493,6 @@ class _Transformer(Transformer):
                 call = c
                 break
         return N.TaskAssign(var=var, call=call, loc=_loc(meta))
-
-    # ---------- resource (IaC) ----------
-
-    def resource_decl(self, meta, children):
-        # children: [RESOURCE_KW, NAME, _ResourceAdapter, *resource_fields]
-        name = str(children[1])
-        adapter_path = ""
-        fields_list: list[tuple[str, N.Expr]] = []
-        for c in children[2:]:
-            if isinstance(c, _ResourceAdapter):
-                adapter_path = c.path
-            elif isinstance(c, _ResourceField):
-                fields_list.append((c.name, c.value))
-        return N.ResourceDecl(
-            name=name,
-            adapter_path=adapter_path,
-            fields=fields_list,
-            loc=_loc(meta),
-        )
-
-    def resource_adapter(self, meta, children):
-        return _ResourceAdapter(path=".".join(str(c) for c in children))
-
-    def resource_field(self, meta, children):
-        return _ResourceField(name=str(children[0]), value=children[1])
 
     # ---------- Patterns ----------
 
@@ -919,20 +878,26 @@ class _Parallel:
     args: list[N.Arg]
 
 
+class _EffectName(str):
+    """The name of an effect that also knows where it was written.
+
+    It is an ordinary string to every reader of the tree. The position is not a
+    field of the tree, because two programs that differ only in spacing must
+    still have equal trees.
+    """
+
+    loc: N.Loc
+
+    def __new__(cls, name: str, loc: N.Loc) -> "_EffectName":
+        """Make the string ``name`` that stands at ``loc``."""
+        made = super().__new__(cls, name)
+        made.loc = loc
+        return made
+
+
 @dataclass
 class _EffectClause:
     effects: list[str]
-
-
-@dataclass
-class _ResourceAdapter:
-    path: str
-
-
-@dataclass
-class _ResourceField:
-    name: str
-    value: N.Expr
 
 
 @dataclass
@@ -958,12 +923,6 @@ class _Finally:
 @dataclass
 class _ClassSuper:
     types: list[N.TypeRef]
-
-
-@dataclass
-class _UseTarget:
-    name: str
-    is_string: bool
 
 
 @dataclass
@@ -1066,14 +1025,247 @@ def _has_interpolation(s: str) -> bool:
     return False
 
 
+# ---------- Removed forms ----------
+
+# Words that continue an expression, so what stands before them is a value.
+_INFIX_WORDS = frozenset({"if", "in", "is", "and", "or", "not"})
+_OPENING = frozenset({"LPAR", "LSQB", "LBRACE"})
+_CLOSING = frozenset({"RPAR", "RSQB", "RBRACE"})
+# Statements that may take a value or none: a word after them is that value.
+_OPTIONAL_VALUE = frozenset({"RETURN", "RAISE"})
+# What stands between two tokens and does not end the line: a comment has no line
+# end of its own, and a backslash before a line end takes it away.
+_SAME_LINE = re.compile(r"#[^\n]*|\\\r?\n")
+
+
+def _readable_tokens(source: str) -> list[Token]:
+    """Return the tokens of ``source``, up to the first text that is not one."""
+    tokens: list[Token] = []
+    try:
+        for token in get_parser().lex(source):
+            tokens.append(token)
+    except LarkError:
+        pass  # The parser reports it, unless something is wrong before it.
+    return tokens
+
+
+def _on_one_line(source: str, left: Token, right: Token) -> bool:
+    """Tell whether no line ends between two neighbouring tokens.
+
+    The text between them is read because the lexer drops the line ends inside
+    brackets and inside every brace it does not know for a block. That text is
+    only blanks, comments and line ends, never a string.
+    """
+    return "\n" not in _SAME_LINE.sub("", source[left.end_pos : right.start_pos])
+
+
+def _is_name(token: Token) -> bool:
+    """Tell whether ``token`` can be the name after the word of a statement.
+
+    Without its context the lexer takes a word such as ``event`` or ``task`` for
+    a keyword, although a program may use it as a name.
+    """
+    return token.isidentifier() and token not in _INFIX_WORDS
+
+
+def _has_follower(
+    source: str, tokens: list[Token], start: int, statement: removed.RemovedStatement
+) -> bool:
+    """Tell whether a name and the statement's follower come after its word.
+
+    The word is the token at ``start``. All three share a line, except that an
+    expression in brackets may be longer.
+    """
+    at = start + 1
+    if at >= len(tokens) or not _is_name(tokens[at]):
+        return False
+    if not _on_one_line(source, tokens[start], tokens[at]):
+        return False
+    at += 1
+    while statement.any_target and at < len(tokens):
+        if tokens[at].type == "DOT":
+            at += 2  # The dot and the attribute.
+        elif tokens[at].type in ("LPAR", "LSQB"):
+            # Skip to the bracket that closes this one.
+            depth = 0
+            while at < len(tokens):
+                depth += (tokens[at].type in _OPENING) - (tokens[at].type in _CLOSING)
+                at += 1
+                if depth == 0:
+                    break
+        else:
+            break
+    return (
+        at < len(tokens)
+        and tokens[at] == statement.follower
+        and _on_one_line(source, tokens[at - 1], tokens[at])
+    )
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    """Tokens that look like a removed form."""
+
+    word: Token  # The token the form starts at.
+    second: Token  # The one after it.
+    removal: removed.Removal
+    starts_line: bool  # No other token stands before it on its line.
+    is_directive: bool  # A `lang use NAME` with a line of its own.
+
+
+def _is_directive(source: str, lang: Token, name: str) -> bool:
+    """Tell whether ``lang use name`` has a line of its own.
+
+    The plugin loader blanks exactly these lines, whatever stands around them.
+    """
+    start = source.rfind("\n", 0, lang.start_pos) + 1
+    end = source.find("\n", start)
+    line = source[start:] if end < 0 else source[start:end]
+    return line.split() == ["lang", "use", name]
+
+
+def _candidates(source: str) -> dict[int, _Candidate]:
+    """Return what looks like a removed form, by the position it starts at.
+
+    Only the tokens of the form itself are looked at. Whether they are that form
+    in the place where they stand is for ``_removed_forms`` to say.
+    """
+    found: dict[int, _Candidate] = {}
+    tokens = _readable_tokens(source)
+    for at, token in enumerate(tokens[:-1]):
+        after = tokens[at + 1]
+        removal: Optional[removed.Removal] = None
+        is_directive = False
+        if token in removed.STATEMENTS:
+            statement = removed.STATEMENTS[token]
+            if _has_follower(source, tokens, at, statement):
+                removal = statement.removal
+        elif _on_one_line(source, token, after):
+            if token.type == "USE" and after.type == "STRING":
+                removal = removed.USE_PATH
+            elif token == "lang" and after.type == "USE" and at + 2 < len(tokens):
+                name = tokens[at + 2]
+                if _on_one_line(source, after, name):
+                    removal = removed.PLUGINS.get(name)
+                    is_directive = _is_directive(source, token, name)
+        if removal is not None:
+            # Outside brackets the line end before the word is a token of its own.
+            starts_line = (
+                at == 0
+                or tokens[at - 1].type == "_NL"
+                or not _on_one_line(source, tokens[at - 1], token)
+            )
+            found[token.start_pos] = _Candidate(
+                token, after, removal, starts_line, is_directive
+            )
+    return found
+
+
+def _removed_forms(source: str) -> Iterator[tuple[Token, removed.Removal]]:
+    """Yield the removed statements, imports and plugins ``source`` uses.
+
+    Each comes with the token it starts at, in the order of the text. Working on
+    tokens means that strings and comments never count.
+
+    The program is parsed again, token by token, up to the last candidate:
+
+    - A directive counts wherever it stands. The loader would blank it also in the
+      middle of a list or of a ``data`` body, and then nobody would report it.
+    - Any other form counts where a statement can begin, which is where the
+      grammar accepts ``pass``.
+    - A form at the start of a line also counts when the parser stops in it,
+      because it explains the failure.
+
+    A candidate behind a syntax error is never reached: the mistake above it is
+    reported first.
+    """
+    candidates = _candidates(source)
+    if not candidates:
+        return
+    last = max(candidates.values(), key=lambda form: form.second.start_pos)
+    parsing = get_parser().parse_interactive(source)
+    before: Optional[Token] = None
+    try:
+        # Each token comes before the parser has taken it.
+        for token in parsing.iter_parse():
+            if token.start_pos > last.second.start_pos:
+                return
+            form = candidates.get(token.start_pos)
+            if form is not None:
+                is_value = (
+                    before is not None
+                    and before.type in _OPTIONAL_VALUE
+                    and _on_one_line(source, before, token)
+                )
+                if form.is_directive or ("PASS" in parsing.accepts() and not is_value):
+                    del candidates[token.start_pos]
+                    yield token, form.removal
+            before = token
+    except UnexpectedInput as error:
+        # The lexer may refuse the first word itself, before it becomes a token.
+        for form in candidates.values():
+            stopped_in_it = error.pos_in_stream in (
+                form.word.start_pos,
+                form.second.start_pos,
+            )
+            # After a backslash a directive has its own line for the loader, while
+            # for the grammar the line goes on.
+            if stopped_in_it and (form.starts_line or form.is_directive):
+                yield form.word, form.removal
+
+
+def uses_removed_plugin(source: str) -> bool:
+    """Tell whether the code of ``source`` has a ``lang use`` of a removed plugin.
+
+    The loader blanks its directives after a "no". So for each of them a "no" must
+    mean that the line is text in a string, or that the parser stops before it: at
+    a mistake, or at another removed form, which is then the error.
+    """
+    plugins = removed.PLUGINS.values()
+    return any(removal in plugins for _token, removal in _removed_forms(source))
+
+
+def _removal_error(
+    source: str, source_path: Optional[str], *, failed: bool
+) -> Optional[ParseError]:
+    """Return the error for the first removed form in ``source``, if any.
+
+    ``failed`` says that the parser refused the text. A removed form it had
+    reached by then explains the failure better than its own message.
+    """
+    # The tokens are read a second time only for a program that failed or that
+    # has one of the words somewhere, be it in a string.
+    words = (*removed.STATEMENTS, "lang")
+    if not failed and not any(word in source for word in words):
+        return None
+    token, removal = next(_removed_forms(source), (None, None))
+    if token is None or removal is None:
+        return None
+    return ParseError(
+        message=removal.sentence,
+        line=token.line,
+        column=token.column,
+        source_path=source_path,
+        snippet=source.splitlines()[token.line - 1],
+        hint=removal.help,
+    )
+
+
 # ---------- Public API ----------
 
 
 def parse(source: str, source_path: Optional[str] = None) -> N.Module:
+    """Parse ``source`` into a module.
+
+    Raises ``ParseError`` for a syntax error and for a statement, an import or a
+    plugin that cobra4 no longer has, even when the text still parses.
+    """
     parser = get_parser()
     try:
         tree = parser.parse(source)
     except UnexpectedInput as e:
+        if removal := _removal_error(source, source_path, failed=True):
+            raise removal from None
         line = getattr(e, "line", 0) or 0
         col = getattr(e, "column", 0) or 0
         snippet_line = (
@@ -1091,6 +1283,8 @@ def parse(source: str, source_path: Optional[str] = None) -> N.Module:
             snippet=snippet_line,
             hint=hint,
         ) from None
+    if removal := _removal_error(source, source_path, failed=False):
+        raise removal
     return _Transformer().transform(tree)
 
 

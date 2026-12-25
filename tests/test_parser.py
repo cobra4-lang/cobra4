@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 
 from cobra4 import ast_nodes as N
+from cobra4.codegen import generate
+from cobra4.lowering import lower
 from cobra4.parser import parse, ParseError
 
 
@@ -173,11 +175,6 @@ def test_serve():
     assert isinstance(s, N.Serve) and s.port == 8080
 
 
-def test_deploy_with_block():
-    [s] = parse('deploy api to aws.lambda(region="x") { env from ".env" }\n').body
-    assert isinstance(s, N.Deploy)
-
-
 # ---------- declarations ----------
 
 
@@ -213,14 +210,18 @@ def test_use_dotted():
     assert isinstance(s, N.Use) and s.target == "a.b.c"
 
 
-def test_use_string():
-    [s] = parse('use "./mylib"\n').body
-    assert isinstance(s, N.Use) and s.is_string and s.target == "./mylib"
-
-
 def test_use_alias():
     [s] = parse("use json as j\n").body
     assert s.alias == "j"
+
+
+def test_deploy_resource_and_to_are_ordinary_names(capsys):
+    """Words that once began or joined a statement can name variables."""
+    src = "to = 1\nresource = 2\ndeploy = 3\nprint(to + resource + deploy)\n"
+    # Compile and run the program the way the command line does.
+    code = generate(lower(parse(src))).code
+    exec(compile(code, "<ordinary-names>", "exec"), {"__name__": "__main__"})
+    assert capsys.readouterr().out == "6\n"
 
 
 # ---------- error messages ----------

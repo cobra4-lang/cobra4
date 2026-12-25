@@ -1,0 +1,7 @@
+# The exit status of the program is the exit status of `c4 run`.
+#: row CMD:run
+use sys
+print("no input", file=sys.stderr)
+sys.exit(3)
+#: exit 3
+#: stderr-has no input

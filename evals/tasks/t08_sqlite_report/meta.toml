@@ -1,0 +1,5 @@
+id = "t08_sqlite_report"
+title = "A parameterised report from a SQLite database"
+kind = "home"
+mode = "batch"
+needs_port = false

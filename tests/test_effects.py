@@ -140,10 +140,10 @@ def test_builtin_effects_recognized_for_log_fetch_secret_run() -> None:
     )
     _, diags = _check(src)
     flagged = [d for d in diags if d.code == "E001"]
-    # 4 distinct violations (log, http, secret, ssh)
+    # 4 distinct violations (log, http, secret, proc)
     assert len(flagged) == 4
     msgs = " ".join(d.message for d in flagged)
-    assert "log" in msgs and "http" in msgs and "secret" in msgs and "ssh" in msgs
+    assert "log" in msgs and "http" in msgs and "secret" in msgs and "proc" in msgs
 
 
 def test_effect_check_is_warning_not_error() -> None:

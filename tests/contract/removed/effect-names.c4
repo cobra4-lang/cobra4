@@ -1,0 +1,9 @@
+# The effects `ssh` and `deploy` are gone from both kinds of effect list.
+#: row C1
+#: check
+fn restart() with [log, ssh] { log("restart") }
+sandbox [deploy] { print("inside") }
+#: exit 2
+#: error 4 the `ssh` effect was removed in cobra4 1.0
+#: error 5 the `deploy` effect was removed in cobra4 1.0
+#: stderr-has help: `run` needs `proc`. See docs/migration-1.0.md.

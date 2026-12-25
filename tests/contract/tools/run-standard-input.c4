@@ -1,0 +1,13 @@
+# The program reads what is sent to `c4 run`, up to its end.
+#: row CMD:run
+#: timeout 10
+#: stdin
+#| first
+#| second
+use sys
+for line in sys.stdin {
+    print(line.strip().upper())
+}
+#: stdout
+#| FIRST
+#| SECOND

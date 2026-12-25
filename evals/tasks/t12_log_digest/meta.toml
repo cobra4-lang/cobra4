@@ -1,0 +1,5 @@
+id = "t12_log_digest"
+title = "Digest of an application log"
+kind = "control"
+mode = "batch"
+needs_port = false

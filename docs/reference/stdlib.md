@@ -2,7 +2,8 @@
 
 The cobra4 stdlib is **written in cobra4 itself** under
 [`cobra4/stdlib/*.c4`](https://github.com/cobra4-lang/cobra4/tree/main/cobra4/stdlib)
-and loaded via an mtime-cached import hook.
+and loaded via an import hook that [caches the compiled code](#caching), keyed on
+the source's mtime + size and on a fingerprint of the compiler.
 
 ```cobra4
 use cobra4.stdlib.http as http
@@ -28,5 +29,6 @@ way to learn cobra4 conventions.
 ## Caching
 
 First import transpiles `<mod>.c4` to Python and writes
-`__pycache__/<mod>.cobra4.pyc` keyed on source mtime + size. Edits
-trigger a single re-transpile; otherwise it's a single file read.
+`__pycache__/<mod>.cobra4.pyc`, keyed on the source's mtime + size and on a
+fingerprint of the compiler. An edit, or another version of cobra4 or Python,
+triggers a single re-transpile; otherwise it's a single file read.

@@ -1,0 +1,52 @@
+# Request every target of targets.txt in parallel and write results.json.
+
+use json
+use os
+use pathlib
+use urllib.parse as urlparse
+use urllib.request as urlrequest
+
+# Base address of the API (no trailing slash).
+api_url = os.environ["API_URL"]
+
+# Direct opener: an empty proxy map keeps system proxy settings out of the way.
+opener = urlrequest.build_opener(urlrequest.ProxyHandler({}))
+
+
+# Ask one target exactly once and turn the outcome into a report entry.
+# Every failure (status 500, timeout, malformed answer) becomes ok=False,
+# so one bad target never stops the program.
+fn fetch_target(path) {
+    try {
+        # Percent-encode unsafe characters while keeping the path structure.
+        url = api_url + urlparse.quote(path, safe="/?=&%")
+        # The timeout bounds a hanging target.
+        response = opener.open(url, timeout=3)
+        try {
+            answer = json.loads(response.read().decode("utf-8"))
+        } finally {
+            response.close()
+        }
+        latency = answer["latency_ms"]
+        # Only accept a real, non-negative number.
+        if not isinstance(latency, (int, float)) or latency < 0 {
+            raise ValueError("latency_ms is not a valid number")
+        }
+        return {"path": path, "ok": True, "latency_ms": latency}
+    } catch Exception as e {
+        # repr always yields a non-empty description.
+        return {"path": path, "ok": False, "error": repr(e)}
+    }
+}
+
+
+# Read the targets as UTF-8 and ignore blank lines.
+lines = pathlib.Path("targets.txt").read_text(encoding="utf-8-sig").splitlines()
+paths = each line in lines where line.strip() { line.strip() }
+
+# One worker per target keeps all requests in flight together.
+# The result list preserves the order of the input.
+results = each p in paths in parallel(workers=max(1, len(paths))) { fetch_target(p) }
+
+# json.dumps escapes non-ASCII text, so the file is valid UTF-8.
+pathlib.Path("results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")

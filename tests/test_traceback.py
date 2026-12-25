@@ -61,7 +61,8 @@ def test_traceback_filters_runpy_and_cli_frames(tmp_path: Path) -> None:
     src = 'fn boom() { raise IOError("x") }\nboom()\n'
     code, _, stderr = _run_c4(tmp_path, src)
     assert "<frozen runpy>" not in stderr
-    assert "cobra4/cli.py" not in stderr
+    # The separator of the system, as in the traceback.
+    assert str(Path("cobra4", "cli.py")) not in stderr
 
 
 def test_traceback_verbose_keeps_internal_frames(tmp_path: Path) -> None:
@@ -87,6 +88,43 @@ def test_traceback_shows_full_call_chain(tmp_path: Path) -> None:
     assert len(frames) >= 4, stderr
     # And each one points at prog.c4
     assert all("prog.c4" in f for f in frames)
+
+
+def test_traceback_shows_source_that_is_not_ascii(tmp_path: Path) -> None:
+    """The source line is read as UTF-8, whatever the encoding of the system.
+
+    One byte of the first letter has no meaning at all in the usual encoding of
+    Windows; reading the file with it raised an error of its own.
+    """
+    f = tmp_path / "prog.c4"
+    f.write_text('raise ValueError("\u00c1 \u2192 b")\n', encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-m", "cobra4.cli", "run", str(f)],
+        capture_output=True,
+        encoding="utf-8",
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    assert proc.returncode == 1
+    assert '    raise ValueError("\u00c1 \u2192 b")\n' in proc.stderr
+    assert "UnicodeDecodeError" not in proc.stderr
+
+
+def test_traceback_keeps_a_user_module_named_like_the_cli(tmp_path: Path) -> None:
+    """Only the frames of cobra4's own command line are left out.
+
+    `cli.py` is a common name for a module of a user's program.
+    """
+    (tmp_path / "cli.py").write_text(
+        "def start():\n    raise ValueError('mine')\n", encoding="utf-8"
+    )
+    src = f"use sys\nsys.path.insert(0, {str(tmp_path)!r})\nuse cli\ncli.start()\n"
+    code, _, stderr = _run_c4(tmp_path, src)
+    assert code != 0
+    frames = [ln for ln in stderr.splitlines() if ln.startswith('  File "')]
+    assert len(frames) == 2, stderr
+    assert "prog.c4" in frames[0]
+    assert frames[1] == f'  File "{tmp_path / "cli.py"}", line 2, in start'
 
 
 def test_traceback_handles_uncaught_async_exception(tmp_path: Path) -> None:

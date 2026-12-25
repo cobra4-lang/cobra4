@@ -1,0 +1,5 @@
+id = "t11_cli_tool"
+title = "A word frequency command-line tool"
+kind = "control"
+mode = "batch"
+needs_port = false

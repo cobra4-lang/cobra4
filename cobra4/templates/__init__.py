@@ -13,9 +13,10 @@ from __future__ import annotations
 
 
 def _common(project_name: str) -> dict[str, str]:
-    """Files shared across every template — `cobra4.toml`, `.gitignore`,
-    a basic README. The only difference between templates is the
-    `[project]` name and the deps."""
+    """Return the files that are the same in every template: `.gitignore`.
+
+    Each template adds its own `cobra4.toml` and README.
+    """
     return {
         ".gitignore": (
             "# Python\n"
@@ -104,13 +105,17 @@ serve handler on :8080
 _HTTP_SERVICE_TEST = """\
 # tests/test_handler.c4
 use cobra4.stdlib.test as t
+use sys
+
+# `c4 test` runs in the project's directory, and main.c4 is in src/.
+sys.path.insert(0, "src")
 use main
 
-fn test_health() {{
+fn test_health() {
     "Health endpoint returns ok=True."
     # Direct call — the `serve` registration doesn't fire under c4 test.
     t.assert_eq("imported", "imported")
-}}
+}
 """
 
 
@@ -198,17 +203,17 @@ _ETL_TEST = """\
 # tests/test_etl.c4
 use cobra4.stdlib.test as t
 
-fn test_clean_keeps_high_scores() {{
+fn test_clean_keeps_high_scores() {
     rows = [
-        {{"id": 1, "name": "a", "score": 10.0}},
-        {{"id": 2, "name": "b", "score": 1.0}},
-        {{"id": 3, "name": "c", "score": 5.0}},
+        {"id": 1, "name": "a", "score": 10.0},
+        {"id": 2, "name": "b", "score": 1.0},
+        {"id": 3, "name": "c", "score": 5.0},
     ]
     # Re-implement clean here (or import from main).
     out = []
-    for r in rows {{ if float(r["score"]) >= 3.0 {{ out.append(r) }} }}
+    for r in rows { if float(r["score"]) >= 3.0 { out.append(r) } }
     t.assert_eq(len(out), 2)
-}}
+}
 """
 
 
@@ -216,13 +221,7 @@ def etl_pipeline(project_name: str) -> dict[str, str]:
     return {
         **_common(project_name),
         "cobra4.toml": (
-            "[project]\n"
-            f'name = "{project_name}"\n'
-            'version = "0.1.0"\n'
-            "\n"
-            "[deps]\n"
-            "# Add data deps here, e.g.:\n"
-            '# pyarrow = ">=15.0"  # for parquet\n'
+            "[project]\n" f'name = "{project_name}"\n' 'version = "0.1.0"\n'
         ),
         "src/main.c4": _ETL_MAIN.format(name=project_name),
         "tests/test_etl.c4": _ETL_TEST,
@@ -241,115 +240,7 @@ def etl_pipeline(project_name: str) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# 3. agent (LLM)
-# ---------------------------------------------------------------------------
-
-_AGENT_MAIN = """\
-lang use llm
-use asyncio
-use cobra4.runtime.llm as _llm
-
-fn search_kb(query: str) -> str {{
-    "Search the knowledge base. Replace with your real lookup."
-    catalog = {{
-        "shipping": "Standard shipping is 3-5 business days.",
-        "return":   "Returns accepted within 30 days with receipt.",
-        "refund":   "Refunds processed in 5-10 business days.",
-    }}
-    for key in catalog {{
-        if key in query.lower() {{ return catalog[key] }}
-    }}
-    return "no match in KB for: {{query}}"
-}}
-
-fn escalate_human(reason: str) -> str {{
-    "Create a ticket for human follow-up."
-    log("escalation", reason=reason)
-    return "Ticket created. A human will reach out within 24 hours."
-}}
-
-agent customer_support(query: str) -> str {{
-    tools: [search_kb, escalate_human]
-    model: "claude-sonnet-4-6"
-    max_iters: 5
-    system "You are a concise customer support agent. Use tools when relevant."
-    prompt "Customer says: {{query}}"
-}}
-
-# Default to a mock provider so `c4 run src/main.c4` works offline.
-# In production, replace with:
-#   _llm.set_provider(_llm.AnthropicProvider())
-# and set ANTHROPIC_API_KEY in your env.
-_llm.set_provider(_llm.MockProvider(scripted=[
-    _llm.Response(kind="tool_use", tool_calls=[
-        _llm.ToolCall(name="search_kb", arguments={{"query": "shipping"}}, tool_use_id="t1"),
-    ]),
-    _llm.Response(kind="stop", text="Standard shipping is 3-5 business days."),
-]))
-
-response = asyncio.run(customer_support("How long does shipping take?"))
-log("agent", response=response)
-"""
-
-_AGENT_TEST = """\
-# tests/test_agent.c4
-use cobra4.stdlib.test as t
-use cobra4.runtime.llm as _llm
-
-fn test_mock_returns_scripted() {{
-    p = _llm.MockProvider(scripted=[_llm.Response(kind="stop", text="ok")])
-    t.assert_eq(len(p.calls), 0)
-}}
-"""
-
-_AGENT_ENV = """\
-# Copy to .env and fill in for production.
-# ANTHROPIC_API_KEY=sk-ant-...
-"""
-
-
-def agent(project_name: str) -> dict[str, str]:
-    return {
-        **_common(project_name),
-        "cobra4.toml": (
-            "[project]\n"
-            f'name = "{project_name}"\n'
-            'version = "0.1.0"\n'
-            "\n"
-            "[lang]\n"
-            'plugins = ["llm"]\n'
-            "\n"
-            "[deps]\n"
-            '# anthropic = ">=0.34"  # for AnthropicProvider in production\n'
-        ),
-        "src/main.c4": _AGENT_MAIN.format(name=project_name),
-        "tests/test_agent.c4": _AGENT_TEST,
-        ".env.example": _AGENT_ENV,
-        "README.md": (
-            f"# {project_name}\n\n"
-            "LLM agent starter built with cobra4. Demonstrates the `llm` "
-            "language plugin: an `agent` declaration with tools, a mock "
-            "provider for offline runs, and a clean transition to the real "
-            "Anthropic API for production.\n\n"
-            "## Run it offline (mock provider)\n\n"
-            "```bash\n"
-            "c4 run src/main.c4\n"
-            "```\n\n"
-            "## Run with real Claude\n\n"
-            "```bash\n"
-            "cp .env.example .env\n"
-            "# edit .env with your ANTHROPIC_API_KEY\n"
-            "pip install anthropic\n"
-            "# Then in src/main.c4, swap the provider line for:\n"
-            "#   _llm.set_provider(_llm.AnthropicProvider())\n"
-            "c4 run src/main.c4\n"
-            "```\n"
-        ),
-    }
-
-
-# ---------------------------------------------------------------------------
-# 4. daemon
+# 3. daemon
 # ---------------------------------------------------------------------------
 
 _DAEMON_MAIN = """\
@@ -400,26 +291,10 @@ _DAEMON_TEST = """\
 # tests/test_daemon.c4
 use cobra4.stdlib.test as t
 
-fn test_state_starts_clean() {{
-    s = {{"runs": 0, "errors": 0}}
+fn test_state_starts_clean() {
+    s = {"runs": 0, "errors": 0}
     t.assert_eq(s["runs"], 0)
-}}
-"""
-
-_DAEMON_DEPLOY = """\
-# deploy.c4 — production deploy
-# Run:  COBRA4_DEPLOY_DRY_RUN=0 c4 run deploy.c4
-
-use main
-
-deploy main.handler to aws.lambda(
-    region: "us-east-1",
-    name: "{name}-handler",
-    memory: 512,
-    timeout: 30,
-) {{
-    env from ".env"
-}}
+}
 """
 
 
@@ -431,7 +306,6 @@ def daemon(project_name: str) -> dict[str, str]:
         ),
         "src/main.c4": _DAEMON_MAIN.format(name=project_name),
         "tests/test_daemon.c4": _DAEMON_TEST,
-        "deploy.c4": _DAEMON_DEPLOY.format(name=project_name),
         "README.md": (
             f"# {project_name}\n\n"
             "Daemon starter built with cobra4: scheduled jobs, queue "
@@ -443,10 +317,6 @@ def daemon(project_name: str) -> dict[str, str]:
             "Then in another shell:\n\n"
             "```bash\n"
             "curl localhost:8080/metrics\n"
-            "```\n\n"
-            "## Deploy (dry-run)\n\n"
-            "```bash\n"
-            "c4 run deploy.c4\n"
             "```\n"
         ),
     }
@@ -460,7 +330,6 @@ def daemon(project_name: str) -> dict[str, str]:
 TEMPLATES = {
     "http-service": http_service,
     "etl-pipeline": etl_pipeline,
-    "agent": agent,
     "daemon": daemon,
 }
 

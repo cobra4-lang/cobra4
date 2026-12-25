@@ -24,9 +24,10 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from cobra4.parser import parse, ParseError, parse_collect_errors
+from cobra4.removed import SEE_GUIDE
 from cobra4.resolver import resolve
 from cobra4.typecheck import TypeChecker
-from cobra4.tools.fmt import format_module
+from cobra4.tools.fmt import FormatRefused, format_source_safely
 
 # ---------- IO ----------
 
@@ -148,8 +149,7 @@ class _Server:
             uri = params["textDocument"]["uri"]
             text = self.docs.get(uri, "")
             try:
-                module = parse(text, source_path=uri)
-                formatted = format_module(module)
+                formatted = format_source_safely(text, source_path=uri)
                 edits = [
                     {
                         "range": {
@@ -159,7 +159,8 @@ class _Server:
                         "newText": formatted,
                     }
                 ]
-            except ParseError:
+            except (ParseError, ValueError, FormatRefused):
+                # No safe result: leave the document as it is.
                 edits = []
             w.write({"jsonrpc": "2.0", "id": msg_id, "result": edits})
             return
@@ -243,12 +244,14 @@ class _Server:
         try:
             module = parse(text, source_path=uri)
         except ParseError as e:
+            # Of the syntax errors, only those about a removed form show their help.
+            removal_help = e.hint if (e.hint or "").endswith(SEE_GUIDE) else None
             diags.append(
                 {
                     "range": _range(e.line - 1, e.column - 1, e.line - 1, e.column),
                     "severity": 1,  # error
                     "source": "cobra4",
-                    "message": e.message,
+                    "message": _with_help(e.message, removal_help),
                 }
             )
             module = None
@@ -272,7 +275,7 @@ class _Server:
                         "severity": 1 if d.severity == "error" else 2,
                         "source": "cobra4",
                         "code": d.code,
-                        "message": d.message,
+                        "message": _with_help(d.message, d.help),
                     }
                 )
             for d in TypeChecker().check(module):
@@ -508,10 +511,8 @@ class _Server:
             "on",
             "event",
             "from",
-            "to",
             "parallel",
             "serve",
-            "deploy",
             "lang",
         ]
         items: list[dict] = [
@@ -739,16 +740,13 @@ class _Server:
             ("json", 2),
             ("text", 2),
         ],
-        # CommandResult from fleet.run
+        # CommandResult, what `run` returns
         "result": [("stdout", 5), ("stderr", 5), ("returncode", 5), ("ok", 5)],
         # log() namespace
         "log": [("info", 2), ("warn", 2), ("error", 2), ("debug", 2)],
         # SmartFn methods
         "read": [("register", 2), ("handlers", 5)],
         "save": [("register", 2), ("handlers", 5)],
-        # Host (fleet)
-        "host": [("name", 5), ("addr", 5), ("user", 5), ("port", 5), ("extra", 5)],
-        "h": [("name", 5), ("addr", 5), ("user", 5), ("port", 5), ("extra", 5)],
     }
 
     # Per-string-method completion. Keep small and idiomatic.
@@ -953,19 +951,14 @@ class _Server:
             "Backend selected via `COBRA4_SECRETS_BACKEND`.",
         ),
         "run": (
-            "run(cmd: str | list, host: Host=None, shell: bool=False) -> CommandResult",
-            [{"label": "cmd"}, {"label": "host"}, {"label": "shell"}],
-            "Local subprocess by default; remote SSH when `host=` is given.",
+            "run(cmd: str | list, shell: bool=False, timeout: float=60) -> CommandResult",
+            [{"label": "cmd"}, {"label": "shell"}, {"label": "timeout"}],
+            "Runs a local program. No shell unless `shell=True`.",
         ),
         "queue": (
             "queue(name: str) -> EventSource",
             [{"label": "name"}],
-            "Backend via `COBRA4_QUEUE_BACKEND` (memory/file/sqs/redis).",
-        ),
-        "inventory": (
-            "inventory(group_or_glob: str) -> list[Host]",
-            [{"label": "group_or_glob"}],
-            None,
+            "Backend via `COBRA4_QUEUE_BACKEND` (memory/file).",
         ),
     }
 
@@ -1011,6 +1004,11 @@ def _range(start_line: int, start_col: int, end_line: int, end_col: int) -> dict
         "start": {"line": max(0, start_line), "character": max(0, start_col)},
         "end": {"line": max(0, end_line), "character": max(0, end_col)},
     }
+
+
+def _with_help(message: str, help_text: Optional[str]) -> str:
+    """Return ``message`` with its help on a line below, when there is one."""
+    return f"{message}\nhelp: {help_text}" if help_text else message
 
 
 def run() -> int:

@@ -7,16 +7,19 @@ M2 expands beyond M1's flat scope to:
   dynamic-friendly; ``c4 check`` can be configured to treat them as errors).
 - Detect shadowing of outer-scope names by inner declarations.
 
-Errors are reserved for things that prevent code generation:
-invalid lvalues, malformed declarations.
+Errors are reserved for things that prevent code generation (invalid
+lvalues, malformed declarations) and for options, effects and arguments that
+cobra4 no longer has.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field, fields
 from typing import Optional
 
 from cobra4 import ast_nodes as N
+from cobra4 import removed
 
 # ---------- Diagnostics ----------
 
@@ -27,12 +30,14 @@ class Diagnostic:
     message: str
     loc: Optional[N.Loc] = None
     code: str = ""
+    help: str = ""  # what to do about it; shown on a line of its own
 
     def __str__(self) -> str:
         prefix = self.severity.upper()
         loc = f"{self.loc}" if self.loc else "?:?"
         code = f"[{self.code}] " if self.code else ""
-        return f"{prefix} {code}at {loc}: {self.message}"
+        text = f"{prefix} {code}at {loc}: {self.message}"
+        return f"{text}\nhelp: {self.help}" if self.help else text
 
 
 @dataclass
@@ -138,21 +143,10 @@ _C4_BUILTINS: frozenset[str] = frozenset(
         "queue",
         "fetch",
         "http",
-        "inventory",
         "run",
-        "host",
         "event",
         "self",
         "cls",
-        # M3 cloud / fleet / deploy
-        "Host",
-        "fan_out",
-        "env_from",
-        "aws",
-        "gcp",
-        "azure",
-        "k8s",
-        "fly",
         # M4 daemon
         "serve_forever",
         # Result types
@@ -219,6 +213,7 @@ class Resolver:
             self._collect_top_decls(s)
         for s in module.body:
             self._visit_stmt(s)
+        self.result.diagnostics.extend(_find_removed_forms(module))
         return self.result
 
     # ---------- helpers ----------
@@ -237,6 +232,14 @@ class Resolver:
 
     def _warn(self, msg: str, loc: Optional[N.Loc], code: str = "W001") -> None:
         self.result.diagnostics.append(Diagnostic("warning", msg, loc, code))
+
+    def _warn_undefined(self, name: str, loc: Optional[N.Loc]) -> None:
+        """Report an undefined name, and say so when cobra4 used to define it."""
+        finding = Diagnostic("warning", f"undefined name '{name}'", loc, "W003")
+        if removal := removed.NAMES.get(name):
+            finding.message += f": {removal.sentence}"
+            finding.help = removal.help
+        self.result.diagnostics.append(finding)
 
     def _define(self, name: str, loc: Optional[N.Loc]) -> None:
         if (
@@ -264,8 +267,6 @@ class Resolver:
             # Each task var becomes a module-level binding after run().
             for t in s.tasks:
                 self.module_scope.define(t.var, t.loc)
-        elif isinstance(s, N.ResourceDecl):
-            self.module_scope.define(s.name, s.loc)
         elif isinstance(s, N.Use):
             self.module_scope.define(s.alias or _last_segment(s.target), s.loc)
         elif isinstance(s, N.Assign):
@@ -361,10 +362,6 @@ class Resolver:
             self._visit_stmts(s.finally_body)
         elif isinstance(s, N.Serve):
             self._visit_expr(s.handler)
-        elif isinstance(s, N.Deploy):
-            self._visit_expr(s.handler)
-            self._visit_expr(s.target)
-            self._visit_stmts(s.body)
         elif isinstance(s, N.FnDecl):
             self._define(s.name, s.loc)
             self._enter("function")
@@ -400,10 +397,6 @@ class Resolver:
                 if t.call is not None:
                     self._visit_expr(t.call)
             self._leave()
-        elif isinstance(s, N.ResourceDecl):
-            self._define(s.name, s.loc)
-            for _, expr in s.fields:
-                self._visit_expr(expr)
         elif isinstance(s, N.ClassDecl):
             self._define(s.name, s.loc)
             self._enter("class")
@@ -446,7 +439,7 @@ class Resolver:
             return
         if isinstance(e, N.Name):
             if self.warn_undefined and not self.scope.lookup(e.name):
-                self._warn(f"undefined name '{e.name}'", e.loc, "W003")
+                self._warn_undefined(e.name, e.loc)
             return
         if isinstance(e, (N.Num, N.Str, N.Bool, N.NoneLit)):
             return
@@ -500,6 +493,126 @@ class Resolver:
             self._define(e.var, e.loc)
             self._visit_stmts(e.body)
             self._leave()
+
+
+# ---------- Removed forms ----------
+
+
+def _find_removed_forms(module: N.Module) -> list[Diagnostic]:
+    """Return an error for each option, effect and argument that was removed.
+
+    This is a walk of its own because the resolver does not enter every part of a
+    program, such as the body of a ``sandbox`` or the options of a loop.
+    """
+    found: list[Diagnostic] = []
+
+    def report(removal: Optional[removed.Removal], loc: Optional[N.Loc]) -> None:
+        """Add the error for ``removal`` at ``loc``; nothing when it is ``None``."""
+        if removal is not None:
+            found.append(
+                Diagnostic("error", removal.sentence, loc, "E003", removal.help)
+            )
+
+    # Nodes still to look at, each with the names that are not the built-in there.
+    # A stack, so that a long expression cannot exhaust the interpreter's own.
+    pending = [(module, _bound_names(module.body) | _extended_builtins(module))]
+    while pending:
+        node, own = pending.pop()
+        if isinstance(node, (N.Each, N.EachExpr)):
+            for option in node.parallel_args:
+                report(removed.PARALLEL_OPTIONS.get(option.name), option.loc)
+        elif isinstance(node, (N.FnDecl, N.Sandbox)):
+            for effect in node.effects or ():
+                report(removed.EFFECTS.get(effect), getattr(effect, "loc", None))
+        elif isinstance(node, N.Call) and isinstance(node.func, N.Name):
+            if node.func.name not in own:
+                arguments = removed.ARGUMENTS.get(node.func.name, {})
+                for argument in node.args:
+                    report(arguments.get(argument.name), argument.loc)
+
+        if isinstance(node, N.ClassDecl):
+            # The methods of a class do not see the names of its body.
+            inside = own | _bound_names(node.body)
+            pending += [
+                (child, own if isinstance(child, N.FnDecl) else inside)
+                for child in _children(node)
+            ]
+            continue
+        if isinstance(node, (N.FnDecl, N.Lambda)):
+            own = own | {p.name for p in node.params} | _bound_names(node.block or [])
+        pending += [(child, own) for child in _children(node)]
+
+    # In the order of the text, whatever the order of the walk.
+    found.sort(key=lambda d: (d.loc.line, d.loc.column) if d.loc else (0, 0))
+    return found
+
+
+def _children(node: N.Node) -> Iterator[N.Node]:
+    """Yield the nodes directly below ``node``, also those in lists and tuples."""
+    values = [getattr(node, f.name) for f in fields(node)]
+    while values:
+        value = values.pop()
+        if isinstance(value, N.Node):
+            yield value
+        elif isinstance(value, (list, tuple)):
+            values.extend(value)
+
+
+def _bound_names(body: Iterable[N.Node]) -> set[str]:
+    """Return the names that ``body`` binds in the scope it belongs to.
+
+    Functions and classes bind their name and keep the rest to themselves.
+    """
+    names: set[str] = set()
+    pending = list(body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (N.FnDecl, N.ClassDecl)):
+            names.add(node.name)
+            continue
+        if isinstance(node, N.Lambda):
+            continue
+        if isinstance(node, (N.For, N.Each, N.EachExpr, N.TaskAssign)):
+            names.add(node.var)
+        elif isinstance(node, (N.DataClassDecl, N.DataSumDecl, N.DataVariant)):
+            names.add(node.name)
+        elif isinstance(node, (N.Catch, N.PatName, N.PatRest)) and node.name:
+            names.add(node.name)
+        elif isinstance(node, N.PatDict) and node.rest_name:
+            names.add(node.rest_name)
+        elif isinstance(node, N.Use):
+            names.add(node.alias or _last_segment(node.target))
+        elif isinstance(node, N.Assign):
+            targets: list[Optional[N.Expr]] = list(node.targets)
+            while targets:
+                target = targets.pop()
+                if isinstance(target, N.Name):
+                    names.add(target.name)
+                elif isinstance(target, N.Tuple):
+                    targets.extend(target.items)
+        pending.extend(_children(node))
+    return names
+
+
+def _extended_builtins(module: N.Module) -> set[str]:
+    """Return the built-ins to which the program adds handlers of its own.
+
+    A handler registered with ``@run.register(...)`` or ``run.register(...)``
+    decides which arguments it takes, so a call that reaches it can be correct.
+    """
+    names: set[str] = set()
+    pending: list[N.Node] = [module]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, N.Decorator):
+            owner, _dot, method = node.name.rpartition(".")
+            if method == "register":
+                names.add(owner)
+        elif isinstance(node, N.Attr) and node.name == "register":
+            if isinstance(node.target, N.Name):
+                names.add(node.target.name)
+        pending.extend(_children(node))
+    return names
 
 
 # ---------- Public API ----------

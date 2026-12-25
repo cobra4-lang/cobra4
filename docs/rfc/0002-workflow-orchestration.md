@@ -1,6 +1,7 @@
 # RFC 0002 — Workflow orchestration
 
-**Status:** Draft.
+> Status: historical. RFC 0004 defines 1.0.
+
 **Discussion:** [#TBD](https://github.com/cobra4-lang/cobra4/issues)
 
 ## Motivation

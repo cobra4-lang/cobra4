@@ -17,13 +17,13 @@ cobra4/                # the package
   lowering.py          # Surface AST → core AST
   codegen.py           # Core AST → Python source
   source_map.py        # line:col mapping
-  import_hook.py       # `.c4` import + mtime-keyed bytecode cache
-  runtime/             # smart, io, concurrency, fleet, secrets, deploy, http, queues, schedule, observe
+  import_hook.py       # `.c4` import + bytecode cache (source mtime + size, compiler)
+  runtime/             # smart, io, concurrency, process, secrets, schedule, workflow, effects, observe
   stdlib/              # cobra4-written stdlib (.c4 files)
-  plugins/             # builtin: sql, regex, yaml (+ LanguagePlugin API)
+  plugins/             # SQL blocks (`lang use sql`)
   tools/               # repl, fmt, lsp
 docs/                  # mkdocs source — published to cobra4-lang.github.io
-examples/              # 10 end-to-end programs runnable with `c4 run`
+examples/              # 9 end-to-end programs runnable with `c4 run`
 tests/                 # pytest — must stay green
 editor/vscode/cobra4/  # VS Code extension (TextMate + LSP client)
 AI_HELPER.md           # spec for AI assistants writing cobra4 — keep accurate
@@ -35,7 +35,7 @@ AI_HELPER.md           # spec for AI assistants writing cobra4 — keep accurate
 git clone https://github.com/cobra4-lang/cobra4.git
 cd cobra4
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,yaml]"
+pip install -e ".[dev,yaml,sql]"
 pytest -q                       # must be green
 ```
 
@@ -64,8 +64,7 @@ npm install
    regression test that fails *without* the fix and passes *with* it.
 4. **Run before pushing**:
    ```bash
-   pytest -q                     # all tests
-   c4 check examples/*.c4        # examples still parse & lint
+   pytest --forbid-skips         # all tests; they also check and run the examples
    mkdocs build --strict         # if you touched docs/
    ```
 5. **Commit message**: `<area>: <imperative one-line summary>` — e.g.
@@ -76,8 +75,14 @@ npm install
 ## Style
 
 - **Python**: 4-space indent, type hints on public APIs, `black`-clean.
-- **cobra4**: `c4 fmt -w` is the source of truth for `.c4` formatting.
-- **Tests**: pytest, no class wrappers unless fixtures demand it.
+- **cobra4**: `c4 fmt -w` formats the `.c4` files it can write back safely. It
+  leaves the others unchanged, including every file with a comment, and exits
+  with status 1 (see "Formatting" in `docs/tooling/cli.md`); format those by
+  hand.
+- **Tests**: pytest, no class wrappers unless fixtures demand it. No test is
+  skipped: `pytest --forbid-skips` fails if one is. A test for some systems only
+  carries `@pytest.mark.only_on("windows", reason="...")`; elsewhere it is
+  deselected, and the last lines of the run count such tests.
 - **Comments**: explain *why*, not *what*. If the code needs a comment
   to be readable, it probably needs renaming first.
 
@@ -85,10 +90,10 @@ npm install
 
 - Bug reports with a minimal reproducer (`.c4` snippet + expected vs
   actual).
-- New built-in language plugins (see [docs/plugins/authoring.md](docs/plugins/authoring.md)).
 - Stdlib expansions written *in cobra4* under [`cobra4/stdlib/`](cobra4/stdlib/).
 - Real-world examples in `examples/` — short, complete, exercising
-  multiple features end-to-end.
+  multiple features end-to-end. Each needs a row in
+  `tests/test_examples_run.py`, which says how to run it and what comes out.
 - Docs improvements. Anything in `docs/` ships to GitHub Pages
   automatically on merge to `main`.
 

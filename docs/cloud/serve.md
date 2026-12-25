@@ -48,7 +48,7 @@ on event from queue("orders") {
 ```
 
 The backend of `queue("name")` is selected via `COBRA4_QUEUE_BACKEND`
-(`memory` / `file` / `sqs` / `redis`).
+(`memory` / `file`).
 
 ## Where to look
 

@@ -1,0 +1,11 @@
+# read() turns a JSON file into dicts and lists.
+#: row IO1
+#: file stock.json
+#| [{"name": "bolt", "count": 3}, {"name": "nut", "count": 4}]
+items = read("stock.json")
+for item in items {
+    print(item["name"], item["count"])
+}
+#: stdout
+#| bolt 3
+#| nut 4

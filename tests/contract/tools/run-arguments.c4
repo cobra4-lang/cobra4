@@ -1,0 +1,7 @@
+# What follows the file name reaches the program in sys.argv.
+#: row CMD:run
+#: args report "two words"
+use sys
+print(sys.argv[1:])
+#: stdout
+#| ['report', 'two words']

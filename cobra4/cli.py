@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import importlib.util
 import json
-import os
 import platform
 import runpy
 import shutil
@@ -13,30 +13,25 @@ import sys
 import tempfile
 import textwrap
 import traceback
-import urllib.error
-import urllib.request
+import weakref
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from cobra4 import __version__
 from cobra4.parser import parse, ParseError
+from cobra4.removed import COMMANDS as REMOVED_COMMANDS
 from cobra4.resolver import resolve
 from cobra4.typecheck import check as typecheck
 from cobra4.dispatch_analysis import analyze as dispatch_analyze
 from cobra4.lowering import lower
 from cobra4.codegen import generate
-from cobra4.plugins import preprocess, list_plugins as plugin_list
-from cobra4.plugins.loader import preserve_plugin_constructs
+from cobra4.plugins import preprocess
 
 
 def _compile_file(path: Path) -> tuple[str, "object"]:
     src = path.read_text(encoding="utf-8")
     try:
-        pre = preprocess(src)
-    except ValueError as e:
-        sys.stderr.write(str(e) + "\n")
-        sys.exit(2)
-    try:
+        pre = preprocess(src, str(path))
         module = parse(pre.source, source_path=str(path))
     except ParseError as e:
         sys.stderr.write(str(e) + "\n")
@@ -66,15 +61,65 @@ def _compile_file(path: Path) -> tuple[str, "object"]:
     return code, result.source_map
 
 
+# What `_escape_unencodable_output` changed: for each stream, the error handler it
+# had and the one it got. A stream is known by identity and forgotten when it is
+# gone, so an entry never speaks for a stream that took its place.
+_REPLACED_HANDLERS: weakref.WeakKeyDictionary[Any, tuple[str, str]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _can_write_program(stream, text: str) -> bool:
+    """Tell whether ``stream`` could write ``text`` without the help of cobra4.
+
+    For messages, a character that the encoding lacks is written as an escape
+    (see ``_escape_unencodable_output``). In the text of a program an escape
+    would change comments, raw strings and names in silence, so a command that
+    prints a program asks here first and prints nothing if the answer is no.
+
+    The answer is no only where the error handler that cobra4 replaced would have
+    raised. A stream that cobra4 left alone, because its encoding has every
+    character, the user chose its handler, or it is an unusual object, counts as
+    able.
+    """
+    try:
+        replaced = _REPLACED_HANDLERS.get(stream)
+        # A different handler by now is a later choice of the program or user.
+        if replaced is None or stream.errors != replaced[1]:
+            return True
+        text.encode(stream.encoding, replaced[0])
+    except UnicodeEncodeError:
+        return False
+    except Exception:  # noqa: BLE001 - the stream cannot be judged
+        return True
+    return True
+
+
+def _print_program(text: str, command: str, path: Path, remedy: str) -> int:
+    """Print ``text``, the program ``command`` made from ``path``.
+
+    Returns the exit status: 0, or 1 when the output cannot write the program
+    (see ``_can_write_program``). Then nothing is printed but an error, which
+    names ``remedy``, the way of this command to write a file.
+    """
+    if not _can_write_program(sys.stdout, text):
+        sys.stderr.write(
+            f"c4 {command}: cannot print the program of {path}: the output, encoded "
+            f"as {sys.stdout.encoding}, cannot write one of its characters. Write to "
+            f"a file with {remedy}, or set PYTHONUTF8=1 or PYTHONIOENCODING=utf-8.\n"
+        )
+        return 1
+    sys.stdout.write(text)
+    return 0
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     path = Path(args.file)
-    code, smap = _compile_file(path)
+    code, _smap = _compile_file(path)
     if args.output and args.output != "-":
         Path(args.output).write_text(code, encoding="utf-8")
-        if args.source_map:
-            Path(args.output + ".pymap").write_text(smap.serialize(), encoding="utf-8")
     else:
-        sys.stdout.write(code)
+        return _print_program(code, "build", path, "-o FILE")
     return 0
 
 
@@ -141,7 +186,7 @@ def _print_traceback_with_source_map(py_path: str, smap, c4_path: str) -> None:
 
     # Read the cobra4 source once so we can show the actual c4 line text.
     try:
-        c4_lines = Path(c4_path).read_text().splitlines()
+        c4_lines = Path(c4_path).read_text(encoding="utf-8").splitlines()
     except OSError:
         c4_lines = []
 
@@ -152,12 +197,14 @@ def _print_traceback_with_source_map(py_path: str, smap, c4_path: str) -> None:
     out: list[str] = []
     i = 0
 
+    # The headers of internal frames start like this. The path of this file is
+    # taken as Python itself writes it in a traceback, so that it matches on
+    # every system and no file of the user's program is taken for it.
+    this_file = _print_traceback_with_source_map.__code__.co_filename
+    internal_headers = (f'  File "{this_file}", ', '  File "<frozen runpy>", ')
+
     def _is_internal_frame_header(ln: str) -> bool:
-        return ln.startswith("  File ") and (
-            "/cli.py" in ln
-            or "<frozen runpy>" in ln
-            or "_print_traceback_with_source_map" in ln
-        )
+        return ln.startswith(internal_headers)
 
     def _is_frame_header(ln: str) -> bool:
         return ln.startswith("  File ")
@@ -220,61 +267,35 @@ def cmd_fmt(args: argparse.Namespace) -> int:
     """Canonical formatter: parse → re-emit from AST.
 
     Plugin-aware: ``lang use NAME`` directives and plugin-specific
-    constructs (``sql { ... }``, ``re"..."`` literals, etc.) are
-    preserved verbatim — the formatter only reformats the surrounding
-    cobra4 code.
+    constructs (``sql { ... }``) are preserved verbatim — the formatter
+    only reformats the surrounding cobra4 code.
 
     Idempotent: running ``c4 fmt`` twice produces the same output.
+
+    Returns 1, without output, when the result would not be the same
+    program, would lose a comment, or cannot be written in the encoding of
+    the output, and 2 when the file does not parse.
     """
-    from cobra4.tools.fmt import format_module
+    from cobra4.tools.fmt import FormatRefused, format_source_safely
 
     path = Path(args.file)
     src = path.read_text(encoding="utf-8")
 
-    # Capture lang use directives so we can re-prepend them.
-    directives = []
-    body_lines = []
-    seen_body = False
-    for line in src.splitlines(keepends=True):
-        stripped = line.strip()
-        if not seen_body and (
-            stripped.startswith("lang use ")
-            or not stripped
-            or stripped.startswith("#")
-            or stripped.startswith("//")
-        ):
-            if stripped.startswith("lang use "):
-                directives.append(stripped)
-            elif not stripped:
-                # blank line before body — drop
-                continue
-        else:
-            seen_body = True
-        if seen_body:
-            body_lines.append(line)
-    body = "".join(body_lines) if body_lines else src
-
     try:
-        sentinel_body, restorers, _plugins = preserve_plugin_constructs(src)
-        module = parse(sentinel_body, source_path=str(path))
+        formatted = format_source_safely(src, source_path=str(path))
     except (ParseError, ValueError) as e:
         sys.stderr.write(str(e) + "\n")
         return 2
-
-    formatted = format_module(module)
-    # Restore plugin constructs verbatim.
-    for sentinel, original in restorers:
-        # placeholder may be emitted as `_C4_X_0` (Name) or `_C4_X_0()` (Call).
-        formatted = formatted.replace(sentinel + "()", original)
-        formatted = formatted.replace(sentinel, original)
-    # Re-prepend lang use directives at the top.
-    if directives:
-        formatted = "\n".join(directives) + "\n\n" + formatted
+    except FormatRefused as e:
+        sys.stderr.write(
+            f"c4 fmt: refusing to format {path}: {e}. The file was not changed.\n"
+        )
+        return 1
 
     if args.write:
         path.write_text(formatted, encoding="utf-8")
     else:
-        sys.stdout.write(formatted)
+        return _print_program(formatted, "fmt", path, "-w")
     return 0
 
 
@@ -282,24 +303,15 @@ def cmd_check(args: argparse.Namespace) -> int:
     path = Path(args.file)
     src = path.read_text(encoding="utf-8")
     try:
-        pre = preprocess(src)
-    except ValueError as e:
-        sys.stderr.write(str(e) + "\n")
-        return 2
-    try:
+        pre = preprocess(src, str(path))
         module = parse(pre.source, source_path=str(path))
     except ParseError as e:
         sys.stderr.write(str(e) + "\n")
         return 2
 
-    rr = resolve(
-        module,
-        warn_undefined=not args.no_undefined,
-        warn_shadowing=not args.no_shadowing,
-        extra_builtins=pre.extra_builtins,
-    )
-    type_diags = typecheck(module) if not args.no_types else []
-    disp_diags = dispatch_analyze(module) if not args.no_dispatch else []
+    rr = resolve(module, extra_builtins=pre.extra_builtins)
+    type_diags = typecheck(module)
+    disp_diags = dispatch_analyze(module)
 
     all_diags = list(rr.diagnostics) + type_diags + disp_diags
     errors = [d for d in all_diags if d.severity == "error"]
@@ -336,6 +348,7 @@ def cmd_idle(args: argparse.Namespace) -> int:
         port=args.port,
         open_browser=not args.no_browser,
         verbose=args.verbose,
+        allow_remote=args.allow_remote,
     )
 
 
@@ -379,103 +392,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_deps(args: argparse.Namespace) -> int:
-    """Manage runtime dependencies (libraries) declared in cobra4.toml."""
-    import tomllib
-
-    cfg_path = Path("cobra4.toml")
-
-    def _load() -> dict:
-        if not cfg_path.exists():
-            return {}
-        with open(cfg_path, "rb") as f:
-            return tomllib.load(f)
-
-    def _write_deps(deps: dict[str, str]) -> None:
-        # Best-effort merge: preserve other sections by parsing then
-        # rewriting only the `[deps]` table by string editing.
-        existing = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
-        # Strip an existing [deps] section.
-        out_lines, skip = [], False
-        for line in existing.splitlines():
-            if line.strip().startswith("[deps]"):
-                skip = True
-                continue
-            if skip and line.startswith("["):
-                skip = False
-            if not skip:
-                out_lines.append(line)
-        body = "\n".join(out_lines).rstrip() + "\n\n[deps]\n"
-        for name, ver in sorted(deps.items()):
-            body += f'{name} = "{ver}"\n'
-        cfg_path.write_text(body, encoding="utf-8")
-
-    cfg = _load()
-    deps: dict[str, str] = dict(cfg.get("deps", {}))
-
-    if args.action == "list":
-        if not deps:
-            sys.stdout.write("(no dependencies declared)\n")
-            return 0
-        for name, ver in sorted(deps.items()):
-            sys.stdout.write(f"{name} = {ver}\n")
-        return 0
-    if args.action == "add":
-        if not args.name:
-            sys.stderr.write("usage: c4 deps add NAME [--version VER]\n")
-            return 2
-        deps[args.name] = args.version or "*"
-        _write_deps(deps)
-        sys.stdout.write(f"added {args.name} = {deps[args.name]}\n")
-        return 0
-    if args.action == "remove":
-        if not args.name or args.name not in deps:
-            sys.stderr.write(f"no such dep '{args.name}'\n")
-            return 2
-        del deps[args.name]
-        _write_deps(deps)
-        sys.stdout.write(f"removed {args.name}\n")
-        return 0
-    if args.action == "install":
-        if not deps:
-            sys.stdout.write("(nothing to install)\n")
-            return 0
-        pkgs = []
-        for name, ver in deps.items():
-            pkgs.append(
-                name
-                if ver in ("*", "")
-                else f"{name}{ver if ver[0] in '<>=!~' else '=='+ver}"
-            )
-        import subprocess as _sp
-
-        py_exe = sys.executable
-        if args.venv:
-            venv_path = Path(args.venv if args.venv != "auto" else "./.cobra4/venv")
-            if not venv_path.exists():
-                sys.stdout.write(f"creating venv at {venv_path}\n")
-                _sp.run([sys.executable, "-m", "venv", str(venv_path)], check=True)
-            scripts = "Scripts" if os.name == "nt" else "bin"
-            py_exe = str(
-                venv_path / scripts / ("python.exe" if os.name == "nt" else "python")
-            )
-        cmd = [py_exe, "-m", "pip", "install", *pkgs]
-        sys.stdout.write("$ " + " ".join(cmd) + "\n")
-        return _sp.call(cmd)
-    sys.stderr.write(f"unknown deps action '{args.action}'\n")
-    return 64
-
-
 def cmd_doc(args: argparse.Namespace) -> int:
     """Extract docstrings + signatures from a .c4 file → markdown or HTML."""
     path = Path(args.file)
     src = path.read_text(encoding="utf-8")
     try:
-        pre = preprocess(src)
-    except ValueError as e:
-        sys.stderr.write(str(e) + "\n")
-        return 2
-    try:
+        pre = preprocess(src, str(path))
         module = parse(pre.source, source_path=str(path))
     except ParseError as e:
         sys.stderr.write(str(e) + "\n")
@@ -555,77 +477,6 @@ def _extract_docstring(body):
     return None
 
 
-def cmd_plugin(args: argparse.Namespace) -> int:
-    """Manage language plugins.
-
-    Subcommands:
-      - ``list``: show registered plugins (built-in + installed third-party).
-      - ``add NAME``: pip-install ``cobra4-lang-<NAME>`` from PyPI (or git URL).
-      - ``remove NAME``: pip uninstall the plugin package.
-    """
-    if args.action == "list":
-        import pkgutil
-        import cobra4.plugins.builtin as builtin_pkg
-
-        for mod in pkgutil.iter_modules(builtin_pkg.__path__):
-            try:
-                __import__(f"cobra4.plugins.builtin.{mod.name}")
-            except ImportError:
-                pass
-        plugins = plugin_list()
-        if not plugins:
-            sys.stdout.write("(no plugins registered)\n")
-            return 0
-        for p in plugins:
-            sys.stdout.write(f"{p.name}: {p.description}\n")
-        return 0
-    if args.action == "add":
-        if not args.name:
-            sys.stderr.write("usage: c4 plugin add NAME\n")
-            return 2
-        import subprocess as _sp
-
-        target = (
-            args.name
-            if "://" in args.name or args.name.startswith("git+")
-            else f"cobra4-lang-{args.name}"
-        )
-        cmd = [sys.executable, "-m", "pip", "install", target]
-        sys.stdout.write("$ " + " ".join(cmd) + "\n")
-        return _sp.call(cmd)
-    if args.action == "remove":
-        if not args.name:
-            sys.stderr.write("usage: c4 plugin remove NAME\n")
-            return 2
-        import subprocess as _sp
-
-        target = (
-            args.name
-            if args.name.startswith("cobra4-lang-")
-            else f"cobra4-lang-{args.name}"
-        )
-        cmd = [sys.executable, "-m", "pip", "uninstall", "-y", target]
-        sys.stdout.write("$ " + " ".join(cmd) + "\n")
-        return _sp.call(cmd)
-    sys.stderr.write(f"unknown plugin action '{args.action}'\n")
-    return 64
-
-
-def cmd_bench(args: argparse.Namespace) -> int:
-    """Run the built-in micro-benchmarks. Useful for catching
-    regressions before merging — save a baseline with
-    ``c4 bench --json baseline.json``, then on each PR
-    ``c4 bench --compare baseline.json``."""
-    from cobra4.tools.bench import cli_main
-
-    return cli_main(
-        args.targets,
-        seconds=args.seconds,
-        json_path=args.json_out,
-        compare_path=args.compare,
-    )
-
-
 def cmd_init(args: argparse.Namespace) -> int:
     """Scaffold a new project from a template."""
     from cobra4 import templates as _templates
@@ -661,7 +512,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     for rel, content in files.items():
         out = target / rel
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(content)
+        # cobra4 reads its sources as UTF-8 on every system, so they are written so.
+        out.write_text(content, encoding="utf-8")
 
     print(f"created {len(files)} files in {target}/")
     print()
@@ -672,70 +524,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     elif args.template in ("http-service", "daemon"):
         print(f"  c4 run src/main.c4   # one-shot smoke test")
         print(f"  c4 serve src/main.c4 # boot the daemon")
-    elif args.template == "agent":
-        print(f"  c4 run src/main.c4   # mock provider, offline")
     return 0
-
-
-def cmd_infra(args: argparse.Namespace) -> int:
-    """Declarative infrastructure: import the file (collecting resource
-    declarations as a side effect), then run the requested phase
-    (``plan`` / ``apply`` / ``destroy``)."""
-    from cobra4.runtime import infra as infra_mod
-
-    infra_mod.clear_registry()
-    path = Path(args.file)
-    code, smap = _compile_file(path)
-    with tempfile.NamedTemporaryFile(
-        suffix=".py",
-        prefix=f"{path.stem}__c4infra_",
-        mode="w",
-        encoding="utf-8",
-        delete=False,
-    ) as tmp:
-        tmp.write(code)
-        tmp_path = tmp.name
-    try:
-        proj_root = Path(__file__).resolve().parent.parent
-        if str(proj_root) not in sys.path:
-            sys.path.insert(0, str(proj_root))
-        runpy.run_path(tmp_path, run_name="__main__")
-    except SystemExit:
-        raise
-    except BaseException:
-        _print_traceback_with_source_map(tmp_path, smap, str(path))
-        return 1
-    finally:
-        try:
-            Path(tmp_path).unlink()
-        except OSError:
-            pass
-
-    state_path = Path(args.state_file) if args.state_file else None
-    if args.action == "plan":
-        actions = infra_mod.plan(state_path)
-        if not actions:
-            print("(no resources declared)")
-            return 0
-        for name, action in actions:
-            line = f"  {action.kind.upper():>7}  {name:<24}  {action.notes}"
-            print(line)
-            for k, (old, new) in action.diff.items():
-                print(f"           {k}: {old!r} -> {new!r}")
-        return 0
-    if args.action == "apply":
-        new_state = infra_mod.apply(state_path)
-        print(f"applied {len(new_state)} resource(s):")
-        for name, st in new_state.items():
-            keys = ", ".join(f"{k}={v!r}" for k, v in st.items() if k != "contents")
-            print(f"  {name:<24}  {keys}")
-        return 0
-    if args.action == "destroy":
-        infra_mod.destroy(state_path)
-        print("destroyed all resources from state")
-        return 0
-    print(f"unknown infra action: {args.action}", file=sys.stderr)
-    return 2
 
 
 def cmd_test(args: argparse.Namespace) -> int:
@@ -861,9 +650,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     _doctor_optional_extras(add)
 
-    if args.online:
-        _doctor_pypi(add)
-
     failed = any(c["status"] == "fail" for c in checks)
     result = {"ok": not failed, "checks": checks}
     if args.json:
@@ -887,50 +673,41 @@ def _find_upward(start: Path, filename: str) -> Path | None:
 
 
 def _doctor_project_config(project_file: Path, add) -> None:
+    """Report whether ``cobra4.toml`` can be read, and what in it has no effect.
+
+    cobra4 knows the tables ``[project]`` and ``[secrets]``. Anything else is
+    ignored, so it is named: the user may expect it to do something.
+    """
     import tomllib
 
     try:
         with project_file.open("rb") as f:
-            cfg = tomllib.load(f)
+            config = tomllib.load(f)
     except Exception as exc:
         add("fail", "cobra4.toml", f"{type(exc).__name__}: {exc}")
         return
 
-    deps = cfg.get("deps", {})
-    plugins = cfg.get("lang", {}).get("plugins", [])
-    add("ok", "cobra4.toml", f"{len(deps)} dep(s), {len(plugins)} plugin(s)")
-
-    missing_deps = []
-    for name in deps:
-        module_name = name.replace("-", "_")
-        if not _module_available(module_name):
-            missing_deps.append(name)
-    if missing_deps:
-        add("warn", "deps", "declared but not importable: " + ", ".join(missing_deps))
-
-    for plugin in plugins:
-        src = f"lang use {plugin}\nx = 1\n"
-        try:
-            preprocess(src)
-        except ValueError as exc:
-            add("fail", f"plugin:{plugin}", str(exc))
-        else:
-            add("ok", f"plugin:{plugin}", "available")
+    add("ok", "cobra4.toml", "valid TOML")
+    # A value outside every table is shown as it is written, without brackets.
+    ignored = [
+        f"[{name}]" if isinstance(value, (dict, list)) else name
+        for name, value in config.items()
+        if name not in ("project", "secrets")
+    ]
+    if ignored:
+        add(
+            "warn",
+            "cobra4.toml",
+            f"ignored: {', '.join(ignored)}; only [project] and [secrets] have a meaning",
+        )
 
 
 def _doctor_optional_extras(add) -> None:
+    """Report which run-time extras of ``pyproject.toml`` are installed."""
+    # The name of each extra and the modules its packages provide.
     extras = {
-        "aws": ["boto3"],
-        "data": ["pandas", "pyarrow"],
-        "ssh": ["paramiko"],
         "yaml": ["yaml"],
         "sql": ["sqlalchemy"],
-        "graphql": ["graphql"],
-        "prom": ["prometheus_client"],
-        "redis": ["redis"],
-        "vault": ["hvac"],
-        "gcp": ["google.cloud.secretmanager"],
-        "otel": ["opentelemetry"],
     }
     installed = []
     missing = []
@@ -943,22 +720,6 @@ def _doctor_optional_extras(add) -> None:
     if missing:
         detail += "; optional groups not installed: " + ", ".join(missing)
     add("info", "optional extras", detail)
-
-
-def _doctor_pypi(add) -> None:
-    url = "https://pypi.org/pypi/cobra4/json"
-    try:
-        with urllib.request.urlopen(url, timeout=5) as response:
-            data = json.loads(response.read().decode("utf-8"))
-        latest = str(data.get("info", {}).get("version", "unknown"))
-    except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
-        add("warn", "pypi", f"could not query {url}: {exc}")
-        return
-
-    if latest == __version__:
-        add("ok", "pypi", f"latest published version is {latest}")
-    else:
-        add("warn", "pypi", f"installed {__version__}; latest published is {latest}")
 
 
 def _module_available(module: str) -> bool:
@@ -1027,8 +788,111 @@ def cmd_unimplemented(name: str):
     return _inner
 
 
+# The name under which `_keep_bytes_or_escape` is registered as an error handler.
+_KEEP_BYTES_OR_ESCAPE = "cobra4-keep-bytes-or-escape"
+
+
+def _keep_bytes_or_escape(error: UnicodeError) -> tuple[str | bytes, int]:
+    """Error handler for output: write back undecoded bytes, escape the rest.
+
+    When ``surrogateescape`` reads a byte that the encoding does not define, it
+    turns it into a character from U+DC80 to U+DCFF. This handler writes such a
+    character as that same byte, as ``surrogateescape`` does, and any other
+    character as ``backslashreplace`` does, where ``surrogateescape`` raises.
+
+    Returns the replacement and the position where encoding goes on. Any error
+    but a ``UnicodeEncodeError`` is raised again.
+    """
+    if not isinstance(error, UnicodeEncodeError):
+        raise error
+
+    def is_byte(position: int) -> bool:
+        """Tell whether the character at ``position`` stands for a byte."""
+        return "\udc80" <= error.object[position] <= "\udcff"
+
+    # The failing range can mix both kinds. Handle the leading characters of one
+    # kind; the encoder calls again for what follows. The kinds need different
+    # results: bytes go out as they are, while the text of an escape must still
+    # be encoded, which matters where ASCII letters are not ASCII bytes.
+    undecoded = is_byte(error.start)
+    end = error.start + 1
+    while end < error.end and is_byte(end) == undecoded:
+        end += 1
+    if undecoded:
+        run = error.object[error.start : end]
+        return bytes(ord(char) - 0xDC00 for char in run), end
+    return codecs.backslashreplace_errors(
+        UnicodeEncodeError(error.encoding, error.object, error.start, end, error.reason)
+    )
+
+
+codecs.register_error(_KEEP_BYTES_OR_ESCAPE, _keep_bytes_or_escape)
+
+
+def _escape_unencodable_output() -> None:
+    """Make standard output and error escape what their encoding cannot write.
+
+    On Windows, output that goes to a file or a pipe is encoded with the system
+    code page. A character outside that code page would raise
+    ``UnicodeEncodeError`` and end the command; with this it is written as an
+    escape such as ``\\u2192``. Text that could be written before is written as
+    before: the encoding, the line ends and the buffering stay the same, and a
+    byte that ``surrogateescape`` let through undecoded when it was read still
+    comes out as the same byte.
+
+    This changes the two standard streams of the whole process, so it also
+    covers what a program started by ``c4 run`` prints. A stream that can write
+    every character, or whose error handler cannot fail (``replace``, for
+    example), is left alone, and so is one that cannot be judged or changed.
+    The function never raises, and calling it again changes nothing.
+
+    A program that caught ``UnicodeEncodeError`` from ``print``, to fall back to
+    other text, no longer gets that error under ``c4``: the escape is printed. A
+    program that wants the error back sets the handler of its own stream before
+    it prints, with ``sys.stdout.reconfigure(errors="strict")``.
+
+    Not covered: a file made by ``c4 build`` and started with plain ``python``.
+    There the output is set up by Python alone.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        # The streams can be None, closed, or objects of another program with
+        # any behaviour. An error here must never be the end of the command, so
+        # whatever goes wrong means that the stream stays as it is.
+        try:
+            # The encodings that can write any character are the UTF ones.
+            if codecs.lookup(stream.encoding).name.startswith("utf-"):
+                continue
+            # These two handlers raise for a missing character. The second, the
+            # default of Python for a pipe on Windows, can also write a byte that
+            # was read undecoded, so its replacement must do that too.
+            before = stream.errors
+            if before == "strict":
+                after = "backslashreplace"
+            elif before == "surrogateescape":
+                after = _KEEP_BYTES_OR_ESCAPE
+            else:
+                continue
+            # Program text must not get the escapes, and its check reads this
+            # record. The record comes first, so that a stream that cannot be
+            # recorded keeps its handler, and goes if the change fails.
+            _REPLACED_HANDLERS[stream] = (before, after)
+            try:
+                stream.reconfigure(errors=after)
+            except Exception:
+                del _REPLACED_HANDLERS[stream]
+                raise
+        except Exception:  # noqa: BLE001 - see above
+            continue
+
+
 def main(argv: Optional[list[str]] = None) -> int:
+    # Before anything can print, the messages of argparse included.
+    _escape_unencodable_output()
     argv = list(sys.argv[1:] if argv is None else argv)
+    # Before the arguments are read: a removed command has none that could be wrong.
+    if argv and argv[0] in REMOVED_COMMANDS:
+        sys.stderr.write(f"c4: {REMOVED_COMMANDS[argv[0]]}\n")
+        return 2
     run_program_args: list[str] = []
     if argv and argv[0] == "run" and "--" in argv:
         sep = argv.index("--")
@@ -1056,9 +920,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_build.add_argument(
         "-o", "--output", default="-", help="Output path or '-' for stdout"
     )
-    p_build.add_argument(
-        "--source-map", action="store_true", help="Write .pymap alongside output"
-    )
     p_build.set_defaults(handler=cmd_build)
 
     p_fmt = sub.add_parser("fmt", help="Format / validate a .c4 file")
@@ -1071,18 +932,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_check.add_argument(
         "--strict", action="store_true", help="Treat warnings as errors"
     )
-    p_check.add_argument(
-        "--no-undefined", action="store_true", help="Disable undefined-name warnings"
-    )
-    p_check.add_argument(
-        "--no-shadowing", action="store_true", help="Disable shadowing warnings"
-    )
-    p_check.add_argument(
-        "--no-types", action="store_true", help="Disable gradual type checking"
-    )
-    p_check.add_argument(
-        "--no-dispatch", action="store_true", help="Disable dispatcher overlap analysis"
-    )
     p_check.set_defaults(handler=cmd_check)
 
     p_repl = sub.add_parser("repl", help="Interactive REPL")
@@ -1094,25 +943,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_doctor.add_argument(
         "--json", action="store_true", help="Emit machine-readable JSON"
     )
-    p_doctor.add_argument(
-        "--online",
-        action="store_true",
-        help="Also compare with the latest PyPI release",
-    )
     p_doctor.set_defaults(handler=cmd_doctor)
-
-    p_idle = sub.add_parser("idle", help="Open Cobra4 Studio (compatibility alias)")
-    p_idle.add_argument("--host", default="127.0.0.1")
-    p_idle.add_argument("--port", type=int, default=0)
-    p_idle.add_argument("--no-browser", action="store_true")
-    p_idle.add_argument("--verbose", action="store_true")
-    p_idle.set_defaults(handler=cmd_idle)
 
     p_studio = sub.add_parser("studio", help="Open Cobra4 Studio")
     p_studio.add_argument("--host", default="127.0.0.1")
     p_studio.add_argument("--port", type=int, default=0)
     p_studio.add_argument("--no-browser", action="store_true")
     p_studio.add_argument("--verbose", action="store_true")
+    p_studio.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Allow a --host that other machines can reach",
+    )
     p_studio.set_defaults(handler=cmd_idle)
 
     p_lsp = sub.add_parser("lsp", help="Run the cobra4 language server on stdio")
@@ -1132,26 +974,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     p_serve.set_defaults(handler=cmd_serve)
 
-    p_bench = sub.add_parser("bench", help="Run cobra4's built-in benchmarks")
-    p_bench.add_argument(
-        "targets",
-        nargs="*",
-        help="Subset to run (parser, codegen, smart-dispatch, workflow, async-parallel). Empty = all.",
-    )
-    p_bench.add_argument(
-        "--seconds",
-        type=float,
-        default=1.0,
-        help="Wall-time budget per target (default 1.0)",
-    )
-    p_bench.add_argument(
-        "--json", dest="json_out", help="Write per-target results to a JSON file"
-    )
-    p_bench.add_argument(
-        "--compare", dest="compare", help="Compare against a previously-saved JSON file"
-    )
-    p_bench.set_defaults(handler=cmd_bench)
-
     p_init = sub.add_parser(
         "init", help="Scaffold a new cobra4 project from a template"
     )
@@ -1162,7 +984,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--template",
         "-t",
         default="http-service",
-        help="Template: http-service | etl-pipeline | agent | daemon (default: http-service)",
+        help="Template: http-service | etl-pipeline | daemon (default: http-service)",
     )
     p_init.add_argument(
         "--list",
@@ -1174,40 +996,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         "--force", action="store_true", help="Allow writing into an existing directory"
     )
     p_init.set_defaults(handler=cmd_init)
-
-    p_infra = sub.add_parser(
-        "infra", help="Declarative infrastructure (resource declarations)"
-    )
-    p_infra.add_argument("action", choices=["plan", "apply", "destroy"])
-    p_infra.add_argument("file", help="cobra4 file containing `resource` blocks")
-    p_infra.add_argument(
-        "--state-file",
-        default=None,
-        help="Override state-file path (default: ./.cobra4/state.json)",
-    )
-    p_infra.set_defaults(handler=cmd_infra)
-
-    p_plugin = sub.add_parser("plugin", help="Manage language plugins")
-    p_plugin.add_argument(
-        "action", choices=["list", "add", "remove"], default="list", nargs="?"
-    )
-    p_plugin.add_argument("name", nargs="?", help="Plugin name (for add/remove)")
-    p_plugin.set_defaults(handler=cmd_plugin)
-
-    p_deps = sub.add_parser(
-        "deps", help="Manage runtime dependencies (cobra4.toml [deps])"
-    )
-    p_deps.add_argument("action", choices=["list", "add", "remove", "install"])
-    p_deps.add_argument("name", nargs="?", help="Dependency name (for add/remove)")
-    p_deps.add_argument("--version", help="Pinned version (for add)")
-    p_deps.add_argument(
-        "--venv",
-        nargs="?",
-        const="auto",
-        help="Install into a project-local venv (default: ./.cobra4/venv). "
-        "Pass an explicit path to override.",
-    )
-    p_deps.set_defaults(handler=cmd_deps)
 
     p_doc = sub.add_parser("doc", help="Extract docstrings + signatures to markdown")
     p_doc.add_argument("file")

@@ -1,0 +1,6 @@
+# Exam task: many slow requests at once, with failures and a time limit on each.
+id = "t06_parallel_fetch"
+title = "Fetch twelve targets in parallel"
+kind = "home"
+mode = "batch"
+needs_port = false

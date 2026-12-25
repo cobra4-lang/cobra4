@@ -1,4 +1,4 @@
-"""Plugin contract — what a language plugin must provide."""
+"""Internal registry of the language plugins that ship with cobra4."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional
 
 @dataclass
 class LanguagePlugin:
-    """Contract for a cobra4 language plugin.
+    """What the loader and the formatter need to know about a plugin.
 
     Required:
       - ``name``: unique key matching ``lang use NAME`` in source files.
@@ -24,8 +24,8 @@ class LanguagePlugin:
         helpers.
       - ``builtins``: extra names to whitelist in the resolver. Tooling
         (``c4 check``, LSP) uses this so transformed-source identifiers
-        introduced by the plugin (``sql_run``, ``re_compile``, …) don't
-        get reported as undefined.
+        introduced by the plugin (``sql_run``) don't get reported as
+        undefined.
       - ``preserve_for_format``: optional callable. When ``c4 fmt`` runs,
         it asks each plugin to extract its source-level constructs (e.g.
         ``sql { ... }`` blocks) and substitute placeholders, so the body
@@ -34,28 +34,23 @@ class LanguagePlugin:
         ``preserve_for_format(src) -> (src_with_sentinels, restore_fn)``.
         If absent, ``transform_source`` runs as usual and the formatter
         emits the post-transform code (acceptable but lossy).
-      - ``description``: free-text. Surfaced by ``c4 plugin list``.
     """
 
     name: str
     transform_source: Callable[[str], str]
     runtime_module: Optional[str] = None
     builtins: tuple[str, ...] = ()
-    description: str = ""
     preserve_for_format: Optional[Callable[[str], "tuple"]] = None
 
 
 _registry: dict[str, LanguagePlugin] = {}
 
 
-def register_plugin(plugin: LanguagePlugin) -> None:
+def _register(plugin: LanguagePlugin) -> None:
     """Register a plugin so it can be referenced via ``lang use NAME``."""
     _registry[plugin.name] = plugin
 
 
-def get_plugin(name: str) -> Optional[LanguagePlugin]:
+def _get_plugin(name: str) -> Optional[LanguagePlugin]:
+    """Return the plugin registered under ``name``, or ``None``."""
     return _registry.get(name)
-
-
-def list_plugins() -> list[LanguagePlugin]:
-    return list(_registry.values())

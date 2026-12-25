@@ -1,0 +1,6 @@
+# Exam task: walk a paginated API, join a second endpoint, write two reports.
+id = "t02_api_client"
+title = "Inventory from a paginated API"
+kind = "home"
+mode = "batch"
+needs_port = false

@@ -1,0 +1,6 @@
+# Exam task: a small HTTP service that keeps its state in memory.
+id = "t03_http_service"
+title = "HTTP service that keeps notes in memory"
+kind = "home"
+mode = "daemon"
+needs_port = true

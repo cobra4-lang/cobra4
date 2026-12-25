@@ -1,0 +1,4 @@
+# `c4 check` accepts a correct program and does not run it.
+#: row CMD:check
+#: check
+raise RuntimeError("the program was run")

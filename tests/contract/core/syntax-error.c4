@@ -1,0 +1,8 @@
+# A syntax error is reported at its line.
+#: row C1
+#: check
+if True {
+    x = )
+}
+#: exit 2
+#: error 5 unexpected ')'

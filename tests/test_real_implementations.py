@@ -88,44 +88,10 @@ def test_parser_error_recovery():
 # ---------- Wave B ----------
 
 
-def test_k8s_manifest_generator():
-    from cobra4.runtime.deploy import build_k8s_manifest
-
-    yaml = build_k8s_manifest(
-        name="my-app",
-        image="repo/my-app:v1",
-        replicas=3,
-        port=8080,
-        env={"FOO": "bar"},
-    )
-    assert "kind: Deployment" in yaml
-    assert "kind: Service" in yaml
-    assert "image: repo/my-app:v1" in yaml
-    assert "replicas: 3" in yaml
-    assert "FOO" in yaml
-
-
-def test_lambda_packager_builds_zip():
-    """The aws.lambda packager generates a deterministic zip."""
-    from cobra4.runtime.deploy import build_lambda_package
-
-    def my_handler(req):
-        return {"ok": True}
-
-    zip_path = build_lambda_package(my_handler, "test-fn", 256)
-    assert os.path.exists(zip_path)
-    import zipfile
-
-    with zipfile.ZipFile(zip_path) as zf:
-        names = zf.namelist()
-        assert "lambda_entry.py" in names
-        # cobra4 runtime should be vendored.
-        assert any(n.startswith("cobra4/") for n in names)
-
-
 def test_sql_plugin_with_sqlalchemy():
     """sql_run actually executes against SQLAlchemy when configured."""
-    pytest.importorskip("sqlalchemy")
+    import sqlalchemy  # noqa: F401  (without the `sql` extra the test fails here)
+
     from cobra4.plugins.builtin import sql as sql_plugin
     from cobra4.plugins.builtin.sql import configure, sql_run
 
@@ -343,7 +309,8 @@ def test_log_analyzer_example_runs():
 
 def test_webhook_router_example_compiles_and_runs():
     """The webhook router parses + executes against an in-memory SQLite."""
-    pytest.importorskip("sqlalchemy")
+    import sqlalchemy  # noqa: F401  (without the `sql` extra the test fails here)
+
     src_path = PROJECT_ROOT / "examples" / "10_webhook_router.c4"
     src = src_path.read_text(encoding="utf-8")
     from cobra4.parser import parse

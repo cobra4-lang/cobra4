@@ -1,12 +1,10 @@
 # Smart `read` and `save`
 
 ```cobra4
-data = read("./users.csv")                        # → list[dict]
-data = read("https://example.com/config.json")    # → dict (auto from Content-Type)
-data = read("s3://bucket/data.parquet")           # → list[dict] (with cobra4[data])
+users = read("./users.csv")                       # → list[dict]
+config = read("https://example.com/config.json")  # → dict (auto from Content-Type)
 
-save(data, "./users.parquet")
-save(data, "s3://bucket/out.json")
+save(users, "./users.json")
 ```
 
 ## Built-in handlers
@@ -17,7 +15,6 @@ save(data, "s3://bucket/out.json")
 | `*.json` (file or HTTP `application/json`)          | `dict` or `list`             |
 | `*.jsonl`                                           | `list[Any]`                  |
 | `*.txt`, `*.md`, anything else local                | `str`                        |
-| `*.parquet`                                         | `list[dict]` (`cobra4[data]`)|
 
 ## Atomicity
 

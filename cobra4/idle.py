@@ -11,21 +11,30 @@ import argparse
 import base64
 import dataclasses
 from functools import lru_cache
+import html
+import ipaddress
 import json
 import os
+import re
+import secrets
 import shutil
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+import unicodedata
 import webbrowser
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import ParseResult, parse_qs, quote, urlparse
 
 from cobra4 import __version__
 from cobra4 import ast_nodes as N
@@ -34,10 +43,9 @@ from cobra4.dispatch_analysis import analyze as dispatch_analyze
 from cobra4.lowering import lower
 from cobra4.parser import ParseError, parse
 from cobra4.plugins import preprocess
-from cobra4.plugins.loader import preserve_plugin_constructs
 from cobra4.resolver import resolve
 from cobra4.tools.fmt import _expr as fmt_expr
-from cobra4.tools.fmt import format_module
+from cobra4.tools.fmt import FormatRefused, format_source_safely
 from cobra4.tools.lsp import _Server as LspServer
 from cobra4.typecheck import check as typecheck
 
@@ -213,10 +221,8 @@ def inspect_source(source: str, *, source_path: str = "<idle>") -> IdleCompileRe
     """Compile source and return Python, graph metadata, and diagnostics."""
 
     try:
-        pre = preprocess(source)
+        pre = preprocess(source, source_path)
         module = parse(pre.source, source_path=source_path)
-    except ValueError as e:
-        return _compile_error(str(e))
     except ParseError as e:
         return _compile_error(
             e.message,
@@ -224,6 +230,8 @@ def inspect_source(source: str, *, source_path: str = "<idle>") -> IdleCompileRe
             column=e.column,
             detail=str(e),
         )
+    except ValueError as e:
+        return _compile_error(str(e))
 
     resolver_result = resolve(
         module,
@@ -285,19 +293,20 @@ def hover_source(source: str, line: int, column: int) -> dict[str, Any]:
 def format_source(source: str, *, source_path: str = "<idle>") -> dict[str, Any]:
     """Format Cobra4 source using the same plugin-aware path as `c4 fmt`."""
 
-    directives = _leading_lang_directives(source)
     try:
-        sentinel_body, restorers, _plugins = preserve_plugin_constructs(source)
-        module = parse(sentinel_body, source_path=source_path)
+        formatted = format_source_safely(source, source_path=source_path)
     except (ParseError, ValueError) as e:
         return {"ok": False, "source": source, "diagnostics": [_error_payload(e)]}
-
-    formatted = format_module(module)
-    for sentinel, original in restorers:
-        formatted = formatted.replace(sentinel + "()", original)
-        formatted = formatted.replace(sentinel, original)
-    if directives:
-        formatted = "\n".join(directives) + "\n\n" + formatted
+    except FormatRefused as e:
+        refusal = IdleDiagnostic(
+            severity="error",
+            message=f"refusing to format: {e}. The source was not changed.",
+        )
+        return {
+            "ok": False,
+            "source": source,
+            "diagnostics": [dataclasses.asdict(refusal)],
+        }
     return {"ok": True, "source": formatted, "diagnostics": []}
 
 
@@ -306,6 +315,11 @@ def project_tree(cwd: str, *, max_entries: int = 800) -> dict[str, Any]:
 
     root = Path(cwd).resolve()
     count = 0
+    entered: set[str] = set()
+    # Links to directories, each with its entry in the tree. They are expanded
+    # last, so that a directory is shown under its own name and not under that
+    # of a link which happens to come first.
+    links: list[tuple[Path, dict[str, Any]]] = []
 
     def rel(path: Path) -> str:
         try:
@@ -314,6 +328,7 @@ def project_tree(cwd: str, *, max_entries: int = 800) -> dict[str, Any]:
             return path.as_posix()
 
     def walk(path: Path) -> dict[str, Any]:
+        """Return the entry of `path`, with what is below it unless a link."""
         nonlocal count
         count += 1
         node = {
@@ -324,29 +339,43 @@ def project_tree(cwd: str, *, max_entries: int = 800) -> dict[str, Any]:
         if count >= max_entries:
             node["truncated"] = True
             return node
-        if path.is_dir():
-            children: list[dict[str, Any]] = []
-            try:
-                entries = [p for p in path.iterdir() if not _skip_project_path(p)]
-            except OSError:
-                entries = []
-            entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()))
-            for child in entries:
-                if count >= max_entries:
-                    children.append(
-                        {
-                            "name": "...",
-                            "path": rel(path),
-                            "kind": "more",
-                            "truncated": True,
-                        }
-                    )
-                    break
-                children.append(walk(child))
-            node["children"] = children
+        if node["kind"] == "dir":
+            node["children"] = []
+            if _may_be_link(path):
+                links.append((path, node))
+            else:
+                expand(path, node)
         return node
 
-    return {"ok": True, "root": str(root), "tree": walk(root)}
+    def expand(path: Path, node: dict[str, Any]) -> None:
+        """Add the content of the directory `path` to its entry `node`."""
+        if not _enter_once(path, root, entered):
+            return
+        try:
+            entries = [p for p in path.iterdir() if _shown_in_project(p, root)]
+        except OSError:
+            entries = []
+        entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()))
+        for child in entries:
+            if count >= max_entries:
+                node["children"].append(
+                    {
+                        "name": "...",
+                        "path": rel(path),
+                        "kind": "more",
+                        "truncated": True,
+                    }
+                )
+                break
+            node["children"].append(walk(child))
+
+    tree = walk(root)
+    # Expanding a link can add further links to the list. It still ends,
+    # because no directory is entered twice.
+    while links:
+        links.sort(key=lambda link: str(link[0]))
+        expand(*links.pop(0))
+    return {"ok": True, "root": str(root), "tree": tree}
 
 
 def search_project(
@@ -404,16 +433,12 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
 
     action = str(payload.get("action") or "").strip()
     root = Path(cwd).resolve()
-    path = str(payload.get("path") or "").strip()
     if not action:
         return {"ok": False, "error": "missing action"}
-    if not path and action not in {"new_file", "new_dir"}:
-        return {"ok": False, "error": "missing path"}
 
     try:
-        target = _resolve_user_path(path or ".", str(root))
+        target = _resolve_user_path(payload.get("path"), str(root))
         if action in {"new_file", "new_dir"}:
-            target = _resolve_user_path(str(payload.get("path") or ""), str(root))
             if target.exists():
                 return {"ok": False, "error": "target already exists"}
             if action == "new_file":
@@ -430,16 +455,14 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
 
         if action == "delete":
             if target.is_dir():
+                _check_tree(target, copying=False)
                 shutil.rmtree(target)
             else:
                 target.unlink()
             return {"ok": True, "path": _project_rel(target, root)}
 
         if action == "rename":
-            new_path = str(payload.get("newPath") or "").strip()
-            if not new_path:
-                return {"ok": False, "error": "missing new path"}
-            destination = _resolve_user_path(new_path, str(root))
+            destination = _resolve_user_path(payload.get("newPath"), str(root))
             if destination.exists():
                 return {"ok": False, "error": "target already exists"}
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -447,28 +470,155 @@ def file_action(cwd: str, payload: dict[str, Any]) -> dict[str, Any]:
             return {"ok": True, "path": _project_rel(destination, root)}
 
         if action == "duplicate":
-            new_path = str(payload.get("newPath") or "").strip()
-            destination = (
-                _resolve_user_path(new_path, str(root))
-                if new_path
-                else _duplicate_path(target)
-            )
+            # The automatic name is checked too: a broken link may have it.
+            new_path = _path_or(payload.get("newPath"), str(_duplicate_path(target)))
+            destination = _resolve_user_path(new_path, str(root))
             if destination.exists():
                 return {"ok": False, "error": "target already exists"}
             if target.is_dir():
+                # Both are checked paths, so their names tell whether the
+                # copy would lie in its own source, where it could not end.
+                if destination.parts[: len(target.parts)] == target.parts:
+                    return {"ok": False, "error": _COPY_INTO_ITSELF}
+                _check_tree(target, copying=True)
                 shutil.copytree(target, destination)
             else:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(target, destination)
             return {"ok": True, "path": _project_rel(destination, root)}
     except OSError as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": _os_error_text(e)}
 
     return {"ok": False, "error": f"unknown action: {action}"}
 
 
 def _skip_project_path(path: Path) -> bool:
     return path.name in SKIPPED_PROJECT_NAMES or path.name.endswith(".egg-info")
+
+
+def _shown_in_project(path: Path, root: Path) -> bool:
+    """Tell whether the tree and the search include a directory entry.
+
+    An entry that a request could not name is left out, and so is a link that
+    leads out of the project, so nothing behind it is ever listed or read.
+    """
+    if _skip_project_path(path):
+        return False
+    if not _is_plain_path(path.relative_to(root).as_posix(), root):
+        return False
+    try:
+        if _is_link(path):
+            _confine(path, root)
+    except OSError:
+        return False
+    return True
+
+
+def _is_link(path: Path) -> bool:
+    """Tell whether `path` itself, not what it leads to, is a link."""
+    return _redirects(path.lstat())
+
+
+def _may_be_link(path: Path) -> bool:
+    """Tell whether `path` is a link or an entry that cannot be examined."""
+    try:
+        return _is_link(path)
+    except OSError:
+        return True
+
+
+def _enter_once(path: Path, root: Path, entered: set[str]) -> bool:
+    """Tell whether a walk of the project may enter the directory `path`.
+
+    `entered` holds where each directory entered so far really is, and gets
+    this one too. A link can lead to a directory that contains it, so a walk
+    that entered a directory again could go on for ever. A directory that is
+    no longer in the project is not entered.
+    """
+    try:
+        # As text: on Windows two Path objects are equal when they differ in
+        # case only, and a directory there can hold two such names.
+        place = str(_confine(path, root))
+    except OSError:
+        return False
+    if place in entered:
+        return False
+    entered.add(place)
+    return True
+
+
+# Set in the tag of a reparse point that stands for another name; Windows
+# calls the test for it IsReparseTagNameSurrogate.
+_NAME_SURROGATE = 0x20000000
+
+
+def _redirects(info: Any) -> bool:
+    """Tell from an `lstat` result whether an entry leads to another path.
+
+    That is a symbolic link on any system, and on Windows also a junction and
+    every other reparse point that stands for another name. The remaining
+    reparse points hold their own content, for example files of a cloud folder
+    and files compressed or deduplicated by the system: they lead nowhere
+    else, so they are ordinary files and directories of the project.
+    """
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    attributes = getattr(info, "st_file_attributes", 0)
+    if not attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return False
+    # Without a tag the kind is unknown, so the entry may lead anywhere.
+    tag = getattr(info, "st_reparse_tag", 0)
+    return tag == 0 or bool(tag & _NAME_SURROGATE)
+
+
+_UNSAFE_TREE = "directory contains a name that Studio cannot handle safely"
+_LINK_IN_COPY = "directory contains a link, and Studio does not copy through links"
+_COPY_INTO_ITSELF = "cannot copy a directory into itself"
+
+# The tag of junctions; `stat` names it on Windows only.
+_MOUNT_POINT_TAG = 0xA0000003
+
+
+def _check_tree(directory: Path, *, copying: bool) -> None:
+    """Walk a directory before it is deleted or copied; raise PermissionError
+    when that could act outside the project.
+
+    `shutil` builds the paths below `directory` from the names it finds, and
+    no other check sees those. On Windows a name that is not plain can mean
+    another entry than the one listed, so such a name refuses the operation
+    before it changes anything. Elsewhere a name is read as it is written.
+
+    The walk enters real directories only and never follows a link. A delete
+    leaves a link to `shutil`, which removes the link and not what it leads
+    to. A copy would go through it, so with `copying` any link refuses the
+    operation, wherever it leads: a copied tree holds no link, and every path
+    the copy builds is therefore `directory` followed by names seen here.
+
+    Links that lead into the project used to be followed for a copy. That is
+    sound only while the walk reaches every entry by the very path the copy
+    will use, and how a link is followed is decided by the system, not here.
+    Refusing every link removes the question. `directory` must be a path
+    returned by `_resolve_user_path`.
+    """
+    pending = [directory]
+    while pending:
+        current = pending.pop()
+        names = os.listdir(current)
+        if os.name == "nt" and not all(map(_is_plain_name, names)):
+            raise PermissionError(_UNSAFE_TREE)
+        for name in names:
+            entry = current / name
+            info = entry.lstat()
+            if _redirects(info):
+                if copying:
+                    raise PermissionError(_LINK_IN_COPY)
+                # `shutil` knows only these two kinds of link.
+                tag = getattr(info, "st_reparse_tag", 0)
+                if not stat.S_ISLNK(info.st_mode) and tag != _MOUNT_POINT_TAG:
+                    raise PermissionError(_UNSAFE_TREE)
+            elif stat.S_ISDIR(info.st_mode):
+                # Not a link, so this is the directory with that name here.
+                pending.append(entry)
 
 
 def _project_rel(path: Path, root: Path) -> str:
@@ -491,18 +641,32 @@ def _duplicate_path(path: Path) -> Path:
 
 
 def _iter_project_files(root: Path) -> list[Path]:
+    """Return the files of the project that the search reads, sorted by path.
+
+    Links to directories are entered after all other directories, and no
+    directory is entered twice: a file is found under its own name, and under
+    that of a link only when no other way leads to it. Links are taken in the
+    order of their paths, as in the tree, so both name such a file alike.
+    """
     pending = [root]
+    links: list[Path] = []
+    entered: set[str] = set()
     files: list[Path] = []
-    while pending:
+    while pending or links:
+        if not pending:
+            links.sort(key=str)
+            pending.append(links.pop(0))
         current = pending.pop()
+        if not _enter_once(current, root, entered):
+            continue
         try:
-            entries = [p for p in current.iterdir() if not _skip_project_path(p)]
+            entries = [p for p in current.iterdir() if _shown_in_project(p, root)]
         except OSError:
             continue
         entries.sort(key=lambda p: (not p.is_dir(), p.name.lower()), reverse=True)
         for entry in entries:
             if entry.is_dir():
-                pending.append(entry)
+                (links if _may_be_link(entry) else pending).append(entry)
             elif entry.is_file():
                 files.append(entry)
     return sorted(files, key=lambda p: p.relative_to(root).as_posix())
@@ -511,11 +675,11 @@ def _iter_project_files(root: Path) -> list[Path]:
 def load_snippets(cwd: str) -> dict[str, Any]:
     """Load built-in snippets plus project-custom snippets."""
 
-    custom_path = _snippets_path(cwd)
+    custom_path = Path(cwd).resolve() / _SNIPPETS_NAME
     custom: list[dict[str, str]] = []
     if custom_path.exists():
         try:
-            raw = json.loads(custom_path.read_text(encoding="utf-8"))
+            raw = json.loads(_snippets_path(cwd).read_text(encoding="utf-8"))
             if isinstance(raw, list):
                 custom = [_normalize_snippet(item, custom=True) for item in raw]
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
@@ -528,7 +692,11 @@ def load_snippets(cwd: str) -> dict[str, Any]:
 
 
 def save_custom_snippets(cwd: str, snippets: list[dict[str, Any]]) -> dict[str, Any]:
-    """Persist project-custom snippets under .cobra4/idle_snippets.json."""
+    """Write the custom snippets to `cobra4.snippets.json` in the project.
+
+    Raises PermissionError when a link leads that file out of the project, and
+    ValueError for a snippet without code. Both leave the file as it was.
+    """
 
     custom = [_normalize_snippet(item, custom=True) for item in snippets]
     target = _snippets_path(cwd)
@@ -717,15 +885,6 @@ def build_symbols(module: N.Module) -> list[dict[str, Any]]:
                     "detail": f"workflow {stmt.name}",
                 }
             )
-        elif isinstance(stmt, N.ResourceDecl):
-            symbols.append(
-                {
-                    "name": stmt.name,
-                    "kind": "resource",
-                    "line": line,
-                    "detail": stmt.adapter_path,
-                }
-            )
     return symbols
 
 
@@ -860,14 +1019,6 @@ class _GraphBuilder:
             node = self.add_node(None, label, "http", detail, line)
             self.add_edge(parent, node, "serves")
             return
-        if isinstance(stmt, N.Deploy):
-            node = self.add_node(
-                None, fmt_expr(stmt.target), "deploy", fmt_expr(stmt.handler), line
-            )
-            self.add_edge(parent, node, "deploys")
-            for inner in stmt.body:
-                self.visit_stmt(inner, parent=node)
-            return
         if isinstance(stmt, N.WorkflowDecl):
             node = self.add_node(
                 f"workflow:{stmt.name}", stmt.name, "workflow", "workflow", line
@@ -878,10 +1029,6 @@ class _GraphBuilder:
                     None, task.var, "task", fmt_expr(task.call), line
                 )
                 self.add_edge(node, t_node, "task")
-            return
-        if isinstance(stmt, N.ResourceDecl):
-            node = self.add_node(None, stmt.name, "resource", stmt.adapter_path, line)
-            self.add_edge(parent, node, "declares")
             return
         if isinstance(stmt, N.If):
             node = self.add_node(None, "if", "flow", fmt_expr(stmt.cond), line)
@@ -978,12 +1125,8 @@ def _call_kind(name: str) -> str:
         return "log"
     if name in {"secret"}:
         return "secret"
-    if name in {"run", "fan_out", "inventory"}:
-        return "fleet"
-    if name in {"aws", "gcp", "azure", "k8s", "fly"} or name.startswith(
-        ("aws.", "gcp.", "azure.", "k8s.", "fly.")
-    ):
-        return "cloud"
+    if name in {"run"}:
+        return "process"
     return ""
 
 
@@ -1048,25 +1191,17 @@ def _completion_kind_name(kind: Any) -> str:
     return names.get(kind, "symbol")
 
 
-def _leading_lang_directives(source: str) -> list[str]:
-    directives: list[str] = []
-    for line in source.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or stripped.startswith("//"):
-            continue
-        if stripped.startswith("lang use "):
-            directives.append(stripped)
-            continue
-        break
-    return directives
-
-
 def _builtin_snippets() -> list[dict[str, Any]]:
     return [{**snippet, "custom": False} for snippet in DEFAULT_SNIPPETS]
 
 
+# The file in the project directory that holds the custom snippets.
+_SNIPPETS_NAME = "cobra4.snippets.json"
+
+
 def _snippets_path(cwd: str) -> Path:
-    return Path(cwd).resolve() / "cobra4.snippets.json"
+    """Return the snippets file; PermissionError if a link leads it outside."""
+    return _resolve_user_path(_SNIPPETS_NAME, cwd)
 
 
 def _normalize_snippet(item: dict[str, Any], *, custom: bool) -> dict[str, Any]:
@@ -1162,61 +1297,289 @@ def _diagnostics_text(diagnostics: list[IdleDiagnostic]) -> str:
     return "\n".join(d.message for d in diagnostics)
 
 
+# Request header and query parameter that carry the per-launch token.
+_TOKEN_HEADER = "X-C4-Studio-Token"
+_TOKEN_PARAM = "token"
+
+# Marks in the page returned by `_html()`, filled in when the page is served:
+# the token as a script literal, and as a URL query value.
+_TOKEN_SCRIPT_MARK = '"__C4_STUDIO_TOKEN__"'
+_TOKEN_URL_MARK = "__C4_STUDIO_TOKEN_URL__"
+
+# The page and its logo are loaded by address, without a chance to set a
+# header, so only these take the token from the query string.
+_LOGO_PATH = "/assets/logo-128.png"
+_TOKEN_IN_QUERY_PATHS = frozenset({"/", _LOGO_PATH})
+
+# Where the page keeps the token for a reload of the same tab.
+_TOKEN_STORAGE_KEY = "cobra4-studio-token"
+
+# Answer to a request for the page without a valid token. It is a constant,
+# with nothing from the request or the server. The script reopens the page
+# with the token this tab holds; when that token was just refused, it only
+# forgets it, so it cannot loop.
+_REOPEN_PAGE = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cobra4 Studio</title>
+</head>
+<body>
+<p>Open the link that Cobra4 Studio printed in the terminal.</p>
+<script>
+try {{
+  if (new URLSearchParams(location.search).has("{_TOKEN_PARAM}")) {{
+    sessionStorage.removeItem("{_TOKEN_STORAGE_KEY}");
+  }} else {{
+    const stored = sessionStorage.getItem("{_TOKEN_STORAGE_KEY}");
+    if (stored) location.replace("/?{_TOKEN_PARAM}=" + encodeURIComponent(stored));
+  }}
+}} catch (error) {{
+  // Storage is not available: the sentence above is all there is to do.
+}}
+</script>
+</body>
+</html>
+"""
+
+# Name of a source that the request does not name.
+_SCRATCH_NAME = "idle_scratch.c4"
+
+# Answers to an open and a save whose content is not text. They are fixed, so
+# they repeat nothing of the file or of the request.
+_FILE_NOT_TEXT = "file is not UTF-8 text"
+_SOURCE_NOT_TEXT = "source cannot be written as UTF-8 text"
+
+# How much of an unread request body is discarded after a refusal, and for
+# how many seconds, before the connection is closed.
+_DISCARD_LIMIT = 1024 * 1024
+_DISCARD_SECONDS = 1.0
+
+
 class _IdleHandler(BaseHTTPRequestHandler):
+    """Serve the Studio page and its JSON API.
+
+    Every request must pass `_gate` before a route sees it. Only GET and POST
+    have a handler; `send_error` answers 405 for any other method.
+    """
+
     server_version = "Cobra4IDLE/1.0"
+
+    # Set by `_gate` for the routes: the parsed request target, and for POST
+    # the JSON object from the body.
+    _target: ParseResult
+    _payload: dict[str, Any]
 
     @property
     def idle_server(self) -> "IdleServer":
         return self.server  # type: ignore[return-value]
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+        """Log in verbose mode only, without the token.
+
+        The whole query string is dropped, because a parameter name or value
+        can be percent-encoded in many ways that all mean the token.
+        """
         if self.idle_server.verbose:
-            super().log_message(fmt, *args)
+            text = (fmt % args).replace(self.idle_server.token, "[redacted]")
+            super().log_message("%s", re.sub(r"\?\S*", "?[redacted]", text))
+
+    def send_error(
+        self, code: int, message: str | None = None, explain: str | None = None
+    ) -> None:
+        """Answer an error as JSON that never repeats any part of the request.
+
+        The base class calls this for malformed requests, and with 501 for a
+        method that has no handler; Studio answers 405 for the latter.
+        """
+        if code == HTTPStatus.NOT_IMPLEMENTED:
+            code = HTTPStatus.METHOD_NOT_ALLOWED
+        self.log_error("code %d, message %s", code, message or "")
+        self._refuse(code, HTTPStatus(code).phrase.lower())
+
+    def _refuse(self, status: int, error: str) -> None:
+        """Send a refusal as JSON, then close the connection."""
+        self._send_json({"ok": False, "error": error}, status=status)
+        self._discard_input()
+
+    def _discard_input(self) -> None:
+        """Throw away what is left of a refused request and close."""
+        self.close_connection = True
+        # Closing a socket with unread input resets the connection, and the
+        # client may then lose the answer. Discard a bounded amount first.
+        deadline = time.monotonic() + _DISCARD_SECONDS
+        remaining = _DISCARD_LIMIT
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while remaining > 0 and (left := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(left)
+                chunk = self.rfile.read1(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            # The client is slow or already gone: nothing left to protect.
+            pass
+
+    def _gate(self) -> bool:
+        """Return True when the request may reach a route, else refuse it.
+
+        A refusal reveals nothing about the token: a missing and a wrong one
+        get the same answer. That is `forbidden`, except that the bare address
+        of the page gets a fixed help page. Host and Origin are checked first.
+        The body of a POST is looked at only after a valid token, so only then
+        can the status be 415 or 400, for a body that is not a JSON object.
+        """
+        if not self._source_allowed():
+            self._refuse(HTTPStatus.FORBIDDEN, "forbidden")
+            return False
+        if not self._token_matches():
+            if self.command == "GET" and self._target.path == "/":
+                # A reload, or an old link: help the user back to the page.
+                self._send_html(_REOPEN_PAGE, status=HTTPStatus.FORBIDDEN)
+                self._discard_input()
+            else:
+                self._refuse(HTTPStatus.FORBIDDEN, "forbidden")
+            return False
+        if self.command == "POST":
+            status = self._load_payload()
+            if status != HTTPStatus.OK:
+                self._refuse(status, "forbidden")
+                return False
+        return True
+
+    def _source_allowed(self) -> bool:
+        """Check Host and Origin, and parse the request target."""
+        # A request of this version has no headers, so it names no host.
+        if self.request_version == "HTTP/0.9":
+            return False
+        allowed = self.idle_server.allowed_hosts
+        # A header that appears more than once is ambiguous and never valid.
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1 or hosts[0].lower() not in allowed:
+            return False
+        origins = self.headers.get_all("Origin") or []
+        if origins and (
+            len(origins) != 1 or origins[0] not in {f"http://{h}" for h in allowed}
+        ):
+            return False
+        try:
+            self._target = urlparse(self.path)
+        except ValueError:
+            return False
+        return True
+
+    def _load_payload(self) -> HTTPStatus:
+        """Read the JSON object of a POST; OK, or the status of the refusal."""
+        types = self.headers.get_all("Content-Type") or []
+        if (
+            len(types) != 1
+            or types[0].partition(";")[0].strip().lower() != "application/json"
+        ):
+            return HTTPStatus.UNSUPPORTED_MEDIA_TYPE
+        payload = self._read_json_object()
+        if payload is None:
+            return HTTPStatus.BAD_REQUEST
+        self._payload = payload
+        return HTTPStatus.OK
+
+    def _token_matches(self) -> bool:
+        """Compare the token of the request with the server's.
+
+        It comes from the header. Only the page and the logo may give it in
+        the query string instead.
+        """
+        values = self.headers.get_all(_TOKEN_HEADER) or []
+        in_query = self.command == "GET" and self._target.path in _TOKEN_IN_QUERY_PATHS
+        if not values and in_query:
+            query = parse_qs(self._target.query, keep_blank_values=True)
+            values = query.get(_TOKEN_PARAM, [])
+        if len(values) != 1:
+            return False
+        # Bytes, because compare_digest raises on non-ASCII strings.
+        return secrets.compare_digest(
+            values[0].encode("utf-8", "replace"),
+            self.idle_server.token.encode("utf-8"),
+        )
+
+    def _read_json_object(self) -> dict[str, Any] | None:
+        """Read the request body; None when it is not one JSON object."""
+        lengths = self.headers.get_all("Content-Length") or []
+        # Only plain digits: int() would also take signs and underscores.
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]+", lengths[0]):
+            return None
+        try:
+            payload = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"))
+        except (ValueError, OverflowError, MemoryError, RecursionError):
+            return None
+        return payload if isinstance(payload, dict) else None
 
     def do_GET(self) -> None:  # noqa: N802
-        parsed = urlparse(self.path)
-        if parsed.path == "/":
-            self._send_html(_html())
+        """Serve the page, its logo and the read-only API routes."""
+        if not self._gate():
             return
-        if parsed.path == "/assets/logo-128.png":
+        parsed = self._target
+        if parsed.path == "/":
+            self._send_html(_page_with_token(self.idle_server.token))
+            return
+        if parsed.path == _LOGO_PATH:
             self._send_bytes(_logo_bytes(), "image/png")
             return
         if parsed.path == "/api/sample":
-            self._send_json({"source": SAMPLE_SOURCE, "path": "idle_scratch.c4"})
+            self._send_json({"source": SAMPLE_SOURCE, "path": _SCRATCH_NAME})
             return
+        # The remaining routes read files of the project, so each holds the
+        # server's lock while it does. The answer is sent afterwards, so that
+        # a client which takes it in slowly holds back no other request.
         if parsed.path == "/api/tree":
-            self._send_json(project_tree(self.idle_server.cwd))
+            with self.idle_server.project_lock:
+                tree = project_tree(self.idle_server.cwd)
+            self._send_json(tree)
             return
         if parsed.path == "/api/search":
             params = parse_qs(parsed.query)
             query = params.get("q", [""])[0]
-            self._send_json(search_project(self.idle_server.cwd, query))
+            with self.idle_server.project_lock:
+                found = search_project(self.idle_server.cwd, query)
+            self._send_json(found)
             return
         if parsed.path == "/api/snippets":
-            self._send_json(load_snippets(self.idle_server.cwd))
+            with self.idle_server.project_lock:
+                snippets = load_snippets(self.idle_server.cwd)
+            self._send_json(snippets)
             return
         if parsed.path == "/api/file":
             params = parse_qs(parsed.query)
             path = params.get("path", [""])[0]
-            self._handle_open(path)
+            with self.idle_server.project_lock:
+                answer, status = self._open_file(path)
+            self._send_json(answer, status=status)
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:  # noqa: N802
-        parsed = urlparse(self.path)
+        """Serve the API routes that take a JSON object."""
+        if not self._gate():
+            return
+        parsed = self._target
+        payload = self._payload
+        if parsed.path in {"/api/compile", "/api/run", "/api/format"}:
+            try:
+                source_path = self._source_path(payload)
+            except OSError as e:
+                self._send_file_error(e)
+                return
         if parsed.path == "/api/compile":
-            payload = self._read_json()
             result = inspect_source(
                 payload.get("source", ""),
-                source_path=payload.get("path") or "idle_scratch.c4",
+                source_path=source_path,
             )
             self._send_json(result.to_json())
             return
         if parsed.path == "/api/run":
-            payload = self._read_json()
             result = run_source(
                 payload.get("source", ""),
-                source_path=payload.get("path") or "idle_scratch.c4",
+                source_path=source_path,
                 argv=payload.get("argv") or [],
                 cwd=self.idle_server.cwd,
                 timeout=float(payload.get("timeout") or 10),
@@ -1224,7 +1587,6 @@ class _IdleHandler(BaseHTTPRequestHandler):
             self._send_json(result)
             return
         if parsed.path == "/api/complete":
-            payload = self._read_json()
             self._send_json(
                 complete_source(
                     payload.get("source", ""),
@@ -1234,7 +1596,6 @@ class _IdleHandler(BaseHTTPRequestHandler):
             )
             return
         if parsed.path == "/api/signature":
-            payload = self._read_json()
             self._send_json(
                 signature_source(
                     payload.get("source", ""),
@@ -1244,7 +1605,6 @@ class _IdleHandler(BaseHTTPRequestHandler):
             )
             return
         if parsed.path == "/api/hover":
-            payload = self._read_json()
             self._send_json(
                 hover_source(
                     payload.get("source", ""),
@@ -1254,37 +1614,41 @@ class _IdleHandler(BaseHTTPRequestHandler):
             )
             return
         if parsed.path == "/api/format":
-            payload = self._read_json()
             self._send_json(
                 format_source(
                     payload.get("source", ""),
-                    source_path=payload.get("path") or "idle_scratch.c4",
+                    source_path=source_path,
                 )
             )
             return
+        # Saving, the file actions and the snippets read or change files of
+        # the project, so each holds the server's lock from before its path is
+        # checked until its operation has ended, and sends its answer
+        # afterwards. No route that runs a program of the user holds it.
         if parsed.path == "/api/save":
-            payload = self._read_json()
-            self._handle_save(payload)
+            with self.idle_server.project_lock:
+                answer, status = self._save_file(payload)
+            self._send_json(answer, status=status)
             return
         if parsed.path == "/api/file-action":
-            payload = self._read_json()
-            result = file_action(self.idle_server.cwd, payload)
+            with self.idle_server.project_lock:
+                result = file_action(self.idle_server.cwd, payload)
             self._send_json(result, status=200 if result.get("ok") else 400)
             return
         if parsed.path == "/api/snippets":
-            payload = self._read_json()
             try:
-                self._send_json(
-                    save_custom_snippets(
+                with self.idle_server.project_lock:
+                    saved = save_custom_snippets(
                         self.idle_server.cwd,
                         list(payload.get("snippets") or []),
                     )
-                )
-            except (OSError, ValueError, TypeError) as e:
+                self._send_json(saved)
+            except OSError as e:
+                self._send_file_error(e)
+            except (ValueError, TypeError) as e:
                 self._send_json({"ok": False, "error": str(e)}, status=400)
             return
         if parsed.path == "/api/terminal":
-            payload = self._read_json()
             self._send_json(
                 run_terminal_command(
                     payload.get("command", ""),
@@ -1295,50 +1659,137 @@ class _IdleHandler(BaseHTTPRequestHandler):
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
-    def _read_json(self) -> dict[str, Any]:
-        length = int(self.headers.get("content-length", "0") or "0")
-        raw = self.rfile.read(length).decode("utf-8") if length else "{}"
-        return json.loads(raw or "{}")
+    def _source_path(self, payload: dict[str, Any]) -> str:
+        """Return the project-relative path that labels the source of a request.
 
-    def _handle_open(self, path: str) -> None:
+        The file is not opened, but its name appears in messages and names the
+        temporary file of a run. An empty path means the scratch file. Raises
+        PermissionError for a path outside the project and for its root.
+        """
+        root = Path(self.idle_server.cwd).resolve()
+        target = _resolve_user_path(
+            _path_or(payload.get("path"), _SCRATCH_NAME), str(root)
+        )
+        if target == root:
+            raise PermissionError("path is the project directory")
+        return _project_rel(target, root)
+
+    def _file_error(self, error: OSError) -> tuple[dict[str, Any], int]:
+        """Return the answer to a file operation that failed or was refused."""
+        return {"ok": False, "error": _os_error_text(error)}, 400
+
+    def _send_file_error(self, error: OSError) -> None:
+        """Answer a file operation that failed or was refused."""
+        answer, status = self._file_error(error)
+        self._send_json(answer, status=status)
+
+    def _open_file(self, path: str) -> tuple[dict[str, Any], int]:
+        """Read the text of a project file; return the answer and its status.
+
+        Sends nothing: the caller holds the lock for file requests meanwhile.
+        """
         try:
             target = _resolve_user_path(path, self.idle_server.cwd)
             source = target.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return {"ok": False, "error": _FILE_NOT_TEXT}, 400
         except OSError as e:
-            self._send_json({"ok": False, "error": str(e)}, status=400)
-            return
-        self._send_json({"ok": True, "source": source, "path": str(target)})
+            return self._file_error(e)
+        return {"ok": True, "source": source, "path": str(target)}, 200
 
-    def _handle_save(self, payload: dict[str, Any]) -> None:
-        path = payload.get("path") or "idle_scratch.c4"
+    def _save_file(self, payload: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        """Write the source of a request to a project file.
+
+        An empty path means the scratch file. A source that is not text, or
+        that UTF-8 cannot represent, is refused and changes nothing. Returns the answer and its
+        status, and sends nothing: the caller holds the lock for file requests
+        meanwhile.
+        """
+        path = _path_or(payload.get("path"), _SCRATCH_NAME)
         source = payload.get("source", "")
         try:
             target = _resolve_user_path(path, self.idle_server.cwd)
+            # Opening a file for writing empties it, so whether the source can
+            # be written is settled before anything on disk is touched.
+            if not isinstance(source, str) or not _is_utf8_text(source):
+                return {"ok": False, "error": _SOURCE_NOT_TEXT}, 400
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source, encoding="utf-8")
         except OSError as e:
-            self._send_json({"ok": False, "error": str(e)}, status=400)
-            return
-        self._send_json({"ok": True, "path": str(target)})
+            return self._file_error(e)
+        return {"ok": True, "path": str(target)}, 200
 
-    def _send_html(self, text: str) -> None:
-        self._send_bytes(text.encode("utf-8"), "text/html; charset=utf-8")
+    def _send_html(self, text: str, *, status: int = 200) -> None:
+        """Send an HTML page."""
+        self._send_bytes(
+            text.encode("utf-8"), "text/html; charset=utf-8", status=status
+        )
 
     def _send_json(self, payload: dict[str, Any], *, status: int = 200) -> None:
+        """Send the answer of an API route, or a refusal, as JSON."""
         self.send_response(status)
         self.send_header("content-type", "application/json; charset=utf-8")
+        if status == HTTPStatus.METHOD_NOT_ALLOWED:
+            self.send_header("allow", "GET, POST")
         self.end_headers()
-        self.wfile.write(json.dumps(payload).encode("utf-8"))
+        # A HEAD answer has headers only.
+        if self.command != "HEAD":
+            self.wfile.write(json.dumps(payload).encode("utf-8"))
 
-    def _send_bytes(self, payload: bytes, content_type: str) -> None:
-        self.send_response(200)
+    def _send_bytes(
+        self, payload: bytes, content_type: str, *, status: int = 200
+    ) -> None:
+        """Send a page or the logo, whose URLs can carry the token.
+
+        The headers keep those URLs out of caches and referrers, and the page
+        out of frames on other sites.
+        """
+        self.send_response(status)
+        self.send_header("cache-control", "no-store")
+        self.send_header("referrer-policy", "no-referrer")
+        self.send_header("x-content-type-options", "nosniff")
+        self.send_header("x-frame-options", "DENY")
         self.send_header("content-type", content_type)
         self.send_header("content-length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
 
 
+def _resolve_host(host: str) -> str:
+    """Return the IPv4 address that `host` means.
+
+    Raises OSError for an unknown name and for a wildcard, which means every
+    address and so names none to check requests against.
+    """
+    try:
+        address = ipaddress.ip_address(host)
+        wildcard = address.is_unspecified
+        literal = address.version == 4
+    except ValueError:
+        wildcard, literal = not host, False
+    if not wildcard and not literal:
+        host = socket.gethostbyname(host)
+        # Some systems resolve a name such as `0` to the wildcard.
+        wildcard = ipaddress.ip_address(host).is_unspecified
+    if wildcard:
+        raise OSError("give the concrete address of this machine")
+    return host
+
+
 class IdleServer(ThreadingHTTPServer):
+    """HTTP server for one Studio launch.
+
+    `token` is the secret every request must carry. `allowed_hosts` holds the
+    lower-case `Host` values a browser may send for this server.
+    `project_lock` is held by a request while it reads or changes files of
+    the project, so that such requests are handled one at a time.
+    """
+
+    # A port belongs to one server at a time. On Windows, address reuse would
+    # let a second process bind a port that is already in use.
+    allow_reuse_address = os.name != "nt"
+    allow_reuse_port = False
+
     def __init__(
         self,
         server_address: tuple[str, int],
@@ -1346,10 +1797,48 @@ class IdleServer(ThreadingHTTPServer):
         *,
         cwd: str,
         verbose: bool = False,
+        token: str | None = None,
     ) -> None:
+        """Bind the server; a `token` is generated when none is given."""
+        if token is None:
+            token = secrets.token_urlsafe(32)
+        # Checked before the socket is bound, so that nothing is left open.
+        if not isinstance(token, str) or not token:
+            raise ValueError("token must be a non-empty string")
         super().__init__(server_address, handler_cls)
         self.cwd = cwd
         self.verbose = verbose
+        self.token = token
+        self.allowed_hosts = self._host_values()
+        # Every request runs in a thread of its own. Those that read or change
+        # files of the project hold this lock from before their path is
+        # checked until their operation has ended: between the check of a path
+        # and the operation on it, no other request of Studio changes the
+        # project. It does not hold back another program, nor a program that
+        # the user runs from Studio, which may change the project at any time.
+        # One lock per server, and re-entrant, so that an operation which
+        # holds it can call another one that takes it.
+        self.project_lock = threading.RLock()
+
+    def server_bind(self) -> None:
+        """Bind to one concrete address; raise OSError for a wildcard."""
+        host, port = self.server_address[:2]
+        self.server_address = (_resolve_host(host), port)
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def _host_values(self) -> frozenset[str]:
+        """Return the `Host` values that name the address really bound."""
+        address, port = self.server_address[:2]
+        names = {address}
+        if address == "127.0.0.1":
+            names.add("localhost")
+        values = {f"{name}:{port}" for name in names}
+        if port == 80:
+            # Browsers leave out the default port of the scheme.
+            values |= names
+        return frozenset(values)
 
 
 def serve(
@@ -1359,27 +1848,102 @@ def serve(
     open_browser: bool = True,
     cwd: str | None = None,
     verbose: bool = False,
+    allow_remote: bool = False,
 ) -> int:
-    server = IdleServer(
-        (host, port),
-        _IdleHandler,
-        cwd=str(Path(cwd or os.getcwd()).resolve()),
-        verbose=verbose,
-    )
-    actual_port = server.server_address[1]
-    url = f"http://{host}:{actual_port}/"
-    print(f"Cobra4 Studio running at {url}")
-    print("Press Ctrl-C to stop.")
-    if open_browser:
-        threading.Timer(0.2, lambda: webbrowser.open(url)).start()
+    """Run Studio until Ctrl-C and return the exit code.
+
+    A `host` that other machines can reach is refused with exit code 2 unless
+    `allow_remote` is true. A wildcard, which names no address to check
+    requests against, and an address that cannot be bound always are.
+    """
     try:
+        # Resolved once: the decision, the bind and the link share the result.
+        address = _resolve_host(host)
+        remote = not ipaddress.ip_address(address).is_loopback
+        if remote and not allow_remote:
+            print(
+                f"error: {address} is not a loopback address; "
+                "pass --allow-remote to use it anyway",
+                file=sys.stderr,
+            )
+            return 2
+        server = IdleServer(
+            (address, port),
+            _IdleHandler,
+            cwd=str(Path(cwd or os.getcwd()).resolve()),
+            verbose=verbose,
+        )
+    except (OSError, OverflowError, UnicodeError) as e:
+        # Unknown or foreign address, port in use or out of range, bad name.
+        reason = " ".join(str(e).split())
+        print(
+            f"error: cannot listen on {host!r} port {port}: {reason}", file=sys.stderr
+        )
+        return 2
+    if remote:
+        print(
+            f"warning: Studio listens on {address}: anyone who can reach this "
+            "address and learns the link controls this account",
+            file=sys.stderr,
+        )
+    # From the server, not from `host`: a name can also mean an address that
+    # another program listens on.
+    bound_address, bound_port = server.server_address[:2]
+    url = f"http://{bound_address}:{bound_port}/?{_TOKEN_PARAM}={server.token}"
+    page_dir: str | None = None
+    opener: threading.Timer | None = None
+    try:
+        print(f"Cobra4 Studio running at {url}")
+        print("Press Ctrl-C to stop.")
+        if open_browser:
+            # The address given to a browser is visible to other users in the
+            # process list, so it names a private file that holds the link.
+            try:
+                # Absolute, because Python 3.11 can return a relative path, and
+                # only an absolute one has a file address.
+                page_dir = os.path.abspath(tempfile.mkdtemp(prefix="cobra4-studio-"))
+                page = _write_link_page(Path(page_dir), url)
+            except OSError as e:
+                print(f"warning: cannot open the browser: {e}", file=sys.stderr)
+            else:
+                opener = threading.Timer(0.2, webbrowser.open, [page.as_uri()])
+                opener.start()
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nstopped")
         return 0
     finally:
+        if opener is not None:
+            opener.cancel()
+        if page_dir is not None:
+            shutil.rmtree(page_dir, ignore_errors=True)
         server.server_close()
     return 0
+
+
+def _write_link_page(directory: Path, url: str) -> Path:
+    """Create a page in `directory` that leads to `url`; return its path.
+
+    Only the owner can read the file. An existing file is an error.
+    """
+    path = directory / "studio.html"
+    attribute = html.escape(url, quote=True)
+    text = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0; url={attribute}">
+<title>Cobra4 Studio</title>
+<script>location.replace({_script_literal(url)});</script>
+</head>
+<body><p><a href="{attribute}">Open Cobra4 Studio</a></p></body>
+</html>
+"""
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        file.write(text)
+    return path
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1388,20 +1952,192 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="Allow a --host that other machines can reach",
+    )
     args = parser.parse_args(argv)
     return serve(
         host=args.host,
         port=args.port,
         open_browser=not args.no_browser,
         verbose=args.verbose,
+        allow_remote=args.allow_remote,
     )
 
 
-def _resolve_user_path(path: str, cwd: str) -> Path:
-    candidate = Path(path).expanduser()
-    if not candidate.is_absolute():
-        candidate = Path(cwd) / candidate
-    return candidate.resolve()
+def _resolve_user_path(path: Any, cwd: str) -> Path:
+    """Return the resolved form of a path that a request names.
+
+    Every path of a request goes through here. Whitespace around it is ignored.
+    A relative path starts at the project directory `cwd`; `~` is an ordinary
+    name. Raises PermissionError,
+    with a fixed text, for anything but a clearly spelled path that leads to
+    the project directory or into it. Use the returned path, not the given one.
+    """
+    root = Path(cwd).resolve()
+    path = path.strip() if isinstance(path, str) else ""
+    if not _is_plain_path(path, root):
+        raise PermissionError(_OUTSIDE_PROJECT)
+    return _confine(root / path, root)
+
+
+def _is_utf8_text(text: str) -> bool:
+    """Tell whether UTF-8 can represent `text`; it has no form for a surrogate."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _path_or(path: Any, default: str) -> Any:
+    """Return the path of a request, or `default` when it is left empty."""
+    empty = not path or (isinstance(path, str) and not path.strip())
+    return default if empty else path
+
+
+_OUTSIDE_PROJECT = "path is outside the project"
+
+
+# How often a path is resolved again while its result still contains a link.
+_RESOLVE_LIMIT = 40
+
+
+def _confine(path: Path, root: Path) -> Path:
+    """Return where an absolute path leads, with no link left below `root`.
+
+    A path is accepted only as the resolved directory `root` followed by plain
+    names, each of which is missing or an entry that is not a link; anything
+    else raises PermissionError. Resolution only proposes a path: how far it
+    goes, and which names it leaves in the result, depends on the system and
+    on the Python version. So the result is examined here, resolved again as
+    long as it contains a link, and returned as built from the checked names.
+    """
+    try:
+        for _ in range(_RESOLVE_LIMIT):
+            path = path.resolve()
+            # Compared exactly, unlike Path.is_relative_to: a Windows directory
+            # can hold names that differ in case only, and resolving restores
+            # the case.
+            if path.parts[: len(root.parts)] != root.parts:
+                break
+            names = path.parts[len(root.parts) :]
+            if not all(map(_is_plain_name, names)):
+                break
+            steps = _steps_below(root, names)
+            path = steps[-1]
+            if not _has_link(steps[1:]):
+                return path
+    except (OSError, RuntimeError, ValueError):
+        pass
+    raise PermissionError(_OUTSIDE_PROJECT)
+
+
+def _steps_below(root: Path, names: Iterable[str]) -> list[Path]:
+    """Return `root` and the path after each further name, the whole path last.
+
+    Raises PermissionError when a join gives anything but the child with that
+    very name, so that the paths examined are the prefixes of the one returned.
+    """
+    steps = [root]
+    for name in names:
+        child = steps[-1] / name
+        if child.parts != (*steps[-1].parts, name):
+            raise PermissionError(_OUTSIDE_PROJECT)
+        steps.append(child)
+    return steps
+
+
+def _has_link(steps: list[Path]) -> bool:
+    """Tell whether one of `steps`, each the child of the one before, is a link.
+
+    Raises OSError for a step that cannot be examined.
+    """
+    for step in steps:
+        try:
+            # The steps before are known not to be links, so this examines the
+            # entry with this name in this very directory.
+            if _is_link(step):
+                return True
+        except (FileNotFoundError, NotADirectoryError):
+            # Nothing can exist below a missing entry or below a file.
+            return False
+    return False
+
+
+def _is_plain_path(path: str, root: Path) -> bool:
+    """Tell whether the spelling of `path` is safe to look up under `root`.
+
+    Refused before any file access: spellings that Windows reads as another
+    file than the one they show, and network paths, whose mere lookup contacts
+    a server. The rules are the same on every system where they can be, so that
+    a project behaves alike on all of them.
+    """
+    windows = os.name == "nt"
+    base = root.as_posix().rstrip("/")
+    spelled = path.replace("\\", "/") if windows else path
+    head, tail = spelled[: len(base)], spelled[len(base) :]
+    same = head.casefold() == base.casefold() if windows else head == base
+    if not (path and same and tail[:1] in {"", "/"}):
+        # Not under the project directory as written, whose own name is not
+        # judged: only a relative path or one with a plain drive may go on.
+        tail = spelled
+        if re.match(r"[A-Za-z]:", spelled):
+            if not windows or spelled[2:3] != "/":
+                return False
+            tail = spelled[2:]
+        if not path or spelled.startswith("//"):
+            return False
+    # Resolution removes empty parts and dots, and its result is checked again.
+    return all(
+        _is_plain_name(part) for part in tail.split("/") if part not in {"", ".", ".."}
+    )
+
+
+def _is_plain_name(name: str) -> bool:
+    """Tell whether `name` can only mean the entry with that name in a directory.
+
+    The one rule for names, both in a request and in a resolved path.
+    """
+    # Windows drops dots and spaces at the end of a name. This also refuses
+    # the steps `.` and `..`.
+    if not name or name.endswith((".", " ")):
+        return False
+    # Separators, and on Windows the colon, which names a drive or a stream.
+    # Elsewhere a backslash is part of a name, but it is a separator in a
+    # project shared with Windows.
+    windows = os.name == "nt"
+    if any(char in name for char in ("/\\:" if windows else "/\\")):
+        return False
+    if any(unicodedata.category(char) == "Cc" for char in name):
+        return False
+    return not (windows and _is_device_name(name))
+
+
+def _is_device_name(name: str) -> bool:
+    """Tell whether Windows reserves `name`, with any extension, for a device.
+
+    Which of them it really opens as a device, and in which directories,
+    depends on its version, so the name alone decides.
+    """
+    stem = name.partition(".")[0].rstrip(" ")
+    return bool(
+        re.fullmatch(
+            r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[1-9\u00b9\u00b2\u00b3]",
+            stem,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _os_error_text(error: OSError) -> str:
+    """Describe a failed file operation without the path it was tried on."""
+    if isinstance(error, shutil.Error):
+        # Its text lists every file of the copy.
+        return "some files could not be copied"
+    return error.strerror or str(error)
 
 
 @lru_cache(maxsize=1)
@@ -1427,7 +2163,29 @@ def _logo_bytes() -> bytes:
         )
 
 
+def _script_literal(value: str) -> str:
+    """Return `value` as a string literal for use inside a script element."""
+    # A JSON string is a valid script literal; escaping these characters too
+    # keeps it from closing the script element or opening a comment.
+    literal = json.dumps(value)
+    for char in "<>&":
+        literal = literal.replace(char, f"\\u{ord(char):04x}")
+    return literal
+
+
+def _page_with_token(token: str) -> str:
+    """Return the Studio page with `token` in its script and its logo URL."""
+    values = {
+        _TOKEN_SCRIPT_MARK: _script_literal(token),
+        _TOKEN_URL_MARK: quote(token, safe=""),
+    }
+    # One pass, so that a mark inside the token itself is never replaced.
+    pattern = "|".join(re.escape(mark) for mark in values)
+    return re.sub(pattern, lambda match: values[match.group()], _html())
+
+
 def _html() -> str:
+    """Return the Studio page, with marks where the token belongs."""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -2262,9 +3020,8 @@ svg.graph {{ display: block; width: 100%; height: 100%; min-height: 420px; }}
 .kind-log rect {{ fill: #f6ecf4; stroke: #bf83b5; }}
 .kind-flow rect {{ fill: #f2f5f6; stroke: #9fb0b8; }}
 .kind-schedule rect, .kind-event rect {{ fill: #fff8e1; stroke: #c5a549; }}
-.kind-resource rect, .kind-deploy rect, .kind-cloud rect {{ fill: #e9f6f1; stroke: #5aa382; }}
 .kind-secret rect, .kind-effect rect {{ fill: #fdecec; stroke: #ce7777; }}
-.kind-fleet rect, .kind-task rect, .kind-workflow rect {{ fill: #edf4ff; stroke: #7fa7d6; }}
+.kind-process rect, .kind-task rect, .kind-workflow rect {{ fill: #edf4ff; stroke: #7fa7d6; }}
 .kind-import rect, .kind-class rect, .kind-value rect {{ fill: #f7f8fb; stroke: #c2cdd3; }}
 .status {{
   color: var(--muted);
@@ -2493,7 +3250,7 @@ svg.graph {{ display: block; width: 100%; height: 100%; min-height: 420px; }}
 <div class="app">
   <header class="bar">
     <div class="brand">
-      <img src="/assets/logo-128.png" alt="cobra4 logo">
+      <img src="{_LOGO_PATH}?{_TOKEN_PARAM}={_TOKEN_URL_MARK}" alt="cobra4 logo">
       <div><strong>Cobra4 Studio</strong><span>v{__version__}</span></div>
     </div>
     <div class="pathbar">
@@ -2692,6 +3449,15 @@ svg.graph {{ display: block; width: 100%; height: 100%; min-height: 420px; }}
   </section>
 </div>
 <script>
+const STUDIO_TOKEN = {_TOKEN_SCRIPT_MARK};
+// Keep the token out of the address bar and the browser history.
+history.replaceState(null, "", location.pathname);
+// A reload then has no token in its address, so this tab remembers it.
+try {{
+  sessionStorage.setItem("{_TOKEN_STORAGE_KEY}", STUDIO_TOKEN);
+}} catch (error) {{
+  // Storage is not available: a reload needs the printed link again.
+}}
 const source = document.getElementById("source");
 const sourceHighlight = document.getElementById("sourceHighlight");
 const pathInput = document.getElementById("path");
@@ -2762,8 +3528,16 @@ let studioSettings = {{
   autoSave: false
 }};
 
+// Every request to the server goes through here, so that it carries the token.
+function studioFetch(path, options = {{}}) {{
+  return fetch(path, {{
+    ...options,
+    headers: {{...options.headers, "X-C4-Studio-Token": STUDIO_TOKEN}}
+  }});
+}}
+
 async function api(path, payload) {{
-  const response = await fetch(path, {{
+  const response = await studioFetch(path, {{
     method: "POST",
     headers: {{"content-type": "application/json"}},
     body: JSON.stringify(payload)
@@ -2772,7 +3546,7 @@ async function api(path, payload) {{
 }}
 
 async function getJson(path) {{
-  const response = await fetch(path);
+  const response = await studioFetch(path);
   return response.json();
 }}
 
@@ -3496,7 +4270,7 @@ function highlightCobra4(line) {{
 }}
 
 function highlightCobra4Code(code) {{
-  const keywordPattern = /^(data|class|fn|return|if|elif|else|for|in|while|match|case|try|catch|finally|raise|every|seconds?|on|event|from|serve|deploy|to|resource|use|as|async|await|parallel|where|break|continue|pass)$/;
+  const keywordPattern = /^(data|class|fn|return|if|elif|else|for|in|while|match|case|try|catch|finally|raise|every|seconds?|on|event|from|serve|use|as|async|await|parallel|where|break|continue|pass)$/;
   const builtinPattern = /^(read|save|log|Ok|Err|Result|len|int|str|float|bool|list|dict)$/;
   const tokenPattern = /"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|\\b\\d+(?:\\.\\d+)?\\b|\\b[A-Za-z_][A-Za-z0-9_]*\\b/g;
   let out = "";
@@ -3842,7 +4616,7 @@ async function formatNow() {{
 }}
 
 async function openPath() {{
-  const response = await fetch("/api/file?path=" + encodeURIComponent(pathInput.value));
+  const response = await studioFetch("/api/file?path=" + encodeURIComponent(pathInput.value));
   const result = await response.json();
   if (!result.ok) {{
     output.textContent = result.error || "open failed";
@@ -3869,11 +4643,13 @@ async function savePath(options={{}}) {{
     path: pathInput.value,
     source: source.value
   }});
-  if (!options.silent) {{
+  // An automatic save reports only a failure, in the same place.
+  const report = !options.silent || !result.ok;
+  if (report) {{
     output.textContent = result.ok ? `saved ${{result.path}}` : (result.error || "save failed");
   }}
   if (result.path) pathInput.value = result.path;
-  if (!options.silent) setTab("outputView");
+  if (report) setTab("outputView");
   loadProjectTree(true);
   return result;
 }}
@@ -4034,7 +4810,7 @@ document.addEventListener("keydown", event => {{
 }});
 document.getElementById("newBtn").addEventListener("click", newScratch);
 
-fetch("/api/sample").then(r => r.json()).then(sample => {{
+studioFetch("/api/sample").then(r => r.json()).then(sample => {{
   source.value = sample.source;
   pathInput.value = sample.path;
   renderSourceHighlight();

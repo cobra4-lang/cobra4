@@ -5,7 +5,7 @@ high-level cloud-native language transpiled to Python.
 
 ## Features
 
-- **Syntax highlighting** for `.c4` files (keywords, plugins, decorators,
+- **Syntax highlighting** for `.c4` files (keywords, `lang use`, decorators,
   operators, smart-dispatch builtins).
 - **Language server** powered by `c4 lsp`:
   - inline diagnostics from the parser, resolver, and type checker
@@ -14,7 +14,7 @@ high-level cloud-native language transpiled to Python.
   - autocomplete for keywords, builtins, and in-scope identifiers
   - canonical formatter (preserves `lang use` and plugin blocks)
 - **Snippets** for `fn`, `each ... in parallel`, `match`, `every`,
-  `serve`, `deploy aws.lambda` / `gcp.run` / `k8s`, and more.
+  `serve`, and more.
 - **Commands** wired to the cobra4 CLI:
   - `cobra4: Run File` (Ctrl/Cmd+F5)
   - `cobra4: Build to Python`
@@ -40,7 +40,7 @@ high-level cloud-native language transpiled to Python.
 
 - Optional extras enable richer features:
   ```bash
-  pip install cobra4[aws,data,ssh,yaml]
+  pip install cobra4[yaml,sql]
   ```
 
 ## Settings
@@ -69,10 +69,8 @@ high-level cloud-native language transpiled to Python.
 | `match`      | full match block |
 | `every`      | cron-style scheduler block |
 | `serve`      | HTTP handler + `serve ... on :port` |
-| `deploylambda` | `deploy ... to aws.lambda(...)` |
 | `useStd`     | `use cobra4.stdlib.<name>` |
 | `testfn`     | `fn test_*()` recognized by `c4 test` |
-| `fleet`      | inventory + parallel SSH |
 | `smart`      | `@smart fn ...` decorator |
 
 ## Troubleshooting

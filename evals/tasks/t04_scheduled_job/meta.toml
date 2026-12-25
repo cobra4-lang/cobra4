@@ -1,0 +1,6 @@
+# Exam task: two periodic jobs in one program that never ends.
+id = "t04_scheduled_job"
+title = "Scheduled readings of a sensor file"
+kind = "home"
+mode = "daemon"
+needs_port = false

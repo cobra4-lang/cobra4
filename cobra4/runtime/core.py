@@ -3,15 +3,15 @@
 These are deliberately tiny; bigger features live in dedicated modules
 (io, concurrency, observe).
 
-Includes stub registries for ``every``, ``on_event``, ``serve``, and
-``deploy`` — in M1 they record callbacks rather than running a daemon.
+Includes stub registries for ``every``, ``on_event`` and ``serve`` —
+in M1 they record callbacks rather than running a daemon.
 The ``c4 serve`` command (M4) will pick up the registries.
 """
 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 
 # ---------- ?. and ?? helpers ----------
@@ -113,7 +113,7 @@ def run_scheduled_for(duration: float, *, sleep_resolution: float = 0.05) -> Non
         time.sleep(sleep_resolution)
 
 
-# ---------- serve / deploy stubs ----------
+# ---------- serve stub ----------
 
 
 @dataclass
@@ -122,15 +122,7 @@ class _ServeEntry:
     port: int
 
 
-@dataclass
-class _DeployEntry:
-    handler: Callable[..., Any]
-    target: Any
-    body: Callable[[], Any] = field(default=lambda: None)
-
-
 _serve_registry: list[_ServeEntry] = []
-_deploy_registry: list[_DeployEntry] = []
 
 
 def serve_handler(handler: Callable[..., Any], port: int) -> _ServeEntry:
@@ -140,21 +132,8 @@ def serve_handler(handler: Callable[..., Any], port: int) -> _ServeEntry:
     return entry
 
 
-def deploy_handler(
-    handler: Callable[..., Any], target: Any, body: Callable[[], Any]
-) -> _DeployEntry:
-    """Stub: record a deployment intent. Real adapters in M3."""
-    entry = _DeployEntry(handler=handler, target=target, body=body)
-    _deploy_registry.append(entry)
-    return entry
-
-
 def serve_registry() -> list[_ServeEntry]:
     return list(_serve_registry)
-
-
-def deploy_registry() -> list[_DeployEntry]:
-    return list(_deploy_registry)
 
 
 # ---------- testing helpers ----------
@@ -165,4 +144,3 @@ def reset_registries() -> None:
     _schedule_registry.clear()
     _event_registry.clear()
     _serve_registry.clear()
-    _deploy_registry.clear()

@@ -421,13 +421,6 @@ class Serve(Stmt):
 
 
 @dataclass
-class Deploy(Stmt):
-    handler: Optional[Expr] = None
-    target: Optional[Expr] = None
-    body: list[Stmt] = field(default_factory=list)
-
-
-@dataclass
 class Sandbox(Stmt):
     """``sandbox [http, log] { body }`` — runtime capability mask.
 
@@ -443,8 +436,7 @@ class Sandbox(Stmt):
 
 @dataclass
 class Use(Stmt):
-    target: str = ""  # dotted name or string path
-    is_string: bool = False  # True if `use "path"`
+    target: str = ""  # dotted name
     alias: Optional[str] = None
 
 
@@ -540,20 +532,6 @@ class WorkflowDecl(Stmt):
 
     name: str = ""
     tasks: list[TaskAssign] = field(default_factory=list)
-
-
-@dataclass
-class ResourceDecl(Stmt):
-    """``resource NAME = adapter.path { field: expr ... }``.
-
-    Declarative infrastructure: not executed by ``c4 run`` (the call
-    just registers with the infra registry). Run with ``c4 infra
-    plan|apply|destroy``.
-    """
-
-    name: str = ""
-    adapter_path: str = ""  # dotted, e.g. "aws.s3" or "local.file"
-    fields: list[tuple[str, Expr]] = field(default_factory=list)
 
 
 @dataclass

@@ -1,0 +1,10 @@
+# forme di prova — città
+circle 1.5
+rect 3 4
+
+scale 2
+square 1.5
+triangle 3 4 5
+triangle 1 2 8
+scale -1
+hexagon 2

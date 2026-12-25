@@ -68,3 +68,7 @@ c4 test                   # discover and run tests/test_*.c4
 c4 serve hello.c4         # run as a daemon (every / on event / serve)
 c4 lsp                    # language server (used by IDE extensions)
 ```
+
+`c4 fmt` leaves a file that has a comment, such as the `hello.c4` above,
+and many files without one, unchanged and exits with status `1`; see
+[Formatting](../tooling/cli.md#formatting).

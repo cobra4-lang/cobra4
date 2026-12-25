@@ -1,58 +1,74 @@
-"""M3 tests: fleet, secrets, deploy."""
+"""M3 tests: local commands and secrets."""
 
 from __future__ import annotations
 
+import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
-import importlib
+from cobra4.runtime import process, secrets
 
-from cobra4.runtime import fleet, secrets
-
-deploy = importlib.import_module("cobra4.runtime.deploy")  # the module
-from cobra4.runtime.deploy import DeployTarget, aws, gcp
-
-# ---------- Fleet ----------
+# ---------- Commands ----------
 
 
-def test_fleet_inventory_loads_from_toml():
-    with tempfile.TemporaryDirectory() as d:
-        cfg = Path(d) / "cobra4.toml"
-        cfg.write_text(
-            '[hosts.web1]\naddr = "10.0.0.1"\nuser = "deploy"\n\n'
-            '[hosts.web2]\naddr = "10.0.0.2"\n\n'
-            '[groups]\nprod = ["web1", "web2"]\n',
-            encoding="utf-8",
-        )
-        old_cwd = os.getcwd()
-        os.chdir(d)
-        try:
-            fleet.reset_inventory_cache()
-            hosts = fleet.inventory("prod")
-            assert {h.name for h in hosts} == {"web1", "web2"}
-            assert hosts[0].user == "deploy" or hosts[1].user == "deploy"
-            # glob pattern
-            web = fleet.inventory("web*")
-            assert len(web) == 2
-            # all
-            all_hosts = fleet.inventory("all")
-            assert len(all_hosts) == 2
-        finally:
-            os.chdir(old_cwd)
-            fleet.reset_inventory_cache()
+def test_run_local(monkeypatch):
+    """`run` starts a program of this machine and returns its output and status."""
+    # The one program that is surely here is the running interpreter. It is
+    # found through PATH by its file name, because its folder may have a space.
+    folder, name = os.path.split(sys.executable)
+    search_path = os.environ.get("PATH", os.defpath)
+    monkeypatch.setenv("PATH", folder + os.pathsep + search_path)
+    result = process.run(f"{name} -c print(6*7)")
+    assert result.ok, result.stderr
+    assert result.returncode == 0
+    assert result.stdout.strip() == "42"
 
 
-def test_fleet_run_local():
-    h = fleet.Host(name="local", addr="localhost")
-    if os.name == "nt":
-        result = fleet.run("echo cobra4-test", host=h)
-    else:
-        result = fleet.run("echo cobra4-test", host=h)
-    assert result.ok
-    assert "cobra4-test" in result.stdout
+@pytest.mark.parametrize(
+    "argument",
+    [
+        "a b",
+        "it's",
+        "x' --flag",
+        "a & b",
+        'a"b',
+        "C:\\temp dir\\new\\",
+        "\\\\server\\share",
+        "",
+        "$HOME %PATH% *",
+    ],
+)
+def test_run_hands_each_element_of_a_list_to_the_program(tmp_path, argument):
+    """An element is one argument, exactly as written, whatever it contains."""
+    script = tmp_path / "show args.py"
+    script.write_text(
+        "import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8"
+    )
+    # The interpreter is named by its full path, which has backslashes on Windows.
+    result = process.run([sys.executable, str(script), "first", argument, "last"])
+    assert result.ok, result.stderr
+    assert json.loads(result.stdout) == ["first", argument, "last"]
+
+
+def test_run_with_a_list_takes_values_that_are_not_strings(tmp_path):
+    """A number or a path is given to the program as its text."""
+    script = tmp_path / "show.py"
+    script.write_text("import sys\nprint(sys.argv[1:])\n", encoding="utf-8")
+    result = process.run([sys.executable, script, 3])
+    assert result.ok, result.stderr
+    assert result.stdout.strip() == "['3']"
+
+
+def test_result_of_a_list_holds_the_command_as_text():
+    """The text is for people, so it shows where an argument starts and ends."""
+    result = process.run([sys.executable, "-c", "print(1)"])
+    assert result.stdout.strip() == "1"
+    assert isinstance(result.cmd, str)
+    assert result.cmd.endswith("-c 'print(1)'")
 
 
 # ---------- Secrets ----------
@@ -100,50 +116,3 @@ def test_secrets_custom_backend():
         assert secrets.secret("anything") == "test:anything"
     finally:
         secrets.reset_for_tests()
-
-
-# ---------- Deploy ----------
-
-
-def test_deploy_dry_run_default():
-    """Default mode logs the plan and does not call the adapter."""
-    os.environ.pop("COBRA4_DEPLOY_DRY_RUN", None)
-    handler = lambda req: {"ok": True}
-    target = (
-        aws.lambda_(region="us-east-1")
-        if hasattr(aws, "lambda_")
-        else aws.__getattr__("lambda")(region="us-east-1")
-    )
-    entry = deploy.deploy(handler, target)
-    assert entry is not None
-
-
-def test_deploy_target_builder():
-    t = aws.__getattr__("lambda")(region="eu-west-1", name="api")
-    assert isinstance(t, DeployTarget)
-    assert t.name == "aws.lambda"
-    assert t.args["region"] == "eu-west-1"
-
-
-def test_env_from_reads_dotenv():
-    with tempfile.TemporaryDirectory() as d:
-        env = Path(d, ".env")
-        env.write_text("FOO=bar\nBAZ=qux\n# comment\n\n", encoding="utf-8")
-        result = deploy.env_from(str(env))
-        assert result == {"FOO": "bar", "BAZ": "qux"}
-
-
-def test_register_custom_adapter():
-    called = []
-
-    def my_adapter(handler, target, args):
-        called.append(("called", handler, target.name, args))
-
-    deploy.register_adapter("test.local", my_adapter)
-    target = DeployTarget(name="test.local", args={"x": 1})
-    os.environ["COBRA4_DEPLOY_DRY_RUN"] = "0"
-    try:
-        deploy.deploy(lambda r: None, target)
-        assert called and called[0][0] == "called"
-    finally:
-        os.environ.pop("COBRA4_DEPLOY_DRY_RUN", None)

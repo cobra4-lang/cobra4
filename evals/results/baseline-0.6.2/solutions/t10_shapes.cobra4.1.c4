@@ -1,0 +1,122 @@
+# Shapes: read drawing commands from commands.txt, compute the area and
+# perimeter of each shape, and write a summary to shapes.json.
+
+use json
+use math
+use re
+use pathlib
+use fractions
+
+# Number of size arguments each command expects.
+ARITY = {"circle": 1, "rect": 2, "square": 1, "triangle": 3, "scale": 1}
+
+
+# Return the exact value of a word if it is a valid positive number
+# (digits, optionally a point and more digits), otherwise None.
+fn parse_number(word) {
+    if re.fullmatch(r"[0-9]+(\.[0-9]+)?", word) is None {
+        return None
+    }
+    value = fractions.Fraction(word)
+    if value <= 0 {
+        return None
+    }
+    return value
+}
+
+
+# A triangle is valid when each side is strictly shorter than the other two
+# together. Exact fractions avoid rounding errors on degenerate cases.
+fn is_triangle(a, b, c) = a < b + c and b < a + c and c < a + b
+
+
+# Return (area, perimeter) as floats for a shape with already scaled sizes.
+fn measure(kind, sizes) {
+    if kind == "circle" {
+        r = float(sizes[0])
+        return (math.pi * r * r, 2 * math.pi * r)
+    }
+    if kind == "rect" {
+        w = sizes[0]
+        h = sizes[1]
+        return (float(w * h), float(2 * (w + h)))
+    }
+    if kind == "square" {
+        side = sizes[0]
+        return (float(side * side), float(4 * side))
+    }
+    # Triangle: Heron's formula, kept exact until the square root.
+    a = sizes[0]
+    b = sizes[1]
+    c = sizes[2]
+    s = (a + b + c) / 2
+    squared = s * (s - a) * (s - b) * (s - c)
+    return (math.sqrt(float(squared)), float(a + b + c))
+}
+
+
+# Split a trimmed command line into (kind, values).
+# Returns None when the line is an error line.
+fn parse_command(command) {
+    # Only spaces separate words, so other whitespace stays inside a word.
+    words = each w in command.split(" ") where w != "" { w }
+    kind = words[0]
+    if kind not in ARITY or len(words) - 1 != ARITY[kind] {
+        return None
+    }
+    values = each w in words[1:] { parse_number(w) }
+    for v in values {
+        if v is None {
+            return None
+        }
+    }
+    if kind == "triangle" and not is_triangle(values[0], values[1], values[2]) {
+        return None
+    }
+    return (kind, values)
+}
+
+
+# Read raw bytes so the encoding is UTF-8 on every platform; a BOM is dropped.
+source = pathlib.Path("commands.txt").read_bytes().decode("utf-8-sig")
+
+shapes = []
+errors = []
+factor = fractions.Fraction(1)
+total_area = 0
+largest = None
+largest_area = 0
+number = 0
+
+for raw in source.split("\n") {
+    number += 1
+    # Remove the carriage return of CRLF files, then surrounding spaces.
+    command = raw.removesuffix("\r").strip(" ")
+    if command == "" or command.startswith("#") {
+        continue
+    }
+    parsed = parse_command(command)
+    if parsed is None {
+        errors.append({"line": number, "text": command})
+        continue
+    }
+    kind = parsed[0]
+    values = parsed[1]
+    if kind == "scale" {
+        factor = values[0]
+        continue
+    }
+    sizes = each v in values { v * factor }
+    result = measure(kind, sizes)
+    area = result[0]
+    shapes.append({"line": number, "kind": kind, "area": area, "perimeter": result[1]})
+    total_area += area
+    # Strictly greater keeps the first of several equally large shapes.
+    if largest is None or area > largest_area {
+        largest = "{kind} at line {number}"
+        largest_area = area
+    }
+}
+
+report = {"shapes": shapes, "errors": errors, "total_area": total_area, "largest": largest}
+pathlib.Path("shapes.json").write_text(json.dumps(report), encoding="utf-8")

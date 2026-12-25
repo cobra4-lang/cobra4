@@ -10,14 +10,28 @@ Style:
 - ``fn name(a, b) { ... }`` — block bodies use newlines
 
 Output is deterministic; running ``c4 fmt`` twice is a no-op.
+
+Tools call ``format_source_safely``: it refuses, instead of returning a
+text that differs from the source in more than spacing.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, fields
 from typing import Optional
 
+from lark.exceptions import LarkError
+
 from cobra4 import ast_nodes as N
+from cobra4.lexer import get_parser, tokenize
+from cobra4.parser import ParseError, parse
+from cobra4.plugins.api import LanguagePlugin
+from cobra4.plugins.loader import (
+    _LANG_USE_RE,
+    preprocess,
+    preserve_plugin_constructs,
+)
 
 
 @dataclass
@@ -52,6 +66,234 @@ def format_module(module: N.Module) -> str:
         _stmt(f, s)
         prev_kind = type(s)
     return f.text()
+
+
+# ---------- Safe entry point ----------
+
+
+class FormatRefused(Exception):
+    """The formatted text would not be the same program.
+
+    The message is the reason, as one sentence without a final period.
+    """
+
+
+@dataclass
+class _Program:
+    """What must survive formatting, read from one source text."""
+
+    module: N.Module  # read with placeholders; this is what gets formatted
+    compiled: N.Module  # what the compiler reads, plugin syntax expanded
+    directives: list[str]  # leading `lang use NAME` lines
+    constructs: list[tuple[str, str]]  # (placeholder, plugin construct)
+    text: str  # the source with placeholders and without directives
+    rewritten_by: Optional[str]  # plugin whose syntax did not survive in `text`
+
+
+def format_source_safely(source: str, *, source_path: str = "<fmt>") -> str:
+    """Format ``source``, or refuse when the result is not the same program.
+
+    ``format_module`` works from the syntax tree, which has no comments, no
+    redundant syntax and only the parsed value of a literal, so its output
+    can differ from what was written. The finished text is therefore read
+    again and compared with the input: only spacing may change.
+
+    Raises ``ParseError`` when ``source`` does not parse or asks for an
+    unknown language plugin, and ``FormatRefused`` when the result would lose
+    or change something.
+    """
+    before = _read_input(source, source_path)
+
+    try:
+        formatted = format_module(before.module)
+    except Exception:
+        # Whatever went wrong in there, no text came out that could be used.
+        raise FormatRefused("the formatter could not print this program") from None
+    # Undo the replacements last to first: a construct found later can hold
+    # the placeholder of an earlier one, and placeholder 1 is a prefix of
+    # placeholder 10.
+    for placeholder, construct in reversed(before.constructs):
+        formatted = formatted.replace(placeholder, construct)
+    if before.directives:
+        formatted = "\n".join(before.directives) + "\n\n" + formatted
+
+    try:
+        after = _read_program(formatted, source_path)
+    except Exception:
+        # A result that cannot be read back, for any reason, proves nothing.
+        raise FormatRefused("the result does not parse") from None
+    if before.rewritten_by is not None:
+        raise FormatRefused(
+            "the formatter cannot keep the syntax of the plugin "
+            f'"{before.rewritten_by}"'
+        )
+    if _has_directive(before.text):
+        raise FormatRefused(
+            'a "lang use" line below the first statement cannot be kept'
+        )
+    if (
+        not _same_tree(before.module, after.module)
+        or not _same_tree(before.compiled, after.compiled)
+        or before.directives != after.directives
+        or before.constructs != after.constructs
+    ):
+        raise FormatRefused("the result would compute something different")
+    if not _same_tokens(before.text, after.text):
+        raise FormatRefused("the result would change the code, not only its spacing")
+    comments, kept = _comments(before.text), _comments(after.text)
+    if comments != kept:
+        # The formatter never writes a comment, so a difference is a loss.
+        lost = len(comments) - len(kept)
+        raise FormatRefused(f"{lost} comment(s) would be lost")
+    return formatted
+
+
+def _read_input(source: str, source_path: str) -> _Program:
+    """Read the source to format, reporting unexpected failures as refusals.
+
+    A ``ParseError``, also the one for an unknown plugin, explains itself and
+    passes through.
+    """
+    unreadable = "the formatter could not read this program"
+    try:
+        return _read_program(source, source_path)
+    except ParseError:
+        raise
+    except Exception:
+        # For example a tree too deep for the interpreter, or a value that
+        # the grammar accepts and the transformer rejects.
+        raise FormatRefused(unreadable) from None
+
+
+def _read_program(source: str, source_path: str) -> _Program:
+    """Parse ``source`` with its plugin constructs replaced by placeholders.
+
+    Tokens and comments are later compared on the text with placeholders,
+    so a ``#`` inside a plugin construct is not taken for a comment.
+    """
+    directives, header, original_body = _split_header(source)
+    body, constructs, plugins = preserve_plugin_constructs(source, source_path)
+    # `body` starts at the first statement. Putting the header back keeps
+    # its comments in view and the line numbers of parse errors right.
+    text = header + body
+    return _Program(
+        module=parse(text, source_path=source_path),
+        compiled=parse(preprocess(source, source_path).source, source_path=source_path),
+        directives=directives,
+        constructs=constructs,
+        text=text,
+        rewritten_by=_rewriting_plugin(original_body, plugins),
+    )
+
+
+def _rewriting_plugin(body: str, plugins: list[LanguagePlugin]) -> Optional[str]:
+    """Return the first plugin that expands its syntax in ``body``, if any.
+
+    ``preserve_plugin_constructs`` runs the source rewriting of a plugin
+    that cannot preserve its constructs, and does not report it. The same
+    steps are repeated here to see whether that changed anything. When it
+    did not, the text with placeholders is still what the user wrote.
+    """
+    for plugin in plugins:
+        if plugin.preserve_for_format is not None:
+            body, _constructs = plugin.preserve_for_format(body)
+        elif plugin.transform_source(body) != body:
+            return plugin.name
+    return None
+
+
+def _split_header(source: str) -> tuple[list[str], str, str]:
+    """Return the leading ``lang use`` lines, the text above the body, the body.
+
+    Directives are blanked in the returned text, because the grammar does
+    not know them.
+    """
+    lines = source.splitlines(keepends=True)
+    # The loader decides where the body starts. With every directive turned
+    # into a comment it loads no plugin and returns the body untouched, so
+    # the lines it left out are the header.
+    plain = "".join("#\n" if _is_directive(line) else line for line in lines)
+    body, _constructs, _plugins = preserve_plugin_constructs(plain)
+    size = len(lines) - len(body.splitlines())
+
+    directives = [line.strip() for line in lines[:size] if _is_directive(line)]
+    header = ["\n" if _is_directive(line) else line for line in lines[:size]]
+    return directives, "".join(header), "".join(lines[size:])
+
+
+def _is_directive(line: str) -> bool:
+    """Tell whether the compiler takes ``line`` for a ``lang use`` line."""
+    return _LANG_USE_RE.match(line.rstrip("\n")) is not None
+
+
+def _has_directive(text: str) -> bool:
+    """Tell whether a ``lang use`` line is left below the header of ``text``.
+
+    ``text`` has its leading directives blanked and its plugin constructs
+    replaced. The compiler accepts such a line anywhere, but to the grammar
+    it is two statements, which the formatter writes on two lines.
+    """
+    return any(_is_directive(line) for line in text.splitlines(keepends=True))
+
+
+def _same_tokens(left: str, right: str) -> bool:
+    """Tell whether two texts have the same tokens, line breaks left out.
+
+    The lexer already leaves out blanks and comments. Line breaks can still
+    matter, to end a statement or a ``lang use`` line; comparing the trees
+    covers that. A text the lexer rejects counts as different, because
+    nothing can be shown about it.
+    """
+    try:
+        sides = [
+            [(t.type, str(t)) for t in tokenize(text) if t.type != "_NL"]
+            for text in (left, right)
+        ]
+    except LarkError:
+        return False
+    return sides[0] == sides[1]
+
+
+def _comments(text: str) -> list[str]:
+    """Return the comments of ``text``, a source that parses, in order.
+
+    The patterns come from the grammar's own terminals, so strings are
+    recognised exactly as the lexer does. Names are matched too: without
+    them the ``r`` that ends a name could be read as a raw string prefix.
+    """
+    patterns = {t.name: t.pattern.to_regexp() for t in get_parser().terminals}
+    scanner = re.compile(
+        f"{patterns['STRING']}|{patterns['NAME']}|(?P<comment>{patterns['COMMENT']})"
+    )
+    found = (m.group("comment") for m in scanner.finditer(text))
+    # A comment runs up to the line feed and so includes a carriage return.
+    return [c.rstrip("\r") for c in found if c is not None]
+
+
+def _same_tree(left: object, right: object) -> bool:
+    """Compare two syntax trees, ignoring source positions.
+
+    Uses an explicit stack, so a deeply nested program cannot exhaust the
+    interpreter's recursion limit here.
+    """
+    pending = [(left, right)]
+    while pending:
+        a, b = pending.pop()
+        if type(a) is not type(b):
+            return False
+        if isinstance(a, N.Node):
+            pending.extend(
+                (getattr(a, f.name), getattr(b, f.name))
+                for f in fields(a)
+                if f.name != "loc"
+            )
+        elif isinstance(a, (list, tuple)):
+            if len(a) != len(b):
+                return False
+            pending.extend(zip(a, b))
+        elif a != b:
+            return False
+    return True
 
 
 # ---------- Statements ----------
@@ -135,17 +377,8 @@ def _stmt(f: _F, s: N.Stmt) -> None:
             f.line("}")
     elif isinstance(s, N.Serve):
         f.line(f"serve {_expr(s.handler)} on :{s.port}")
-    elif isinstance(s, N.Deploy):
-        head = f"deploy {_expr(s.handler)} to {_expr(s.target)}"
-        if s.body:
-            f.line(head + " {")
-            _block(f, s.body)
-            f.line("}")
-        else:
-            f.line(head)
     elif isinstance(s, N.Use):
-        target = f'"{s.target}"' if s.is_string else s.target
-        f.line(f"use {target}" + (f" as {s.alias}" if s.alias else ""))
+        f.line(f"use {s.target}" + (f" as {s.alias}" if s.alias else ""))
     elif isinstance(s, N.FnDecl):
         _fn_decl(f, s)
     elif isinstance(s, N.ClassDecl):

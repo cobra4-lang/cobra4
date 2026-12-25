@@ -1,0 +1,25 @@
+order_id,customer,country,amount,status
+C2001,Zeno Riva,ES,300.00,paid
+C2002,Anne Roy,FR,450.25,paid
+C2003,Élodie Caron,ES,150.00,paid
+C2004,Marco Vitale,IT,250.00,paid
+C2005,Pilar Gil,ES,100.00,paid
+C2006,de Santis Rita,IT,100.00,paid
+C2007,Ugo Neri,IT,100.00,paid
+C2008,Hans Kurz,DE,140.05,paid
+C2009,Élodie Caron,ES,150.00,paid
+C2010,de Santis Rita,IT,75.00,paid
+C2011,Rina Poli,IT,50.00,paid
+C2012,Pilar Gil,ES,100.00,paid
+C2013,Ugo Neri,IT,50.00,paid
+C2014,Anne Roy,FR,450.25,paid
+C2015,de Santis Rita,IT,75.00,paid
+C2016,Ugo Neri,IT,50.00,paid
+C2017,Rina Poli,IT,50.00,paid
+C2018,Zeno Riva,ES,900.00,refunded
+C2019,Pilar Gil,ES,,paid
+C2020,Hans Kurz,DE,500.00,pending
+C2021,Marco Vitale,IT,,paid
+C2022,de Santis Rita,DE,190.10,paid
+C2023,Élodie Caron,DE,105.15,paid
+C2024,Élodie Caron,DE,84.95,paid

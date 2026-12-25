@@ -1,17 +1,17 @@
 """IO runtime: ``read`` and ``save`` as smart-dispatch functions.
 
 Format and source are inferred from URI scheme + extension. Handlers are
-registered at import time; libraries (or user cobra4 code) can register
-more by calling ``read.register(...)`` / ``save.register(...)``.
+registered at import time; libraries (or user cobra4 code) can teach ``read``
+more sources and formats with ``read.register(...)``.
 
-M1 supported sources:
+Supported targets:
 
-- ``./`` / ``file://`` — local filesystem
-- ``https://`` / ``http://`` — HTTP GET / PUT (PUT only as a courtesy stub)
+- local files, by path
+- ``http://`` / ``https://`` — ``read`` sends a GET, ``save`` sends a PUT
 
-M1 supported formats: csv, json, yaml/yml, jsonl, txt, md.
-Optional: parquet (requires ``cobra4[data]``).
-Optional: s3 (requires ``cobra4[aws]``).
+Supported local formats, by extension: csv, json, jsonl, txt, md and
+yaml/yml (requires ``cobra4[yaml]``). ``read`` returns any other local file
+as text; ``save`` rejects an extension it does not know.
 """
 
 from __future__ import annotations
@@ -124,55 +124,23 @@ def _read_http(target: str, **kwargs: Any) -> Any:
     return resp.text
 
 
-def _read_s3(target: str, **kwargs: Any) -> Any:
-    import boto3  # type: ignore
-
-    bucket, key = _parse_s3_uri(target)
-    s3 = boto3.client("s3")
-    obj = s3.get_object(Bucket=bucket, Key=key)
-    body = obj["Body"].read()
-    ext = (key.rsplit(".", 1)[-1] if "." in key else "").lower()
-    if ext == "csv":
-        return list(csv.DictReader(io.StringIO(body.decode("utf-8"))))
-    if ext == "jsonl":
-        return [
-            json.loads(line)
-            for line in body.decode("utf-8").splitlines()
-            if line.strip()
-        ]
-    if ext == "json":
-        return json.loads(body.decode("utf-8"))
-    if ext == "parquet":
-        try:
-            import pyarrow.parquet as pq  # type: ignore
-
-            return pq.read_table(io.BytesIO(body)).to_pylist()
-        except ImportError as e:  # pragma: no cover
-            raise RuntimeError("parquet support requires `cobra4[data]`") from e
-    return body.decode("utf-8")
-
-
-def _parse_s3_uri(uri: str) -> tuple[str, str]:
-    rest = uri[len("s3://") :]
-    bucket, _, key = rest.partition("/")
-    return bucket, key
-
-
-def _read_local_parquet(target: str, **_) -> list[dict]:
-    try:
-        import pyarrow.parquet as pq  # type: ignore
-    except ImportError as e:  # pragma: no cover
-        raise RuntimeError("parquet support requires `cobra4[data]`") from e
-    return pq.read_table(target).to_pylist()
-
-
 # ---------- save ----------
 
 
 def _save_default(value: Any, target: Any, **_) -> Any:
+    """Reject a target no handler accepts, listing the extensions that work."""
+    # Taken from the registered handlers, so the list cannot go out of date.
+    known = sorted(
+        {
+            f".{h.pred.ext}"
+            for h in _save_inner.handlers
+            if h.pred.scheme == "file" and h.pred.ext is not None
+        }
+    )
     raise ValueError(
         f"save: don't know how to save to {type(target).__name__} ({target!r}). "
-        f"Register a handler with save.register(scheme=..., ext=..., fn=...)."
+        f"The target must be a string: an http(s) URL or a local path with a "
+        f"known extension: {', '.join(known)}"
     )
 
 
@@ -215,25 +183,6 @@ def _save_local_jsonl(value: Any, target: str, **_) -> str:
 
 def _save_local_text(value: Any, target: str, **_) -> str:
     return _atomic_write_text(target, str(value))
-
-
-def _save_local_parquet(value: Any, target: str, **_) -> str:
-    try:
-        import pyarrow as pa  # type: ignore
-        import pyarrow.parquet as pq  # type: ignore
-    except ImportError as e:  # pragma: no cover
-        raise RuntimeError("parquet support requires `cobra4[data]`") from e
-    rows = list(value)
-    if rows and isinstance(rows[0], dict):
-        cols: dict[str, list[Any]] = {k: [] for k in rows[0].keys()}
-        for r in rows:
-            for k in cols:
-                cols[k].append(r.get(k))
-        table = pa.table(cols)
-    else:
-        table = pa.table({"value": list(rows)})
-    pq.write_table(table, target)
-    return target
 
 
 def _encode_for_ext(value: Any, ext: str) -> tuple[bytes, str]:
@@ -286,51 +235,6 @@ def _save_http(value: Any, target: str, **kwargs: Any) -> str:
     return target
 
 
-def _save_s3(value: Any, target: str, **_) -> str:
-    import boto3  # type: ignore
-
-    bucket, key = _parse_s3_uri(target)
-    ext = (key.rsplit(".", 1)[-1] if "." in key else "").lower()
-    if ext == "csv":
-        rows = list(value)
-        if rows and isinstance(rows[0], dict):
-            buf = io.StringIO()
-            writer = csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
-            writer.writeheader()
-            writer.writerows(rows)
-            data = buf.getvalue().encode("utf-8")
-        else:
-            buf = io.StringIO()
-            csv.writer(buf).writerows(rows)
-            data = buf.getvalue().encode("utf-8")
-    elif ext == "jsonl":
-        data = "\n".join(json.dumps(x) for x in value).encode("utf-8")
-    elif ext == "json":
-        data = json.dumps(value, indent=2).encode("utf-8")
-    elif ext == "parquet":
-        try:
-            import pyarrow as pa  # type: ignore
-            import pyarrow.parquet as pq  # type: ignore
-        except ImportError as e:  # pragma: no cover
-            raise RuntimeError("parquet support requires `cobra4[data]`") from e
-        rows = list(value)
-        if rows and isinstance(rows[0], dict):
-            cols: dict[str, list[Any]] = {k: [] for k in rows[0].keys()}
-            for r in rows:
-                for k in cols:
-                    cols[k].append(r.get(k))
-            table = pa.table(cols)
-        else:
-            table = pa.table({"value": list(rows)})
-        sink = io.BytesIO()
-        pq.write_table(table, sink)
-        data = sink.getvalue()
-    else:
-        data = str(value).encode("utf-8")
-    boto3.client("s3").put_object(Bucket=bucket, Key=key, Body=data)
-    return target
-
-
 # ---------- handler registration (boot) ----------
 
 
@@ -353,20 +257,11 @@ def _register_handlers() -> None:
         _read_local_text, type=str, scheme="file", ext="txt", name="local-txt"
     )
     read.register(_read_local_text, type=str, scheme="file", ext="md", name="local-md")
-    read.register(
-        _read_local_parquet,
-        type=str,
-        scheme="file",
-        ext="parquet",
-        name="local-parquet",
-    )
     # Generic fallback for any local file: read as UTF-8 text.
     read.register(_read_local_text, type=str, scheme="file", name="local-text-fallback")
     # read — http
     read.register(_read_http, type=str, scheme="http", name="http")
     read.register(_read_http, type=str, scheme="https", name="https")
-    # read — s3
-    read.register(_read_s3, type=str, scheme="s3", name="s3")
     # read — Path objects
     read.register(
         lambda p, **kw: read(str(p), **kw), type=Path, name="path-redirect", priority=1
@@ -394,12 +289,6 @@ def _register_handlers() -> None:
         _save_local_text, when=_target_is("file", "txt"), name="local-txt-save"
     )
     save.register(_save_local_text, when=_target_is("file", "md"), name="local-md-save")
-    save.register(
-        _save_local_parquet,
-        when=_target_is("file", "parquet"),
-        name="local-parquet-save",
-    )
-    save.register(_save_s3, when=_target_is_scheme("s3"), name="s3-save")
     save.register(_save_http, when=_target_is_scheme("http"), name="http-save")
     save.register(_save_http, when=_target_is_scheme("https"), name="https-save")
 
@@ -426,10 +315,15 @@ def _target_is_scheme(scheme: str):
     return pred
 
 
+def _save_unknown_target(target: Any, value: Any, **kwargs: Any) -> Any:
+    """Adapt :func:`_save_default` to the target-first order used below."""
+    return _save_default(value, target, **kwargs)
+
+
 # `save` dispatches on the *target* URI, not the value. We override its
 # __call__ behavior by replacing the resolution path: route through a
 # helper SmartFn keyed on the second arg.
-_save_inner = make_smart("_save_target")
+_save_inner = make_smart("_save_target", default=_save_unknown_target)
 
 
 def _save_dispatch(value: Any, target: Any, **kwargs: Any) -> Any:

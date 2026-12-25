@@ -1,0 +1,6 @@
+# nessuna forma valida
+circle 0
+scale 3
+triangle 1 1 5
+
+pentagon 2

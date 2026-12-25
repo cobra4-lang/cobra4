@@ -1,6 +1,7 @@
 # RFC 0003 — Declarative Infrastructure-as-Code
 
-**Status:** Draft.
+> Status: withdrawn. The feature was removed in 1.0 (RFC 0004, section 5.6).
+
 **Discussion:** [#TBD](https://github.com/cobra4-lang/cobra4/issues)
 
 ## Motivation

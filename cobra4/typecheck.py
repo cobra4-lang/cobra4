@@ -135,12 +135,10 @@ _BUILTIN_EFFECTS: dict[str, frozenset[str]] = {
     "log": frozenset({"log"}),
     # secrets
     "secret": frozenset({"secret"}),
-    # remote command
-    "run": frozenset({"ssh"}),
+    # local processes
+    "run": frozenset({"proc"}),
     # scheduling / events / time
     "queue": frozenset({"time"}),
-    # deploy
-    "deploy": frozenset({"deploy"}),
 }
 
 
@@ -398,10 +396,6 @@ class TypeChecker:
             self._visit_stmts(s.finally_body)
         elif isinstance(s, N.Serve):
             self._infer(s.handler)
-        elif isinstance(s, N.Deploy):
-            self._infer(s.handler)
-            self._infer(s.target)
-            self._visit_stmts(s.body)
         elif isinstance(s, N.FnDecl):
             saved = dict(self.var_types)
             for p in s.params:

@@ -2,26 +2,21 @@
 
 Each test is a real-ish program that exercises 2+ of the features
 shipped in the 0.2 line: data classes, Result/?, async/await,
-streaming, workflow, effects, IaC. Where the language alone wouldn't
+workflow, effects. Where the language alone wouldn't
 catch a regression, end-to-end execution does.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 from cobra4.parser import parse
 from cobra4.codegen import generate
-from cobra4.runtime import infra as infra_mod
 from cobra4.runtime.workflow import Workflow
 from cobra4.runtime.result import Ok, Err, _c4_try_propagate, _C4Propagate
-from cobra4.runtime.stream import from_iter
 
 
 def _run_c4(tmp_path: Path, src: str, *args: str) -> tuple[int, str, str]:
@@ -209,95 +204,6 @@ def test_pure_fn_calling_log_inside_workflow_still_warns_at_check(
     assert "E001" in out, out
 
 
-# ---------- IaC + workflow combined ----------
-
-
-def test_iac_apply_then_workflow_reads_resource_state(tmp_path: Path) -> None:
-    """Apply infra first, then a regular cobra4 program reads the file
-    that the resource created. Ties together the two phases."""
-    infra_src = tmp_path / "infra.c4"
-    infra_src.write_text(
-        "resource manifest = local.file {\n"
-        '    path: "./manifest.json"\n'
-        '    contents: {"items": [{"id": 1}, {"id": 2}, {"id": 3}]}\n'
-        "}\n"
-    )
-    code, out = (
-        subprocess.run(
-            [sys.executable, "-m", "cobra4.cli", "infra", "apply", str(infra_src)],
-            capture_output=True,
-            text=True,
-            cwd=tmp_path,
-        ).returncode,
-        "",
-    )
-    assert code == 0
-    assert (tmp_path / "manifest.json").exists()
-
-    consume_src = tmp_path / "consume.c4"
-    consume_src.write_text(
-        'm = read("./manifest.json")\n' 'log("loaded", n=len(m["items"]))\n'
-    )
-    proc = subprocess.run(
-        [sys.executable, "-m", "cobra4.cli", "run", str(consume_src)],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert "n=3" in proc.stderr
-
-
-# ---------- streaming inside an async fn ----------
-
-
-def test_streaming_window_and_collect_inside_async_fn(tmp_path: Path) -> None:
-    src = (
-        "use asyncio\n"
-        "use cobra4.runtime.stream as s\n"
-        "\n"
-        "async fn pipeline() {\n"
-        "    src = s.from_iter([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])\n"
-        "    batches = await src.filter(fn(x) = x % 2 == 0).window(size=2).collect()\n"
-        '    log("batches", n=len(batches), first=batches[0], last=batches[-1])\n'
-        "}\n"
-        "\n"
-        "asyncio.run(pipeline())\n"
-    )
-    code, _, stderr = _run_c4(tmp_path, src)
-    assert code == 0, stderr
-    # filter -> [2,4,6,8,10]; window(size=2) -> [[2,4],[6,8],[10]]
-    assert "n=3" in stderr
-
-
-# ---------- regression: existing examples still run end-to-end ----------
-
-
-@pytest.mark.parametrize(
-    "ex",
-    [
-        "examples/01_wordcount.c4",
-        "examples/03_etl.c4",
-        "examples/05_schedule.c4",
-        "examples/08_stdlib_dogfood.c4",
-        "examples/11_code_reviewer.c4",
-    ],
-)
-def test_existing_examples_still_pass(ex: str) -> None:
-    """If any of the new features broke a pre-existing example, this
-    test fails — it's our headline 'no regression' check."""
-    repo_root = Path(__file__).resolve().parent.parent
-    proc = subprocess.run(
-        [sys.executable, "-m", "cobra4.cli", "run", str(repo_root / ex)],
-        capture_output=True,
-        text=True,
-        cwd=repo_root,
-    )
-    assert (
-        proc.returncode == 0
-    ), f"example {ex} regressed:\nSTDOUT={proc.stdout}\nSTDERR={proc.stderr}"
-
-
 # ---------- pure runtime composability ----------
 
 
@@ -311,23 +217,7 @@ def test_runtime_workflow_uses_dataclass_results() -> None:
     assert out["unwrap"] == {"x": 1}
 
 
-def test_runtime_stream_then_workflow_pipeline() -> None:
-    """The stream module returns a list via collect(); the workflow can
-    consume that list as a normal task input."""
-
-    async def pipeline() -> list[int]:
-        return await from_iter([1, 2, 3, 4, 5]).filter(lambda x: x > 2).collect()
-
-    coll = asyncio.run(pipeline())
-
-    wf = Workflow("test")
-    wf.add("filtered", lambda: coll, deps=())
-    wf.add("summed", lambda xs: sum(xs), deps=("filtered",))
-    out = wf.run()
-    assert out["summed"] == 12  # 3+4+5
-
-
-# ---------- ensure existing test_examples integration still passes ----------
+# ---------- a program through the command line ----------
 
 
 def test_run_examples_via_cli(tmp_path: Path) -> None:

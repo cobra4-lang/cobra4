@@ -1,0 +1,13 @@
+# Code blocks of the documentation that fail today: PATH#N SHA1-OF-BLOCK-TEXT.
+# This list only gets shorter: correct a block and delete its line.
+AI_HELPER.md#5 fcb49ad3c090e6519f3e4d45a095cb1a64ecef0f
+AI_HELPER.md#6 a235a13fdf623cb1e64ebf43803cabc990e195d3
+AI_HELPER.md#12 7a0d5ef9d324bcfcb6d87d20a79410c2f7f727d4
+AI_HELPER.md#23 09895378d976e36b3223efebbbd8a98c90be53be
+AI_HELPER.md#26 cc6aa3018fea5e851ad69375c2614c8f8b6492f8
+AI_HELPER.md#28 d52a29b613d4ca0b0413e6047e862e70e863bee9
+AI_HELPER.md#40 306c06c06ec0b47bd08579af290a467bdf5072a7
+docs/language/functions.md#2 09895378d976e36b3223efebbbd8a98c90be53be
+docs/language/functions.md#4 483b80150a1207009681000346e48e951340cde2
+docs/language/match.md#1 8822866b1b77d1e2c19dacf4d73b0ed77c1668a5
+docs/language/smart-dispatch.md#2 d52a29b613d4ca0b0413e6047e862e70e863bee9

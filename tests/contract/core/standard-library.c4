@@ -1,0 +1,6 @@
+# The standard library ships with the package.
+#: row SL1
+use cobra4.stdlib.strings as strings
+print(strings.slugify("Hello, World"))
+#: stdout
+#| hello-world

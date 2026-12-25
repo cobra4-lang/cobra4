@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from cobra4 import cli
@@ -46,9 +47,8 @@ serve handler on :8080
     assert result.symbols[0]["name"] == "handler"
 
 
-def test_idle_graph_includes_schedules_events_and_resources() -> None:
+def test_idle_graph_includes_schedules_and_events() -> None:
     module = parse("""\
-resource bucket = aws.s3 { name: "demo" }
 every 5 seconds { log("tick") }
 on event from queue("jobs") { log("job") }
 """)
@@ -56,7 +56,7 @@ on event from queue("jobs") { log("job") }
     graph = build_graph(module)
 
     kinds = {node["kind"] for node in graph["nodes"]}
-    assert {"resource", "schedule", "event", "log"} <= kinds
+    assert {"schedule", "event", "log"} <= kinds
 
 
 def test_idle_editor_completions_include_builtins_scope_and_members() -> None:
@@ -188,10 +188,16 @@ def test_idle_custom_snippets_roundtrip(tmp_path: Path) -> None:
 
 
 def test_idle_terminal_command_runs_in_project_root(tmp_path: Path) -> None:
-    result = run_terminal_command("pwd", cwd=str(tmp_path), timeout=10)
+    """The command runs in the project's directory, in the shell of the system."""
+    # The built-in command of each shell that prints the current directory. On
+    # Windows a `pwd` exists only where some Unix tools are installed, and it
+    # writes paths in a form of its own.
+    show_directory = "cd" if os.name == "nt" else "pwd"
+    result = run_terminal_command(show_directory, cwd=str(tmp_path), timeout=10)
 
     assert result["ok"], result["stderr"]
-    assert result["stdout"].strip() == str(tmp_path)
+    # The terminal follows links to the project before it starts the command.
+    assert result["stdout"].strip() == str(tmp_path.resolve())
 
 
 def test_idle_ui_includes_theme_icons_and_tree_auto_refresh() -> None:
@@ -243,7 +249,7 @@ def test_idle_run_source_preserves_runtime_failure_status(tmp_path: Path) -> Non
     assert "boom" in result["stderr"]
 
 
-def test_cli_idle_subcommand_wires_options(monkeypatch) -> None:
+def test_cli_studio_subcommand_wires_options(monkeypatch) -> None:
     seen = {}
 
     def fake_cmd_idle(args):
@@ -252,35 +258,30 @@ def test_cli_idle_subcommand_wires_options(monkeypatch) -> None:
             port=args.port,
             no_browser=args.no_browser,
             verbose=args.verbose,
+            allow_remote=args.allow_remote,
         )
         return 0
 
     monkeypatch.setattr(cli, "cmd_idle", fake_cmd_idle)
 
-    assert cli.main(["idle", "--no-browser"]) == 0
-    assert seen == {
-        "host": "127.0.0.1",
-        "port": 0,
-        "no_browser": True,
-        "verbose": False,
-    }
-
-    seen.clear()
-    assert cli.main(["idle", "--host", "0.0.0.0", "--port", "0", "--no-browser"]) == 0
-    assert seen == {
-        "host": "0.0.0.0",
-        "port": 0,
-        "no_browser": True,
-        "verbose": False,
-    }
-
-    seen.clear()
     assert cli.main(["studio", "--no-browser"]) == 0
     assert seen == {
         "host": "127.0.0.1",
         "port": 0,
         "no_browser": True,
         "verbose": False,
+        "allow_remote": False,
+    }
+
+    seen.clear()
+    remote = ["--host", "0.0.0.0", "--allow-remote"]
+    assert cli.main(["studio", *remote, "--port", "0", "--no-browser"]) == 0
+    assert seen == {
+        "host": "0.0.0.0",
+        "port": 0,
+        "no_browser": True,
+        "verbose": False,
+        "allow_remote": True,
     }
 
 
@@ -297,3 +298,4 @@ def test_idle_module_main_defaults_to_random_port(monkeypatch) -> None:
     assert seen["host"] == "127.0.0.1"
     assert seen["port"] == 0
     assert seen["open_browser"] is False
+    assert seen["allow_remote"] is False

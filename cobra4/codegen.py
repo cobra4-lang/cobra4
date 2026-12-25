@@ -17,7 +17,6 @@ Sugar lowered inline:
 - ``every Ns { body }`` → ``every(N, lambda: <body>)``
 - ``on event from src { body }`` → ``on_event(src, lambda event: <body>)``
 - ``serve fn on :port`` → ``_c4_serve(fn, port)``
-- ``deploy fn to target { body }`` → ``_c4_deploy(fn, target, lambda: <body>)``
 """
 
 from __future__ import annotations
@@ -38,11 +37,8 @@ _RUNTIME_IMPORT = (
     "    parallel_for as _c4_parallel_for,\n"
     "    read, save, log,\n"
     "    smart,\n"
-    "    Host, inventory, run, fan_out,\n"
+    "    run,\n"
     "    secret,\n"
-    "    deploy as _c4_deploy,\n"
-    "    env_from,\n"
-    "    aws, gcp, azure, k8s, fly,\n"
     "    queue, serve_forever,\n"
     "    Result, Ok, Err,\n"
     "    _c4_try_propagate, _C4Propagate,\n"
@@ -117,7 +113,7 @@ def generate(module: N.Module, cobra4_path: str = "") -> CodegenResult:
     em.source_map.cobra4_path = cobra4_path
     # Header
     em.lines.append(f"# generated from {cobra4_path or '<input>'} by cobra4")
-    em.lines.append("# DO NOT EDIT — re-run `c4 build` instead.")
+    em.lines.append("# DO NOT EDIT - re-run `c4 build` instead.")
     em.lines.append("")
     em.lines.extend(_RUNTIME_IMPORT.rstrip().split("\n"))
     em.blank()
@@ -214,12 +210,6 @@ def _emit_stmt(em: _Emitter, s: N.Stmt) -> None:
             _emit_block(em, s.finally_body)
     elif isinstance(s, N.Serve):
         em.write(f"_c4_serve({_expr(s.handler)}, {s.port})", line)
-    elif isinstance(s, N.Deploy):
-        body_lambda = _block_to_lambda(s.body)
-        em.write(
-            f"_c4_deploy({_expr(s.handler)}, {_expr(s.target)}, {body_lambda})",
-            line,
-        )
     elif isinstance(s, N.FnDecl):
         _emit_fn_decl(em, s, line)
     elif isinstance(s, N.ClassDecl):
@@ -230,8 +220,6 @@ def _emit_stmt(em: _Emitter, s: N.Stmt) -> None:
         _emit_data_sum(em, s, line)
     elif isinstance(s, N.WorkflowDecl):
         _emit_workflow(em, s, line)
-    elif isinstance(s, N.ResourceDecl):
-        _emit_resource(em, s, line)
     elif isinstance(s, N.Sandbox):
         effs_repr = ", ".join(repr(e) for e in s.effects)
         em.write(f"with _c4_effect_sandbox({effs_repr}):", line)
@@ -481,7 +469,7 @@ def _emit_workflow(em: _Emitter, s: N.WorkflowDecl, line: int) -> None:
     for t in s.tasks:
         if not isinstance(t.call, N.Call):
             em.write(
-                f"# task '{t.var}' must be `task <call>(...)` — got "
+                f"# task '{t.var}' must be `task <call>(...)` - got "
                 f"{type(t.call).__name__}",
                 t.loc.line if t.loc else line,
             )
@@ -528,20 +516,6 @@ def _emit_workflow(em: _Emitter, s: N.WorkflowDecl, line: int) -> None:
         em.write(f"{name} = {wf_var}__results[{name!r}]", line)
 
 
-def _emit_resource(em: _Emitter, s: N.ResourceDecl, line: int) -> None:
-    em.write("import cobra4.runtime.infra as _c4_infra", line)
-    # Build a lambda that returns the fields dict — captures any outer
-    # references (including previously-declared resources) so deps wire
-    # up naturally.
-    body_parts = ", ".join(f"{k!r}: {_expr(v)}" for k, v in s.fields)
-    fields_fn = f"lambda: {{{body_parts}}}"
-    em.write(
-        f"{s.name} = _c4_infra.declare_resource("
-        f"{s.name!r}, {s.adapter_path!r}, {fields_fn})",
-        line,
-    )
-
-
 def _expr_names(e: Optional[N.Expr]) -> list[str]:
     """Collect all bare ``Name`` references reachable from an expression.
     Used by the workflow codegen to compute task dependencies."""
@@ -573,21 +547,11 @@ def _emit_data_field_line(em: _Emitter, f: N.DataField) -> None:
 
 
 def _emit_use(em: _Emitter, s: N.Use, line: int) -> None:
-    if s.is_string:
-        # Path-based import: convert "./foo/bar" → relative path runtime call
-        path_repr = repr(s.target)
-        alias = s.alias or _safe_alias_from_path(s.target)
-        em.write(f"{alias} = __import__('importlib').import_module({path_repr})", line)
+    """Write the Python import for one ``use`` statement."""
+    if s.alias:
+        em.write(f"import {s.target} as {s.alias}", line)
     else:
-        if s.alias:
-            em.write(f"import {s.target} as {s.alias}", line)
-        else:
-            em.write(f"import {s.target}", line)
-
-
-def _safe_alias_from_path(p: str) -> str:
-    base = p.rsplit("/", 1)[-1].split(".", 1)[0]
-    return "".join(c if c.isalnum() or c == "_" else "_" for c in base) or "_mod"
+        em.write(f"import {s.target}", line)
 
 
 # ---------- Expression emission ----------

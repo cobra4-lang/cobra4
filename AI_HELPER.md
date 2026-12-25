@@ -19,8 +19,8 @@ esoterici. La filosofia centrale:
 1. **Leggibilità prima di tutto.** Niente `|>`, niente UFCS, niente macro.
 2. **Una riga = un programma Python.** Cloud/distributed pattern come
    keyword native (`each ... in parallel`, `every Ns { ... }`,
-   `serve handler on :port`, `deploy x to target`).
-3. **Smart dispatch.** `read`/`save`/`run` decidono cosa fare in base a
+   `serve handler on :port`).
+3. **Smart dispatch.** `read`/`save` decidono cosa fare in base a
    tipo, scheme URI, estensione, MIME. Aperto: librerie possono registrarsi.
 4. **Plugin di linguaggio ≠ librerie.** I primi estendono parser/AST
    (`lang use sql`); le seconde estendono runtime (`use http`).
@@ -42,10 +42,10 @@ Keyword riservate (non usabili come nomi di variabile):
 if elif else while for each in not and or is True False None
 fn class data return raise break continue pass
 match case try catch finally
-use as where every on event from to parallel with
-serve deploy lang
+use as where every on event from parallel with
+serve lang
 async await
-workflow task resource sandbox
+workflow task sandbox
 ```
 
 ### 1.2 Commenti
@@ -244,7 +244,6 @@ filtered = each x in xs where x > 0 { x * 2 }
 # Parallelo (fan-out su thread pool, ritorna lista):
 results = each url in urls in parallel { fetch(url) }
 results = each url in urls in parallel(workers=50) { fetch(url) }
-results = each i in big_list in parallel(mode="process") { compute(i) }
 ```
 
 **Quando usare `each` vs `for`**:
@@ -313,7 +312,7 @@ on event from queue("orders") {
 **non** girano in loop. Usa `c4 serve FILE` per il daemon. Per testing,
 `cobra4.runtime.core.run_scheduled_once()` invoca una volta sola.
 
-### 3.9 Serve / Deploy
+### 3.9 Serve
 
 ```cobra4
 fn handler(req) {
@@ -322,15 +321,9 @@ fn handler(req) {
 }
 
 serve handler on :8080
-
-deploy handler to aws.lambda(region="eu-west-1", role="arn:aws:iam::...:role/lambda") {
-    env from ".env"
-}
 ```
 
-`serve` registra un'handler HTTP (parte con `c4 serve`). `deploy` di
-default è dry-run (logga il piano) — set `COBRA4_DEPLOY_DRY_RUN=0` per
-deploy reale.
+`serve` registra un'handler HTTP (parte con `c4 serve`).
 
 ### 3.10 Use (import)
 
@@ -338,8 +331,6 @@ deploy reale.
 use json                             # `import json`
 use json as j                        # `import json as j`
 use cobra4.stdlib.http as http       # cobra4 stdlib via import hook
-use "./mylib"                        # path-style (rare)
-use github.com/user/lib@1.2          # — NON ANCORA: c4 deps è M7
 ```
 
 ---
@@ -430,10 +421,10 @@ fn pipeline(id) with [http, log] {
 }
 ```
 
-**Effetti riconosciuti**: `http`, `fs`, `db`, `log`, `secret`, `ssh`,
-`time`, `deploy`. Built-in che hanno effetti dichiarati: `read`/`save`
+**Effetti riconosciuti**: `http`, `fs`, `db`, `log`, `secret`, `proc`,
+`time`. Built-in che hanno effetti dichiarati: `read`/`save`
 → `[fs]`, `log` → `[log]`, `fetch` → `[http]`, `secret` → `[secret]`,
-`run` → `[ssh]`, `queue` → `[time]`, `deploy` → `[deploy]`.
+`run` → `[proc]`, `queue` → `[time]`.
 
 **Regole**:
 
@@ -459,7 +450,7 @@ workflow daily_etl {
     raw       = task fetch(retries=3, timeout=60)
     cleaned   = task clean(raw)
     enriched  = task enrich(cleaned)
-    persisted = task save_to_disk(enriched, "./out.parquet")
+    persisted = task save_to_disk(enriched, "./out.json")
 }
 
 # Dopo il blocco, ogni task var è disponibile come variabile normale
@@ -476,42 +467,6 @@ log("done", n=len(enriched), path=persisted)
 - Cycle detection / DAG topo-sort sono gestiti dal runner.
 - Vedi [RFC 0002](docs/rfc/0002-workflow-orchestration.md) per le
   evoluzioni (distributed execution, conditional branches).
-
-### 3.16 Resources / IaC dichiarativo
-
-`resource NAME = adapter.path { field: expr ... }` dichiara
-infrastruttura. **Non eseguito da `c4 run`** — usa
-`c4 infra plan|apply|destroy FILE`:
-
-```cobra4
-resource manifest = local.file {
-    path: "./manifest.json"
-    contents: {"version": 1, "items": [1, 2, 3]}
-}
-
-resource derived = local.file {
-    path: "./derived.txt"
-    contents: "based on: {manifest.path}"
-}
-```
-
-```bash
-c4 infra plan ./infra.c4       # diff vs ./.cobra4/state.json
-c4 infra apply ./infra.c4      # esegue, salva stato
-c4 infra destroy ./infra.c4    # tear down, ordine inverso
-```
-
-**Adapter built-in**: `local.file` (write JSON/text/bytes). Aggiungerne
-di nuovi: `cobra4.runtime.infra.register_adapter("aws.s3", MyS3Adapter())`.
-Schema adapter: `plan(current, desired) -> Action`,
-`apply(current, desired) -> dict`, `destroy(current) -> None`.
-
-Cross-reference (`derived` legge `manifest.path`) funziona sia in plan
-che in apply — il runtime popola `r.state` con i desired prima di
-processare il next.
-
-Vedi [RFC 0003](docs/rfc/0003-infra-as-code.md) per la roadmap (più
-adapter, S3 state backend, drift detection).
 
 ### 3.18 Runtime sandbox (`sandbox [...] { ... }`)
 
@@ -533,7 +488,7 @@ sandbox [log] {
 ```
 
 Built-in che fanno il check: `log`, `read`, `save` (effect `fs`),
-`run` (effect `ssh`), `secret` (`secret`), `queue` (`time`).
+`run` (effect `proc`), `secret` (`secret`), `queue` (`time`).
 
 Il sandbox **nidifica intersecando**: un blocco interno non può
 elevare; il suo set effettivo è `inner & outer`. Il check è
@@ -543,139 +498,8 @@ Differenze con `with [...]` su funzione:
 - `fn f() with [http]` è **statico** (warning E001 a `c4 check`).
 - `sandbox [http] { ... }` è **runtime** (eccezione a esecuzione).
 Si compongono: il primo cattura la maggior parte dei bug, il secondo
-intercetta le chiamate via plugin / dynamic dispatch che il checker
+intercetta le chiamate via dynamic dispatch che il checker
 non vede.
-
-### 3.19 Plugin Prometheus (`lang use prom`)
-
-```cobra4
-lang use prom
-
-metric counter requests_total labels=["method", "status"] doc="HTTP requests"
-metric histogram request_ms labels=["route"] buckets=[10.0, 50.0, 100.0] doc="Latency"
-metric gauge active doc="Active connections"
-
-requests_total.labels(method="GET", status="200").inc()
-request_ms.labels(route="/api").observe(42)
-active.set(7)
-
-# Esposizione
-fn metrics_handler(req) = prom.metrics_text()
-serve metrics_handler on :9090
-```
-
-Tre forme: `metric counter`, `metric histogram`, `metric gauge`.
-Argomenti supportati: `labels=[...]`, `buckets=[...]` (solo histogram),
-`doc="..."`. Il plugin riscrive in chiamate alla factory runtime.
-
-Backend: `prometheus_client` se installato (real metriche
-process-wide); altrimenti un fallback in-process con la stessa
-superficie API per i test.
-
-### 3.20 IaC adapter AWS
-
-Builtin extra a `local.file` (vedi sez. 3.16):
-
-| Adapter      | Campi richiesti                                   | Campi opzionali                                                |
-|--------------|----------------------------------------------------|----------------------------------------------------------------|
-| `aws.s3`     | `name`                                             | `region`, `tags` (`dict[str,str]`)                             |
-| `aws.lambda` | `name`, `handler`, `role`, `zip_path`             | `runtime` (default `python3.12`), `memory` (512), `timeout` (30), `env` |
-
-```cobra4
-resource artifacts = aws.s3 {
-    name: "my-app-data"
-    region: "eu-west-1"
-    tags: {"team": "platform"}
-}
-
-resource api = aws.lambda {
-    name: "my-app-api"
-    handler: "handler.main"
-    role: "arn:aws:iam::123:role/lambda-exec"
-    zip_path: "./build/api.zip"
-    memory: 1024
-    env: {"DB_URL": "postgres://..."}
-}
-```
-
-Esecuzione: `c4 infra apply infra.c4`. Production usa `boto3` (richiede
-`pip install cobra4[aws]`); senza boto3 entra in modalità mock
-(idempotent in-memory) — utile per `c4 infra plan` dry-run e per i
-test del CI.
-
-### 3.17 LLM agents (`lang use llm` + `agent`)
-
-```cobra4
-lang use llm
-use asyncio
-use cobra4.runtime.llm as _llm
-
-fn lookup_order(order_id: str) -> str {
-    "Look up an order in the system."
-    return "order {order_id}: shipped 2026-05-08"
-}
-
-agent customer_support(query: str) -> str with [http, log] {
-    tools: [lookup_order]
-    model: "claude-sonnet-4-6"
-    max_iters: 5
-    system "You are a concise support agent."
-    prompt "Customer question: {query}"
-}
-
-# Production: _llm.set_provider(_llm.AnthropicProvider())
-# Tests / offline: _llm.MockProvider(scripted=[Response(...), ...])
-_llm.set_provider(_llm.AnthropicProvider())
-
-answer = asyncio.run(customer_support("where is order 123?"))
-```
-
-`agent NAME(args) -> ret { ... }` is rewritten by the plugin to an
-`async fn` body that calls the runtime tool-loop. The fn signature is
-preserved verbatim (so type checking + effect annotations + `with`
-clauses work as expected).
-
-**Field semantics**:
-
-- `tools: [...]` — list of cobra4 functions. Their docstring (first
-  line) becomes the tool description. Type hints become the JSON
-  schema. Sync and async tools both work.
-- `model: "..."` — provider-specific model name. Default
-  `claude-sonnet-4-6`.
-- `max_iters: N` — abort the loop if the LLM keeps requesting tools
-  past N rounds. Default `10`.
-- `system: "..."` — optional system prompt.
-- `prompt "..."` — required. **Cobra4 string interpolation handles
-  parameter substitution at agent-call time** (`{query}` in the
-  template is replaced by the agent's `query` arg) — the runtime never
-  templates server-side.
-
-**Provider abstraction**: `cobra4.runtime.llm` exposes
-`set_provider(...)`, with built-in `AnthropicProvider` (requires
-`pip install anthropic` + `ANTHROPIC_API_KEY`) and `MockProvider`
-(scripted responses for tests).
-
-### 3.13 Streaming
-
-Il modulo `cobra4.runtime.stream` fornisce primitive async per
-pipeline di eventi:
-
-```cobra4
-use asyncio
-use cobra4.runtime.stream as s
-
-async fn pipeline() {
-    # tumbling window 5s su una coda di eventi
-    batches = await s.from_queue("orders").window(tumbling=5.0).collect()
-    each b in batches { process(b) }
-}
-```
-
-Sources: `from_iter(xs)`, `from_async(aiter)`, `from_queue(name)`.
-Operators: `.map(fn)`, `.filter(pred)`, `.take(n)`,
-`.window(size=N | tumbling=S | sliding=S, step=S)`, `.collect()`,
-`.for_each(fn)`. `Stream` è chainable; `.collect()` ritorna `list`,
-`.for_each()` consuma side-effect.
 
 ## 4. Funzioni
 
@@ -799,17 +623,17 @@ Nascono come built-in (`read`, `save`, `run`) o decorando funzioni utente:
 fn process(target) { return target }   # default fallback
 
 # Aggiungere handler
-process.register(fn=fn(x) = ... , type=str, scheme="s3")
-process.register(fn=fn(df) = ... , type=DataFrame)
+process.register(fn(t) = "feed {t}", type=str, scheme="ftp")
+process.register(fn(n) = n + 1, type=int)
 ```
 
 ### 6.2 Funzioni smart built-in
 
 | Smart fn | Cosa dispatcha su | Esempi |
 |---|---|---|
-| `read(target)` | scheme URI + ext (file, http(s), s3) | `read("./x.json")`, `read("https://...")`, `read("s3://b/k.csv")` |
-| `save(value, target)` | target URI + ext | `save(rows, "out.parquet")` |
-| `run(cmd, host=h)` | host (local vs remote) | `run("uptime", host=h)` |
+| `read(target)` | scheme URI + ext (file, http(s)) | `read("./x.json")`, `read("https://...")` |
+| `save(value, target)` | target URI + ext | `save(rows, "out.csv")` |
+| `run(cmd)` | niente: avvia sempre un programma locale | `run("uptime")` |
 
 `read` ritorna **automaticamente il tipo giusto**:
 - `.csv` → `list[dict]`
@@ -841,7 +665,7 @@ per capire perché una `read("...")` ha matched l'handler X invece di Y.
   `when=`, le risoluzioni sono cachate. Se almeno uno usa `when=`, la
   cache è disattivata per quella SmartFn (è una decisione di sicurezza,
   evita match silenti errati).
-- **Niente `register(scheme="s3")` da solo**: combinalo con `type=str`
+- **Niente `register(scheme="ftp")` da solo**: combinalo con `type=str`
   altrimenti finisce in conflict con altri tipi. Il pattern canonico è
   `type=str, scheme="...", ext="..."`.
 - **Tie a stessa specificità → errore esplicito**, non fallback.
@@ -853,54 +677,26 @@ per capire perché una `read("...")` ha matched l'handler X invece di Y.
 ### 7.1 IO smart (read/save)
 
 ```cobra4
-data = read("./users.csv")                        # list[dict]
-save(data, "./users.parquet")                     # parquet via pyarrow
+users = read("./users.csv")                       # list[dict]
+save(users, "./users.json")
 
 # HTTP
 config = read("https://example.com/config.json")  # dict (auto da Content-Type)
-
-# S3 (richiede pip install cobra4[aws])
-rows = read("s3://my-bucket/data.csv")
-save(rows, "s3://my-bucket/out.parquet")
 ```
 
-### 7.2 Fleet — comandi remoti
-
-`cobra4.toml` per inventory:
-
-```toml
-[hosts.web1]
-addr = "10.0.0.1"
-user = "deploy"
-
-[hosts.db1]
-addr = "10.0.1.1"
-user = "ops"
-
-[groups]
-prod = ["web1", "db1"]
-```
+### 7.2 Comandi locali (`run`)
 
 ```cobra4
-hosts = inventory("prod")     # → [Host(name="web1",...), Host(name="db1",...)]
-hosts = inventory("web*")     # glob
-hosts = inventory("all")
-
-# Esecuzione
-result = run("uptime", host=hosts[0])    # CommandResult(stdout, stderr, returncode, ok)
-results = each h in hosts in parallel { run("df -h", host=h) }
+result = run("uptime")                   # CommandResult(cmd, stdout, stderr, returncode, ok)
+if not result.ok { log.error("failed", err=result.stderr) }
 
 # Shell features (solo se serve davvero)
-result = run("ls -la | grep .csv | wc -l", host=h, shell=True)
+result = run("ls -la | grep .csv | wc -l", shell=True)
 ```
 
 **Sicurezza**: `run` è `shell=False` di default. Se passi una stringa,
 viene splittata con `shlex.split` ed eseguita come argv. Niente shell
 injection. Per pipe/redirect/glob, scegli esplicitamente `shell=True`.
-
-**SSH host keys**: paramiko usa `RejectPolicy` di default — il host deve
-essere in `~/.ssh/known_hosts`. Per ambienti effimeri, usa
-`Host(extra={"host_key_policy": "auto"})` o `COBRA4_SSH_HOST_KEY_POLICY=auto`.
 
 ### 7.3 Secrets
 
@@ -915,33 +711,6 @@ Backend selezionato da `COBRA4_SECRETS_BACKEND`:
 |---|---|---|
 | `env` (default) | `COBRA4_SECRET_<UPPER_PATH>` | nessuno |
 | `file` | `~/.cobra4/secrets/<path>` o `secrets.toml` | `mkdir`, scrivi file |
-| `vault` | HashiCorp Vault KV v2 | `pip install hvac`, `VAULT_ADDR`, `VAULT_TOKEN` |
-| `aws-sm` | AWS Secrets Manager | `cobra4[aws]`, AWS creds |
-| `gcp-sm` | GCP Secret Manager | `google-cloud-secret-manager`, ADC |
-
-### 7.4 Deploy
-
-```cobra4
-deploy api_handler to aws.lambda(
-    region="us-east-1",
-    name="my-api",
-    role="arn:aws:iam::123:role/lambda",
-    memory=512,
-    timeout=10,
-) {
-    env from ".env"
-}
-```
-
-**Default = dry-run** (logga il piano, non tocca AWS). Set
-`COBRA4_DEPLOY_DRY_RUN=0` per deploy reale. Adapter disponibili:
-`aws.lambda` (con vero packaging zip), `gcp.run`, `k8s` (stub), `fly`
-(stub). Aggiungere altri:
-
-```cobra4
-use cobra4.runtime.deploy as d
-d.register_adapter("railway", my_railway_fn)
-```
 
 ### 7.5 Scheduling / events
 
@@ -973,8 +742,6 @@ dipende da `COBRA4_QUEUE_BACKEND`:
 |---|---|---|
 | `InMemoryQueue` (default) | `memory` o non settato | nessuno |
 | `FileQueue` (durable, restart-safe) | `file` | `COBRA4_FILE_QUEUE_DIR=...` (default `~/.cobra4/queues/`) |
-| `SQSQueue` | `sqs` | `cobra4[aws]`, AWS creds, e il `name` deve essere un nome o ARN di queue SQS |
-| `RedisQueue` | `redis` | `pip install redis` + `COBRA4_REDIS_URL=redis://host:6379/0` |
 
 ```cobra4
 on event from queue("orders") {
@@ -999,8 +766,7 @@ log.error("failed", reason="timeout")
 ```
 
 Output default: `TIMESTAMP level=info msg="..." key=value ...` su stderr.
-`COBRA4_LOG_FORMAT=json` per JSON-line. `COBRA4_OTEL_EXPORT=1` (con
-`cobra4[otel]`) per export OTLP.
+`COBRA4_LOG_FORMAT=json` per JSON-line.
 
 ### 7.7 HTTP server (post-#10 hardening)
 
@@ -1033,16 +799,14 @@ Bind default: `127.0.0.1`. Per esporre su rete, set `COBRA4_HTTP_BIND=0.0.0.0`.
 
 ## 8. Plugin di linguaggio
 
-### 8.1 Attivazione e plugin standard
+### 8.1 Attivazione
 
 `lang use NAME` deve essere all'inizio del file (prima di qualsiasi
-statement). Plugin disponibili:
+statement). L'unico plugin è `sql`:
 
 | Plugin | Uso | Cosa fa |
 |---|---|---|
 | `sql` | `sql { SELECT ... }` | Embed SQL. Configura con `sql.configure(url)` o `COBRA4_SQL_URL` per esecuzione **vera** via SQLAlchemy. |
-| `regex` | `re"pattern"flags` | Compila a `re.compile` |
-| `yaml` | `yaml"""..."""` | Parse YAML al load time, ritorna dict/list |
 
 **Esempio SQL reale**:
 
@@ -1057,11 +821,7 @@ adults = sql_run("SELECT id FROM users WHERE age >= :min", params={"min": 18})
 ```
 
 ```cobra4
-lang use regex
 lang use sql
-
-p = re"\d{3}-\d{4}"i
-matches = each line in lines where p.search(line) { line }
 
 users = sql {
     SELECT id, name FROM users WHERE active = true
@@ -1070,7 +830,9 @@ users = sql {
 
 ### 8.2 Tooling è plugin-aware
 
-- `c4 fmt` preserva `lang use` e i blocchi plugin verbatim.
+- `c4 fmt` preserva `lang use` e i blocchi plugin verbatim. Un file che
+  contiene un commento, e molti file senza commenti, restano invariati e il
+  comando esce con stato 1 (vedi "Formatting" in `docs/tooling/cli.md`).
 - `c4 check` non flagga i builtin del plugin (es. `sql_run`) come undefined.
 - `c4 run`/`c4 build` applicano il preprocessing prima di parser.
 
@@ -1080,7 +842,7 @@ users = sql {
 
 ```
 my-project/
-├── cobra4.toml              # config: deps, plugins, secrets backend
+├── cobra4.toml              # config: progetto, secrets backend
 ├── README.md
 ├── src/
 │   ├── main.c4              # entry point (cobra4 module top-level)
@@ -1089,10 +851,8 @@ my-project/
 │   └── lib/
 │       ├── auth.c4          # logical module
 │       └── billing.c4
-├── tests/
-│   └── test_jobs.c4         # cobra4 tests (pytest-equivalent in roadmap)
-└── deploy/
-    └── deploy.c4            # `deploy ... to ...` script
+└── tests/
+    └── test_jobs.c4         # cobra4 tests (pytest-equivalent in roadmap)
 ```
 
 ### 9.1 cobra4.toml — esempio completo
@@ -1102,22 +862,8 @@ my-project/
 name = "my-service"
 version = "0.1.0"
 
-[deps]
-requests = "2.31.0"
-boto3 = "*"
-
-[lang]
-plugins = ["sql", "regex"]
-
 [secrets]
-backend = "vault"
-
-[hosts.web1]
-addr = "10.0.0.1"
-user = "deploy"
-
-[groups]
-prod = ["web1"]
+backend = "file"
 ```
 
 ### 9.2 Comandi tipici
@@ -1128,8 +874,10 @@ c4 run src/main.c4                       # transpile + esegue
 c4 run src/main.c4 --watch               # re-run on file change
 c4 studio                                # IDE browser: edit/run/lint/Python generato/grafo
 c4 check src/main.c4 --strict            # tipi + linting plugin-aware
-c4 doctor                                # verifica install locale, progetto, extras, plugin
-c4 fmt src/main.c4 -w                    # format in-place, preserva plugin syntax
+c4 doctor                                # verifica install locale, progetto, extras
+c4 fmt src/main.c4 -w                    # format in-place, preserva plugin syntax;
+                                         # file con commenti, e molti senza: invariati, stato 1
+                                         # (vedi docs/tooling/cli.md, "Formatting")
 c4 repl                                  # REPL multilinea con history + tab
 c4 doc src/main.c4                       # markdown da docstring
 c4 doc src/main.c4 --html -o docs/main.html
@@ -1143,16 +891,6 @@ c4 test --verbose --junit-xml=junit.xml  # CI-friendly
 
 # Transpile a Python (per audit / CI)
 c4 build src/main.c4 -o build/main.py
-
-# Dipendenze
-c4 deps add requests --version 2.31      # aggiorna [deps] in cobra4.toml
-c4 deps install                          # pip install (system)
-c4 deps install --venv                   # in ./.cobra4/venv (project-local)
-
-# Plugin
-c4 plugin list
-c4 plugin add sql                        # pip install cobra4-lang-sql
-c4 plugin add git+https://github.com/x/cobra4-lang-foo  # da git URL
 
 # Language server (per VS Code / Neovim / Helix)
 c4 lsp                                   # diagnostics, format, hover,
@@ -1179,14 +917,9 @@ print(auth.verify("secret"))
 ```
 
 I moduli `.c4` caricati sono cachati in `__pycache__/<name>.cobra4.pyc`
-con chiave mtime+size — niente re-parsing finché non modifichi il sorgente.
-
-### 9.4 Layout per Lambda deploy
-
-Quando deploy fa AWS Lambda, il runtime cobra4 viene **vendored** dentro
-il zip. Ogni Lambda è autocontenuta. Path handler:
-`module.func` (es. `main.api`). L'evento Lambda è wrappato in
-`Request(params=event["queryStringParameters"], body=event["body"], headers=event["headers"])`.
+con chiave mtime+size del sorgente e impronta del compilatore — niente
+re-parsing finché non modifichi il sorgente o cambi versione di cobra4 o di
+Python.
 
 ---
 
@@ -1195,9 +928,9 @@ il zip. Ogni Lambda è autocontenuta. Path handler:
 La stdlib vive in `cobra4/stdlib/*.c4` e viene caricata da `cobra4.stdlib.<name>`
 via import hook. Caratteristiche:
 
-- **Mtime cache**: prima `import` transpila e salva
-  `__pycache__/<name>.cobra4.pyc`. Successivi import sono no-op se mtime
-  invariato.
+- **Cache**: il primo `import` transpila e salva
+  `__pycache__/<name>.cobra4.pyc`. Gli import successivi lo riusano se mtime e
+  size del sorgente, compilatore e versione di Python sono invariati.
 - **Niente prefix speciale**: scrivi cobra4 normale; ha accesso a tutti
   i runtime helper.
 - **Limite**: niente import di altri stdlib `.c4` (per ora — circular
@@ -1280,7 +1013,7 @@ block. Wrap in parens: `f({"a": 1})` invece di `f {"a": 1}`.
 ### 12.1 Pipeline ETL multi-source
 
 ```cobra4
-# src/etl.c4 — legge da S3, filtra, arricchisce con HTTP, salva in parquet
+# src/etl.c4 — legge un CSV, filtra, arricchisce con HTTP, salva in JSON
 
 use cobra4.stdlib.http as http
 
@@ -1294,7 +1027,7 @@ fn enrich(row) {
 }
 
 # Step 1: read raw
-raw = read("s3://prod-data/users-2026-01.csv")
+raw = read("./data/users-2026-01.csv")
 log("raw loaded", count=len(raw))
 
 # Step 2: filter
@@ -1305,7 +1038,7 @@ log("adults", count=len(adults))
 enriched = each row in adults in parallel(workers=50) { enrich(row) }
 
 # Step 4: persist
-save(enriched, "s3://prod-data/users-enriched-2026-01.parquet")
+save(enriched, "./data/users-enriched-2026-01.json")
 log("etl complete", input=len(raw), output=len(enriched))
 ```
 
@@ -1360,36 +1093,6 @@ fn handler(req) {
 }
 
 serve handler on :8080
-```
-
-### 12.3 Health-check distribuito su flotta SSH
-
-```cobra4
-# deploy/health.c4
-
-hosts = inventory("prod")
-log("checking", n=len(hosts))
-
-fn check_host(h) {
-    disk = run("df / | tail -1 | awk '{print $5}'", host=h, shell=True)
-    load = run("uptime | awk -F'load average:' '{print $2}'", host=h, shell=True)
-    return {
-        "host": h.name,
-        "ok": disk.ok and load.ok,
-        "disk_used": disk.stdout.strip(),
-        "load": load.stdout.strip() if load.ok else None,
-    }
-}
-
-results = each h in hosts in parallel(workers=20) { check_host(h) }
-
-unhealthy = each r in results where not r["ok"] { r }
-if len(unhealthy) > 0 {
-    log.error("unhealthy hosts", n=len(unhealthy))
-    save(unhealthy, "./health-failures.json")
-} else {
-    log("all healthy", n=len(results))
-}
 ```
 
 ### 12.4 Cron + queue consumer + HTTP server (un solo file, run come daemon)
@@ -1476,27 +1179,19 @@ oppure scrivi una funzione helper Python e importala.
 |---|---|
 | `COBRA4_TRACE_DISPATCH=1` | Log ogni risoluzione `SmartFn` |
 | `COBRA4_HTTP_BIND` | Bind address daemon HTTP (default `127.0.0.1`) |
-| `COBRA4_SSH_HOST_KEY_POLICY=auto\|warn\|strict` | Override paramiko host-key policy |
-| `COBRA4_DEPLOY_DRY_RUN=0` | Effettivamente esegue deploy (default = dry-run) |
 | `COBRA4_LOG_FORMAT=json\|kv` | Formato output di `log()` |
-| `COBRA4_OTEL_EXPORT=1` | Forward log a OTel (richiede `cobra4[otel]`) |
-| `COBRA4_SECRETS_BACKEND` | `env`, `file`, `vault`, `aws-sm`, `gcp-sm` |
+| `COBRA4_SECRETS_BACKEND` | `env` (default), `file` |
 | `COBRA4_SECRETS_DIR` | Root del backend `file` |
-| `COBRA4_LAMBDA_ROLE` | Default IAM role per `aws.lambda` deploy |
-| `COBRA4_QUEUE_BACKEND` | `memory` (default), `file`, `sqs`, `redis` — backend di `queue("name")` |
+| `COBRA4_QUEUE_BACKEND` | `memory` (default), `file` — backend di `queue("name")` |
 | `COBRA4_FILE_QUEUE_DIR` | Root directory per il `FileQueue` durabile |
-| `COBRA4_REDIS_URL` | URL connessione per il `RedisQueue` (`redis://...`) |
 | `COBRA4_SQL_URL` | Default URL SQLAlchemy per il plugin `sql` |
 | `COBRA4_SECRET_<UPPER_PATH>` | Mapping con backend `env`: `secret("foo/bar")` legge `COBRA4_SECRET_FOO_BAR` |
 
 Setup pacchetti opzionali:
 
 ```bash
-pip install cobra4[aws]    # boto3
-pip install cobra4[data]   # pandas, pyarrow
-pip install cobra4[ssh]    # paramiko
 pip install cobra4[yaml]   # pyyaml
-pip install cobra4[otel]   # OpenTelemetry SDK + exporter
+pip install cobra4[sql]    # sqlalchemy
 pip install cobra4[dev]    # pytest, black
 ```
 
@@ -1518,9 +1213,8 @@ Prima di scrivere un file `.c4`, verifica:
 10. **`?.` con dict**: ritorna `.get(key)`, NON `getattr`. È intenzionale.
 11. **`save()` è atomico**: scrive a temp + rename. Se il target esiste, viene sostituito atomicamente.
 12. **`run()` è `shell=False` di default**: passa lista o stringa shlex-splittabile. Per pipe/redirect/glob, `shell=True` esplicito.
-13. **`COBRA4_DEPLOY_DRY_RUN`** è `1` di default — il deploy NON tocca infrastruttura senza opt-in.
-14. **HTTP server bind = `127.0.0.1`** di default. Per esporre, set env var.
-15. Per generare la lista filter+transform più idiomatica:
+13. **HTTP server bind = `127.0.0.1`** di default. Per esporre, set env var.
+14. Per generare la lista filter+transform più idiomatica:
     `each x in xs where cond { transform(x) }`.
 
 ### 14.1 Quando *non* sai
@@ -1545,7 +1239,7 @@ batte ogni documento. Mappa:
 |---|---|
 | "Come si parsa X?" | [grammar.lark](cobra4/grammar.lark), [parser.py](cobra4/parser.py) |
 | "Come emette Python il codegen?" | [codegen.py](cobra4/codegen.py) |
-| "Cosa fa `read("s3://...")`?" | [runtime/io.py](cobra4/runtime/io.py) |
+| "Cosa fa `read("https://...")`?" | [runtime/io.py](cobra4/runtime/io.py) |
 | "Come funziona `each ... in parallel`?" | [runtime/concurrency.py](cobra4/runtime/concurrency.py) + emit in codegen |
 | "Quali handler ha `read`?" | runtime: `read.handlers` (lista ordinata per specificity) |
 | "Come è definito un plugin?" | [plugins/api.py](cobra4/plugins/api.py), reference in [plugins/builtin/sql.py](cobra4/plugins/builtin/sql.py) |
@@ -1556,7 +1250,8 @@ batte ogni documento. Mappa:
 Esegui il test suite per validare ogni cambiamento:
 
 ```bash
-python -m pytest                           # 513 passing (+ 2 skipped)
+pip install -e ".[dev,yaml,sql]"           # i test usano anche pyyaml e sqlalchemy
+python -m pytest                           # tutti i test devono passare
 python -m pytest tests/test_review_fixes.py  # regression sui fix critici
 ```
 

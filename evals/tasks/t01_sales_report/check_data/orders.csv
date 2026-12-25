@@ -1,0 +1,67 @@
+order_id,customer,country,amount,status
+B1001,Niccolò Fabbri,IT,54.12,paid
+B1002,Paolo Gatti,IT,21.61,paid
+B1003,Sara De Luca,IT,51.93,paid
+B1004,Louis Petit,FR,592.75,pending
+B1005,Niccolò Fabbri,IT,217.25,pending
+B1006,Inès Moreau,FR,48.25,paid
+B1007,Ben Krüger,DE,22.00,paid
+B1008,Inès Moreau,FR,10.25,paid
+B1009,Klara Vogt,DE,,refunded
+B1010,Iñaki Peña,ES,851.75,pending
+B1011,Zoë Conti,IT,400.25,paid
+B1012,Lucía Ortega,ES,417.75,refunded
+B1013,Ben Krüger,DE,43.75,paid
+B1014,Sara De Luca,IT,310.50,refunded
+B1015,Paolo Gatti,IT,25.25,paid
+B1016,Sara De Luca,IT,,refunded
+B1017,Lucía Ortega,ES,,refunded
+B1018,Klara Vogt,DE,476.25,refunded
+B1019,Zoë Conti,IT,100.00,paid
+B1020,Louis Petit,FR,28.75,paid
+B1021,Lucía Ortega,ES,220.00,refunded
+B1022,Inès Moreau,FR,43.00,paid
+B1023,Ben Krüger,DE,320.75,refunded
+B1024,Iñaki Peña,ES,536.75,pending
+B1025,Klara Vogt,DE,,refunded
+B1026,Niccolò Fabbri,IT,47.05,paid
+B1027,Louis Petit,FR,395.25,pending
+B1028,Paolo Gatti,IT,230.25,refunded
+B1029,Mia Schäfer,DE,12.50,paid
+B1030,Ben Krüger,DE,38.75,paid
+B1031,Jürgen Groß,DE,130.25,paid
+B1032,Paolo Gatti,IT,25.55,paid
+B1033,Chiara Nicolò,IT,199.75,paid
+B1034,Louis Petit,FR,39.25,paid
+B1035,Jürgen Groß,DE,120.00,paid
+B1036,Chiara Nicolò,IT,100.50,paid
+B1037,Ben Krüger,DE,13.75,paid
+B1038,Klara Vogt,IT,150.00,paid
+B1039,Hélène Dubois,FR,,paid
+B1040,Iñaki Peña,ES,806.75,refunded
+B1041,Louis Petit,FR,772.50,pending
+B1042,Niccolò Fabbri,IT,253.50,pending
+B1043,Chiara Nicolò,IT,,paid
+B1044,Ben Krüger,DE,303.25,refunded
+B1045,Hélène Dubois,FR,455.75,paid
+B1046,Ben Krüger,DE,81.50,paid
+B1047,Niccolò Fabbri,IT,606.75,pending
+B1048,Niccolò Fabbri,IT,51.60,paid
+B1049,Iñaki Peña,ES,464.25,pending
+B1050,Sara De Luca,IT,48.14,paid
+B1051,Sara De Luca,IT,46.58,paid
+B1052,Klara Vogt,DE,290.00,paid
+B1053,Paolo Gatti,IT,522.75,refunded
+B1054,Rémi Lefèvre,FR,210.00,paid
+B1055,Ben Krüger,DE,49.75,paid
+B1056,Lucía Ortega,ES,816.25,refunded
+B1057,Klara Vogt,DE,,paid
+B1058,Louis Petit,FR,,pending
+B1059,Inès Moreau,FR,38.00,paid
+B1060,Lucía Ortega,ES,,paid
+B1061,Jürgen Groß,DE,110.50,paid
+B1062,Louis Petit,FR,39.50,paid
+B1063,Paolo Gatti,IT,764.25,refunded
+B1064,Iñaki Peña,ES,276.00,pending
+B1065,Ben Krüger,DE,,refunded
+B1066,Chiara Nicolò,IT,200.00,paid

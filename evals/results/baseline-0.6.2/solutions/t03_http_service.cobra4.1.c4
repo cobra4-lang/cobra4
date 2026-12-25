@@ -1,0 +1,136 @@
+# HTTP service that keeps short notes in memory.
+# Start with: c4 serve solution.c4  (listens on 127.0.0.1:18101)
+
+use json
+use threading
+
+# Notes keyed by the decimal form of their id. Ids only grow, so the
+# insertion order of the dict is also the increasing id order.
+notes = {}
+# Last id handed out; kept in a dict so that functions can update it.
+counter = {"last": 0}
+# Guards notes and counter against concurrent requests.
+lock = threading.Lock()
+
+
+# Build a JSON response. Serializing here keeps the output pure ASCII, so any
+# stored text (even unpaired surrogates) can always be sent back.
+fn reply(status, value) {
+    return (status, {"content-type": "application/json"}, json.dumps(value))
+}
+
+
+fn not_found() = reply(404, {"error": "not found"})
+
+
+fn bad_request(message) = reply(400, {"error": message})
+
+
+# NaN and Infinity are accepted by the Python parser but are not JSON.
+fn reject_constant(name) {
+    raise ValueError("invalid JSON constant")
+}
+
+
+# Create a note from the raw request body, or explain why it is refused.
+fn create_note(raw) {
+    try {
+        # Integers are read as floats so that very long ones in ignored
+        # fields do not hit the Python integer digit limit.
+        payload = json.loads(raw.decode("utf-8"), parse_int=float, parse_constant=reject_constant)
+    } catch Exception as e {
+        return bad_request("body must be a JSON object in UTF-8")
+    }
+    if not isinstance(payload, dict) {
+        return bad_request("body must be a JSON object in UTF-8")
+    }
+    text = payload.get("text")
+    if not isinstance(text, str) or text == "" {
+        return bad_request("text is required")
+    }
+    lock.acquire()
+    try {
+        counter["last"] += 1
+        note = {"id": counter["last"], "text": text}
+        notes[str(counter["last"])] = note
+    } finally {
+        lock.release()
+    }
+    return reply(201, note)
+}
+
+
+# All notes whose text contains the needle, ignoring case.
+# An empty needle matches every note.
+fn list_notes(needle) {
+    lock.acquire()
+    try {
+        snapshot = list(notes.values())
+    } finally {
+        lock.release()
+    }
+    folded = needle.casefold()
+    found = each n in snapshot where (folded in n["text"].casefold()) { n }
+    return reply(200, found)
+}
+
+
+# Return or remove one note. The key is None when the id is not a number.
+fn single_note(method, key) {
+    lock.acquire()
+    try {
+        if method == "DELETE" {
+            note = notes.pop(key, None)
+        } else {
+            note = notes.get(key)
+        }
+    } finally {
+        lock.release()
+    }
+    if note is None {
+        return not_found()
+    }
+    if method == "DELETE" {
+        return (204, {}, "")
+    }
+    return reply(200, note)
+}
+
+
+# Turn a path segment into a lookup key. Only ASCII digits make a number;
+# leading zeros are dropped without converting, so any length is safe.
+fn note_key(segment) {
+    if segment == "" or segment.strip("0123456789") != "" {
+        return None
+    }
+    return segment.lstrip("0")
+}
+
+
+# Route a request by method and path together.
+fn handler(req) {
+    method = req.method
+    path = req.path.split("?")[0]
+    if method == "GET" and path == "/health" {
+        return reply(200, {"status": "ok"})
+    }
+    if path == "/notes" {
+        if method == "POST" {
+            return create_note(req.body)
+        }
+        if method == "GET" {
+            needle = req.params.get("contains", "")
+            return list_notes(needle)
+        }
+        return not_found()
+    }
+    parts = path.split("/")
+    if len(parts) == 3 and parts[0] == "" and parts[1] == "notes" {
+        if method == "GET" or method == "DELETE" {
+            return single_note(method, note_key(parts[2]))
+        }
+    }
+    return not_found()
+}
+
+serve handler on :18101

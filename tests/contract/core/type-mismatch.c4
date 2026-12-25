@@ -1,0 +1,5 @@
+# A type finding is a warning: the program is still accepted.
+#: row C7
+fn double(n: int) = n * 2
+double("two")
+#: warning 4 declared int, got str

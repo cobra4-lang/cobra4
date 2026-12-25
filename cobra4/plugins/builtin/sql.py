@@ -1,6 +1,4 @@
-"""Reference language plugin: SQL block embedding.
-
-Registers ``sql`` as a usable plugin (``lang use sql``). Transforms::
+"""SQL block embedding, enabled with ``lang use sql``. Transforms::
 
     rows = sql {
         SELECT * FROM users WHERE age > 18
@@ -11,16 +9,14 @@ into core cobra4::
     rows = sql_run("SELECT * FROM users WHERE age > 18")
 
 The plugin pre-processes the source string before it reaches the main
-parser. Only top-level ``sql { ... }`` (not nested) is rewritten — for
-M5 this is enough, and the limitation matches what plugin authors will
-encounter when targeting real grammars.
+parser. Only top-level ``sql { ... }`` (not nested) is rewritten.
 """
 
 from __future__ import annotations
 
 import re
 
-from cobra4.plugins.api import LanguagePlugin, register_plugin
+from cobra4.plugins.api import LanguagePlugin, _register
 
 # Match the opening of `sql { ... }`. Body matching is done with a
 # brace-aware scanner (below) so SQL strings containing `{` (JSON
@@ -186,13 +182,12 @@ def query(sql: str, **params) -> list[dict]:
 
 
 # Register at import time.
-register_plugin(
+_register(
     LanguagePlugin(
         name="sql",
         transform_source=_transform,
         runtime_module="cobra4.plugins.builtin.sql",
         builtins=("sql_run",),
-        description="Embed raw SQL inside cobra4: `sql { SELECT ... }`",
         preserve_for_format=_preserve_for_format,
     )
 )

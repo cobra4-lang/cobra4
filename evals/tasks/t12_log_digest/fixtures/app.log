@@ -1,0 +1,14 @@
+2026-01-10T12:00:00Z INFO api: server started on port 8000
+2026-01-10T12:00:09Z DEBUG db: pool opened with 5 connections
+2026-01-10T12:01:00Z ERROR db: query 31 timed out after 5000 ms
+    SELECT * FROM orders
+2026-01-10T11:58:30Z WARN auth: 3 failed logins for josé
+2026-01-10T12:02:00Z ERROR db: query 77 timed out after 5000 ms
+Traceback (most recent call last):
+  File "app", line 12
+2026-01-10T12:03:00Z ERROR billing: montant non autorisé: 120 €
+2026-01-10T12:04:00Z ERROR api: upstream returned 502
+2026-01-10T12:05:00Z ERROR auth: token 8812 expiré
+2026-01-10T12:05:30Z NOTICE api: not one of the levels
+2026-01-10T12:30:00Z INFO api: shutdown requested
+2026-01-10T12:06:00Z ERROR api: upstream returned 503

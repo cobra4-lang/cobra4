@@ -43,6 +43,7 @@ nav:
       - Installation: getting-started/install.md
       - First program: getting-started/first-program.md
       - Development workflow: getting-started/workflow.md
+  - "Migrating to 1.0": migration-1.0.md
   - Language:
       - Lexicon & syntax: language/lexicon.md
       - Statements: language/statements.md
@@ -53,11 +54,9 @@ nav:
       - Read / save IO: cloud/io.md
       - Concurrency: cloud/concurrency.md
       - Daemon mode: cloud/serve.md
-      - Fleet & secrets: cloud/fleet.md
-      - Deploy adapters: cloud/deploy.md
+      - Secrets: cloud/secrets.md
   - Plugins:
-      - Authoring a language plugin: plugins/authoring.md
-      - SQL / regex / yaml: plugins/builtin.md
+      - SQL blocks: plugins/builtin.md
   - Tooling:
       - CLI reference: tooling/cli.md
       - Cobra4 Studio: tooling/idle.md
@@ -70,7 +69,6 @@ nav:
       - ETL: examples/etl.md
       - HTTP serve: examples/serve.md
       - Schedule: examples/schedule.md
-      - Fleet: examples/fleet.md
       - SQL plugin: examples/sql.md
       - Stdlib dogfood: examples/stdlib.md
       - Log analyzer: examples/log-analyzer.md
@@ -84,6 +82,7 @@ nav:
       - "0001 — Effect / capability system": rfc/0001-effect-system.md
       - "0002 — Workflow orchestration": rfc/0002-workflow-orchestration.md
       - "0003 — Infra-as-code": rfc/0003-infra-as-code.md
+      - "0004 — Road to 1.0": rfc/0004-road-to-1.0.md
 
 markdown_extensions:
   - admonition

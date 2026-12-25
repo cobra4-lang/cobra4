@@ -3,7 +3,7 @@
 // Block `{ ... }` and dict literal `{...}` are disambiguated by
 // grammatical context: blocks appear only after control-flow signatures
 // (`if`/`while`/`for`/`each`/`every`/`on event from`/`fn`/`class`/`match`/
-// `case`/`try`/`catch`/`finally`/`deploy`), while `{...}` in expression
+// `case`/`try`/`catch`/`finally`), while `{...}` in expression
 // position is always a dict (or set) literal.
 
 start: (_NL | stmt)*
@@ -16,7 +16,6 @@ start: (_NL | stmt)*
      | class_decl
      | data_decl
      | workflow_decl
-     | resource_decl
      | use_stmt
 
 ?simple_stmt: assign_or_expr
@@ -49,7 +48,6 @@ pass_stmt: "pass"
               | match_stmt
               | try_stmt
               | serve_stmt
-              | deploy_stmt
               | sandbox_stmt
 
 // `sandbox [effs] { body }` — runtime capability mask. Inside the
@@ -89,7 +87,6 @@ catch_clause: "catch" expr ("as" NAME)? block
 finally_clause: "finally" block
 
 serve_stmt: "serve" expr "on" port_lit
-deploy_stmt: "deploy" expr "to" expr block?
 
 duration_lit: NUMBER duration_unit
 duration_unit: "second"  -> dur_sec
@@ -105,9 +102,7 @@ port_lit: ":" NUMBER
 
 // ---------- Use / fn / class ----------
 
-use_stmt: "use" use_target ("as" NAME)?
-use_target: NAME ("." NAME)* -> use_dotted
-          | STRING            -> use_string
+use_stmt: "use" dotted_name ("as" NAME)?
 
 fn_decl: decorator* ASYNC_KW? "fn" NAME "(" params? ")" return_type? effect_clause? fn_body
 fn_body: block                           -> fn_block_body
@@ -152,13 +147,6 @@ workflow_decl: WORKFLOW_KW NAME "{" (_NL | task_assign)* "}"
 WORKFLOW_KW: "workflow"
 task_assign: NAME "=" TASK_KW postfix_expr
 TASK_KW: "task"
-
-// `resource NAME = adapter.path { field: expr ... }` — declarative
-// infrastructure. Adapters are looked up by dotted path at apply time.
-resource_decl: RESOURCE_KW NAME "=" resource_adapter "{" (_NL | resource_field)* "}"
-RESOURCE_KW: "resource"
-resource_adapter: NAME ("." NAME)*
-resource_field: NAME ":" expr
 
 // ---------- Patterns ----------
 
